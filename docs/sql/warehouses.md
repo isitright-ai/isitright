@@ -242,7 +242,8 @@ python examples/sql/prestodb/smoke.py out.json --connection my_module:run --trus
 
 Each of the Presto fixtures is sent as inline text; the outcome (rows or an error) is compared with
 the fixture's recorded outcome and, with `--observations`, stored as a record for the engine
-`prestodb` beside the Trino and BigQuery ones. A connection error stops the run instead of being
+`prestodb` beside the Trino and BigQuery ones. An error counts as the expected one only when it is
+a recognized data error (below); otherwise it is recorded as `UNRECOGNIZED_ERROR`. A connection error stops the run instead of being
 counted as an outcome. `examples/sql/prestodb/connection_example.py` is a function for the
 `presto-python-client` package that reads its settings from environment variables. **Status:** the
 script is tested against a fake connection only; no fixture states a difference between PrestoDB and
@@ -311,13 +312,27 @@ and the difference say so). Example: the reference uses `SAFE_CAST(s AS INT64)` 
   reference skips that world. Every other error is as before: a query error on SQLite skips the
   world, and on PostgreSQL it stops the audit as `INCONCLUSIVE`. A finding found on DuckDB is
   re-run on PostgreSQL like any other.
-- **A failure to reach the engine is not a confirmation.** A dropped connection, a transport
-  timeout, or an HTTP 401, 403, 407, 408, 429 or 5xx while a native host runs the candidate leaves
-  the finding unverified; before 0.9 any exception from the engine was read as "the candidate
-  errors natively too". A function you supply with `--connection` should raise `OSError` (for
-  example `ConnectionError`) when it cannot reach the engine, and any other exception for an error
-  of the query. An engine that reports its own timeout as an ordinary query error is still read as
-  the candidate's error.
+- **Only a recognized data error confirms.** Natively, an error of the candidate is sorted into
+  one of four classes, from the client's structured fields and never from the message of an
+  unknown exception alone:
+
+    | Class | Recognized by | Confirms |
+    |---|---|---|
+    | Data error | Trino and Presto `DIVISION_BY_ZERO`, `INVALID_CAST_ARGUMENT`, `NUMERIC_VALUE_OUT_OF_RANGE`, `SUBQUERY_MULTIPLE_ROWS`, and `INVALID_FUNCTION_ARGUMENT` for an array subscript or a map key; BigQuery HTTP 400 `invalidQuery` for a division by zero, a bad value, an invalid date or time, an array index out of bounds, an overflow, a NULL array element or a scalar subquery with several rows; a `QueryDataError` your function raises | yes |
+    | Static query error | Syntax, unknown column, table or function, type mismatch | no |
+    | Host or resource error | Network error or transport timeout; HTTP 401, 403, 407, 408, 429 or 5xx; Trino resource, internal and external errors and cancellations; BigQuery rate limit, quota, backend, internal, resource, timeout and stopped reasons | no |
+    | Unknown | Everything else, including HTTP 404, 409, 412, 422 and 499 | no |
+
+    Without a confirmation the emulated finding is still reported, unverified, with the error in the
+    verification note. The list is deliberately short: a data error missing from it costs a
+    confirmation, not a finding. A function you supply with `--connection` raises
+    `isitright.packs.sql.QueryDataError` for an error the data causes (or lets through a client
+    exception that carries a recognized `error_name`), and `OSError` (for example
+    `ConnectionError`) when it cannot reach the engine. Because the state is inlined as literals,
+    a Trino or Presto cast of a constant in the query text that always fails is not told apart from
+    one that fails on the data. The BigQuery messages for an invalid value, an invalid date, an
+    `int64` overflow and a scalar subquery, and the Trino names for an overflow and a scalar
+    subquery, have not been observed on a server; PrestoDB's error names have not been checked.
 - In the report the candidate's result is one `query_error` column holding the first line of the
   error message, so a replay and an exported eval case reproduce it.
 

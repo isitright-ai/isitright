@@ -12,11 +12,13 @@ any text that still names a table before calling your function.
     python examples/sql/prestodb/smoke.py --connection my_module:run --trust-code \
         --engine-version 0.289 OUT.json [--observations tests/warehouse_native_observations.json]
 
-The connection function raises an exception for a query error (the fixture's outcome is then
-``ERROR``, which counts only if it carries the fixture's ``native_error`` name) and ``OSError``
-(``ConnectionError``, ``TimeoutError``) when it cannot reach the engine, which stops the run instead
-of being counted. With ``--observations`` the outcomes are merged into that file under the engine
-name ``prestodb``, next to the Trino and BigQuery records, which the fidelity tests read.
+The connection function raises an exception for a query error. The fixture's outcome is ``ERROR``
+only for a recognized data error (an ``error_name`` on the exception, or ``QueryDataError``), and
+counts only if it carries the fixture's ``native_error`` name; any other query error is recorded
+as ``UNRECOGNIZED_ERROR``. It raises ``OSError`` (``ConnectionError``, ``TimeoutError``) when it
+cannot reach the engine, which stops the run instead of being counted. With ``--observations`` the
+outcomes are merged into that file under the engine name ``prestodb``, next to the Trino and
+BigQuery records, which the fidelity tests read.
 See `connection_example.py` for a connection written for the `presto-python-client` package.
 """
 
@@ -38,12 +40,14 @@ from isitright.packs.sql.inline import inline_sql
 from isitright.packs.sql.mapping import build_model
 from isitright.packs.sql.native import ConnectionHost, NativeHostError, load_connection
 from isitright.packs.sql.replaying import _state
-from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+from isitright.packs.sql.sqlite_sandbox import QueryDataError, QueryExecutionError
 from isitright.packs.sql.warehouse_ddl import parse_warehouse_schema
 from isitright.packs.sql.warehouse_sql import parse_query, resolve_tables
 from tests.warehouse_fixtures import ERROR, FIXTURES, PRESTO_DDL, PRESTO_ROWS
 
 ENGINE = "prestodb"
+UNRECOGNIZED = "UNRECOGNIZED_ERROR"
+"""A query error that is not a recognized data error: kept as observed, never as ``ERROR``."""
 
 
 def _norm(value: Any, ordered: bool) -> Any:
@@ -67,8 +71,10 @@ def run_fixtures(host: ConnectionHost, fixtures: list[Any] | None = None) -> lis
             result = host.run_inline(text, dialect, timeout_seconds=60, max_rows=100)
             observed: Any = [[cell.value for cell in row] for row in result.rows]
             detail = ""
-        except QueryExecutionError as error:
+        except QueryDataError as error:
             observed, detail = ERROR, str(error)[:300]
+        except QueryExecutionError as error:
+            observed, detail = UNRECOGNIZED, str(error)[:300]
         expected = fixture.extra.get(f"native_{ENGINE}", fixture.native)
         if expected is None:
             outcome = "no recorded outcome"
@@ -105,7 +111,7 @@ def merge_observations(path: Path, rows: list[dict[str, Any]], version: str, dat
             "engine_version": version,
             "date": date,
             "observed": row["observed_native"],
-            "error": row["detail"] if row["observed_native"] == ERROR else "",
+            "error": row["detail"] if row["observed_native"] in (ERROR, UNRECOGNIZED) else "",
         }
     book["records"] = list(kept.values())
     path.write_text(json.dumps(book, indent=1) + "\n", encoding="utf-8", newline="\n")

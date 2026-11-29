@@ -317,9 +317,9 @@ def test_the_smoke_step_compares_every_bigquery_fixture_with_its_documented_outc
             assert_inline_only(sql, dialect)
             fixture = next(answers)
             if fixture.native == "ERROR":
-                from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+                from isitright.packs.sql.sqlite_sandbox import QueryDataError
 
-                raise QueryExecutionError(f"simulated native error: {fixture.native_error}")
+                raise QueryDataError(f"simulated native error: {fixture.native_error}")
             from isitright.packs.sql.models import (
                 CanonicalValue,
                 CanonicalValueKind,

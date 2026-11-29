@@ -89,6 +89,13 @@ def test_ordinary_divergences_do_not_carry_the_kind() -> None:
     assert report.findings and "kind" not in report.findings[0].divergence
 
 
+class _BadRequest(Exception):
+    """Shaped like google.api_core's ``BadRequest`` for a data error."""
+
+    code = 400
+    errors = ({"reason": "invalidQuery", "message": "Bad int64 value: x"},)
+
+
 class _Job:
     def __init__(self, names: Any = (), rows: Any = (), error: bool = False) -> None:
         self.error = error
@@ -102,7 +109,7 @@ class _Job:
 
     def result(self, timeout: Any = None, max_results: Any = None) -> list[Any]:
         if self.error:  # BigQuery raises a data-dependent error when the job's result is read
-            raise RuntimeError("Bad int64 value")
+            raise _BadRequest()
         return self._rows
 
 

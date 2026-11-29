@@ -27,6 +27,14 @@ spec.loader.exec_module(smoke)
 PRESTO = [f for f in FIXTURES if f.dialect == "presto" and f.status != "detected"]
 
 
+def _presto_error(name: str) -> Exception:
+    """Shaped like the client's query errors, with ``error_name``; a function argument error
+    needs a message seen on data."""
+    message = "Array subscript or key not present in map"
+    attrs = {"error_name": name, "error_type": "USER_ERROR", "message": message}
+    return type("PrestoUserError", (Exception,), attrs)(f"PrestoQueryError: {name}")
+
+
 class Recorded:
     """Answers each fixture, in order, with what Trino returned for it (as a stand-in for an
     engine that agrees with Trino), after checking that the text it is given reads no table."""
@@ -41,7 +49,7 @@ class Recorded:
         self.sent.append(sql)
         fixture = next(self.answers)
         if fixture.native == ERROR:
-            raise RuntimeError(f"PrestoQueryError: {fixture.native_error}")
+            raise _presto_error(fixture.native_error)
         rows = fixture.native if fixture.native is not None else fixture.emulated
         if fixture.id == self.wrong:
             rows = [["something else"]]
@@ -70,6 +78,22 @@ def test_an_engine_that_cannot_be_reached_stops_the_run() -> None:
 
     with pytest.raises(NativeHostError, match="connection refused"):
         smoke.run_fixtures(ConnectionHost(run=unreachable))
+
+
+def test_an_unrecognized_error_is_not_the_expected_error(tmp_path: Path) -> None:
+    fixture = next(f for f in PRESTO if f.native == ERROR)
+
+    def run(sql: str) -> tuple[list[str], list[list[Any]]]:
+        # the expected words, in an exception that says nothing about its cause
+        raise RuntimeError(f"PrestoQueryError: {fixture.native_error}")
+
+    rows = smoke.run_fixtures(ConnectionHost(run=run), [fixture])
+    assert rows[0]["observed_native"] == "UNRECOGNIZED_ERROR" and rows[0]["outcome"] == "DIFFERS"
+    book = tmp_path / "observations.json"
+    book.write_text(json.dumps({"records": []}), encoding="utf-8")
+    smoke.merge_observations(book, rows, "0.289", "2026-11-29")
+    (record,) = json.loads(book.read_text(encoding="utf-8"))["records"]
+    assert record["observed"] == "UNRECOGNIZED_ERROR" and fixture.native_error in record["error"]
 
 
 def test_merging_keeps_other_engines_records(tmp_path: Path) -> None:

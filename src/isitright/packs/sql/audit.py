@@ -112,6 +112,7 @@ from isitright.packs.sql.reproducer import (
 from isitright.packs.sql.results import error_result, is_error_result
 from isitright.packs.sql.sqlite_sandbox import (
     DatabaseInputError,
+    QueryDataError,
     QueryExecutionError,
     QueryResourceLimitError,
     QueryTimeoutError,
@@ -605,9 +606,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                             timeout_seconds=config.timeout_seconds,
                             max_rows=config.max_result_rows,
                         )
-                    except (QueryTimeoutError, QueryResourceLimitError):
-                        raise
-                    except QueryExecutionError as error:  # the candidate errors natively too
+                    except QueryDataError as error:  # the candidate errors natively too
                         right = error_result(str(error))
                     outcome = compare_results(
                         left, right, policy=policy, reference_has_order_by=ordered

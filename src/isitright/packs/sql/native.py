@@ -28,7 +28,11 @@ from isitright.packs.sql.errors import SqlInputError
 from isitright.packs.sql.inline import assert_inline_only
 from isitright.packs.sql.models import QueryResult
 from isitright.packs.sql.postgres_server import _result
-from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+from isitright.packs.sql.sqlite_sandbox import (
+    QueryDataError,
+    QueryExecutionError,
+    QueryStaticError,
+)
 
 BIGQUERY_MAX_SQL_CHARS = 900_000
 """BigQuery's limit on the length of a standard SQL query is 1 MB of text (to be confirmed by the
@@ -61,6 +65,68 @@ _HOST_ERROR_NAMES = frozenset(
 )
 """Exception classes that say the engine was not reached or refused the caller."""
 
+# --- Trino and Presto: the engine's own error name and type ---------------------------------------
+# Names and types as in Trino 484's StandardErrorCode. That PrestoDB and its client use the same
+# names and attributes is not verified.
+
+_ENGINE_DATA_ERRORS: dict[str, tuple[str, ...]] = {
+    "DIVISION_BY_ZERO": (),
+    "INVALID_CAST_ARGUMENT": (),
+    "NUMERIC_VALUE_OUT_OF_RANGE": (),
+    "SUBQUERY_MULTIPLE_ROWS": (),
+    # also raised for a wrong constant argument, so only the messages seen on data count
+    "INVALID_FUNCTION_ARGUMENT": ("array subscript", "key not present in map"),
+}
+"""Error names that depend on the data, each with the message fragments it needs (none: any)."""
+
+_ENGINE_STATIC_ERRORS = frozenset(
+    {
+        "SYNTAX_ERROR",
+        "COLUMN_NOT_FOUND",
+        "TABLE_NOT_FOUND",
+        "SCHEMA_NOT_FOUND",
+        "CATALOG_NOT_FOUND",
+        "FUNCTION_NOT_FOUND",
+        "TYPE_MISMATCH",
+        "NOT_SUPPORTED",
+    }
+)
+_ENGINE_HOST_TYPES = frozenset({"INSUFFICIENT_RESOURCES", "INTERNAL_ERROR", "EXTERNAL"})
+_ENGINE_HOST_NAMES = frozenset({"QUERY_QUEUE_FULL", "USER_CANCELED", "ADMINISTRATIVELY_KILLED"})
+
+# --- BigQuery: the error reason, and for ``invalidQuery`` the message -----------------------------
+
+_BIGQUERY_HOST_REASONS = frozenset(
+    {
+        "accessDenied",
+        "backendError",
+        "billingNotEnabled",
+        "internalError",
+        "jobBackendError",
+        "jobInternalError",
+        "jobRateLimitExceeded",
+        "quotaExceeded",
+        "rateLimitExceeded",
+        "resourcesExceeded",
+        "stopped",
+        "timeout",
+    }
+)
+_BIGQUERY_DATA_MESSAGES = re.compile(
+    r"division by zero"
+    r"|Bad (int64|double|float64|bool|numeric|bignumeric) value"
+    r"|Array index -?\d+ is out of bounds"
+    r"|Integer overflow"
+    r"|(int64|numeric|bignumeric) overflow"
+    r"|Array cannot have a null element"
+    r"|Scalar subquery produced more than one element"
+    r"|Invalid (date|datetime|timestamp|time)\b",
+    re.IGNORECASE,
+)
+"""Starts of ``invalidQuery`` messages that depend on the data. ``invalidQuery`` also covers static
+failures, so the reason alone is not enough; a message not listed here does not confirm."""
+_BIGQUERY_STATIC_MESSAGES = re.compile(r"Syntax error|Unrecognized name|Not found:", re.IGNORECASE)
+
 
 def _http_status(error: BaseException) -> int | None:
     """The HTTP status an exception carries, by the shapes the client libraries use: ``code``
@@ -79,25 +145,72 @@ def _http_status(error: BaseException) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def engine_error(error: BaseException) -> Exception:
-    """What an exception raised while a native engine ran a query means.
+def _engine_named_error(error: BaseException, name: str, message: str) -> Exception:
+    """Classify an error that carries ``error_name`` (the Trino and Presto clients)."""
+    kind = getattr(error, "error_type", None)
+    if kind in _ENGINE_HOST_TYPES or name in _ENGINE_HOST_NAMES or name.startswith("EXCEEDED_"):
+        return NativeHostError(message)
+    if name in _ENGINE_STATIC_ERRORS:
+        return QueryStaticError(message)
+    needed = _ENGINE_DATA_ERRORS.get(name)
+    if needed is None:
+        return QueryExecutionError(message)
+    detail = str(getattr(error, "message", None) or error).lower()
+    if needed and not any(fragment in detail for fragment in needed):
+        return QueryExecutionError(message)
+    return QueryDataError(message)
 
-    A failure to reach the engine (an ``OSError``: a network error, a refused connection, a timeout
-    of the transport; or a credentials failure) or an HTTP status that refuses the caller
-    (authentication, quota) or reports a server error (5xx) is a ``NativeHostError``: the finding
-    stays unconfirmed. Anything else is the query's own error (``QueryExecutionError``), which
-    confirmation may read as "the candidate errors natively too". Before 0.9 every exception was a
-    query error, so a dropped connection on the candidate's run confirmed a candidate-errors
-    finding.
+
+def _error_details(error: BaseException) -> list[tuple[str, str]]:
+    """``(reason, message)`` of each entry of ``errors`` (google.api_core's shape)."""
+    entries = getattr(error, "errors", None)
+    if not isinstance(entries, list | tuple):
+        return []
+    return [
+        (str(e.get("reason", "")), str(e.get("message", "")))
+        for e in entries
+        if isinstance(e, dict)
+    ]
+
+
+def engine_error(error: BaseException, engine: str = "") -> Exception:
+    """What an exception raised while a native engine ran a query means. Four outcomes:
+
+    - ``QueryDataError``: a recognized data-dependent error. Only this one lets confirmation read
+      "the candidate errors natively too".
+    - ``QueryStaticError``: the query text is wrong, whatever the data.
+    - ``NativeHostError``: the engine was not reached, refused the caller, ran out of a resource or
+      cancelled the query.
+    - ``QueryExecutionError``: not recognized.
+
+    The last three leave the finding unverified. Recognition uses the client's structured fields
+    (HTTP status, Trino or Presto error name and type, BigQuery error reason), never the exception
+    text alone. An error that already is one of these classes is returned unchanged, so a
+    connection function can raise ``QueryDataError`` itself.
     """
+    if isinstance(error, NativeHostError | QueryExecutionError):
+        return error
+    message = f"{type(error).__name__}: {error}"
     status = _http_status(error)
     if (
         isinstance(error, OSError)
         or type(error).__name__ in _HOST_ERROR_NAMES
         or (status is not None and (status >= 500 or status in UNREACHABLE_STATUS))
     ):
-        return NativeHostError(f"{type(error).__name__}: {error}")
-    return QueryExecutionError(f"{type(error).__name__}: {error}")
+        return NativeHostError(message)
+    name = getattr(error, "error_name", None)
+    if isinstance(name, str):
+        return _engine_named_error(error, name, message)
+    details = _error_details(error)
+    if any(reason in _BIGQUERY_HOST_REASONS for reason, _ in details):
+        return NativeHostError(message)
+    if engine == "bigquery" and status == 400:
+        texts = [text for reason, text in details if reason == "invalidQuery"]
+        if any(_BIGQUERY_STATIC_MESSAGES.match(text) for text in texts):
+            return QueryStaticError(message)
+        if any(_BIGQUERY_DATA_MESSAGES.match(text) for text in texts):
+            return QueryDataError(message)
+    return QueryExecutionError(message)
 
 
 def connect_error(error: BaseException) -> NativeHostError:
@@ -245,7 +358,7 @@ class BigQueryHost(InlineHost):
             rows = list(job.result(timeout=timeout, max_results=max_rows + 1))
             schema = list(getattr(job, "schema", None) or getattr(job.result(), "schema", []))
         except Exception as error:
-            raise engine_error(error) from error
+            raise engine_error(error, "bigquery") from error
         self.records.append(
             {
                 "phase": "run",

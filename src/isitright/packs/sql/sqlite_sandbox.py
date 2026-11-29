@@ -27,6 +27,11 @@ class QueryDataError(QueryExecutionError):
     dialect forbids), not a timeout, a limit or a translation failure."""
 
 
+class QueryStaticError(QueryExecutionError):
+    """The query text itself is wrong (syntax, an unknown name, a type mismatch): it fails on
+    every world, so it says nothing about the data."""
+
+
 class QueryTimeoutError(QueryExecutionError):
     """Raised when a query exceeds its execution budget."""
 
