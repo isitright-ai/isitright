@@ -342,6 +342,22 @@ def test_the_smoke_step_compares_every_bigquery_fixture_with_its_documented_outc
     assert report["counts"]["confirmed"] == sum(1 for f in wanted if f.native is not None)
 
 
+def test_the_smoke_step_does_not_take_an_unrecognized_error_for_the_expected_one() -> None:
+    from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+    from tests.warehouse_fixtures import FIXTURES
+
+    fixture = next(f for f in FIXTURES if f.dialect == "bigquery" and f.native == "ERROR")
+
+    class Host:
+        records: list[dict[str, Any]] = []  # noqa: RUF012
+
+        def run_inline(self, sql: str, dialect: Any, **kwargs: Any) -> Any:
+            raise QueryExecutionError(fixture.native_error)  # the words, but not a data error
+
+    (row,) = steps.smoke(Host(), [fixture])["fixtures"]
+    assert row["observed_native"] == "UNRECOGNIZED_ERROR" and row["outcome"] == "DIFFERS"
+
+
 def test_a_dry_run_only_baseline_prints_estimates_and_reads_nothing(tmp_path: Path) -> None:
     client = Client(estimate=700)
     r = steps.Runner(
