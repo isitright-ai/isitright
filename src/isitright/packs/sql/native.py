@@ -66,8 +66,8 @@ _HOST_ERROR_NAMES = frozenset(
 """Exception classes that say the engine was not reached or refused the caller."""
 
 # --- Trino and Presto: the engine's own error name and type ---------------------------------------
-# Names and types as in Trino 484's StandardErrorCode. That PrestoDB and its client use the same
-# names and attributes is not verified.
+# Names and types as in Trino 484's StandardErrorCode; PrestoDB uses the same names, and both
+# clients expose ``error_name`` and ``error_type``. No PrestoDB server has been run.
 
 _ENGINE_DATA_ERRORS: dict[str, tuple[str, ...]] = {
     "DIVISION_BY_ZERO": (),
@@ -77,7 +77,8 @@ _ENGINE_DATA_ERRORS: dict[str, tuple[str, ...]] = {
     # also raised for a wrong constant argument, so only the messages seen on data count
     "INVALID_FUNCTION_ARGUMENT": ("array subscript", "key not present in map"),
 }
-"""Error names that depend on the data, each with the message fragments it needs (none: any)."""
+"""Error names that depend on the data, each with the message fragments it needs (none: any).
+They count only with ``error_type`` ``USER_ERROR``."""
 
 _ENGINE_STATIC_ERRORS = frozenset(
     {
@@ -114,17 +115,17 @@ _BIGQUERY_HOST_REASONS = frozenset(
 )
 _BIGQUERY_DATA_MESSAGES = re.compile(
     r"division by zero"
-    r"|Bad (int64|double|float64|bool|numeric|bignumeric) value"
     r"|Array index -?\d+ is out of bounds"
     r"|Integer overflow"
-    r"|(int64|numeric|bignumeric) overflow"
     r"|Array cannot have a null element"
-    r"|Scalar subquery produced more than one element"
-    r"|Invalid (date|datetime|timestamp|time)\b",
+    r"|Bad int64 value",
     re.IGNORECASE,
 )
 """Starts of ``invalidQuery`` messages that depend on the data. ``invalidQuery`` also covers static
-failures, so the reason alone is not enough; a message not listed here does not confirm."""
+failures, so the reason alone is not enough; a message not listed here does not confirm. Add one
+only with evidence of its text: all but the last are recorded in
+``tests/warehouse_native_observations.json``; ``Bad INT64 value`` is quoted by the string functions
+reference (``REGEXP_EXTRACT_GROUPS``, cast failure), read 2026-11-29."""
 _BIGQUERY_STATIC_MESSAGES = re.compile(r"Syntax error|Unrecognized name|Not found:", re.IGNORECASE)
 
 
@@ -153,7 +154,7 @@ def _engine_named_error(error: BaseException, name: str, message: str) -> Except
     if name in _ENGINE_STATIC_ERRORS:
         return QueryStaticError(message)
     needed = _ENGINE_DATA_ERRORS.get(name)
-    if needed is None:
+    if needed is None or kind != "USER_ERROR":
         return QueryExecutionError(message)
     detail = str(getattr(error, "message", None) or error).lower()
     if needed and not any(fragment in detail for fragment in needed):

@@ -235,11 +235,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 ### Native confirmation of candidate errors (breaking)
 
 - On a native host, a candidate error now confirms a finding only when it is a recognized data
-  error: a listed Trino or Presto error name, a listed BigQuery `invalidQuery` message, or a
-  `QueryDataError` raised by a `--connection` function. Static errors, host and resource errors
-  and anything unrecognized leave the finding unverified. Before, any exception that was not a
-  network, authentication, quota or server failure verified it, including a BigQuery
-  `jobRateLimitExceeded` (HTTP 400), a missing job (404) and a Trino time limit.
+  error: a listed Trino or Presto error name of type `USER_ERROR`, a listed BigQuery
+  `invalidQuery` message, or a `QueryDataError` raised by a `--connection` function. Static errors,
+  host and resource errors and anything unrecognized leave the finding unverified. Before, any
+  exception that was not a network, authentication, quota or server failure verified it, including
+  a BigQuery `jobRateLimitExceeded` (HTTP 400), a missing job (404) and a Trino time limit.
 - A `--connection` function that raised a plain exception for a data error must raise
   `isitright.packs.sql.QueryDataError` for it to confirm.
 - The Trino, PrestoDB and BigQuery smoke runs count an expected error only when it is recognized;

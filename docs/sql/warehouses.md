@@ -318,7 +318,7 @@ and the difference say so). Example: the reference uses `SAFE_CAST(s AS INT64)` 
 
     | Class | Recognized by | Confirms |
     |---|---|---|
-    | Data error | Trino and Presto `DIVISION_BY_ZERO`, `INVALID_CAST_ARGUMENT`, `NUMERIC_VALUE_OUT_OF_RANGE`, `SUBQUERY_MULTIPLE_ROWS`, and `INVALID_FUNCTION_ARGUMENT` for an array subscript or a map key; BigQuery HTTP 400 `invalidQuery` for a division by zero, a bad value, an invalid date or time, an array index out of bounds, an overflow, a NULL array element or a scalar subquery with several rows; a `QueryDataError` your function raises | yes |
+    | Data error | Trino and Presto, with `error_type` `USER_ERROR`: `DIVISION_BY_ZERO`, `INVALID_CAST_ARGUMENT`, `NUMERIC_VALUE_OUT_OF_RANGE`, `SUBQUERY_MULTIPLE_ROWS`, and `INVALID_FUNCTION_ARGUMENT` for an array subscript or a map key; BigQuery HTTP 400 `invalidQuery` with a message starting `division by zero`, `Array index ... is out of bounds`, `Integer Overflow`, `Array cannot have a null element` or `Bad int64 value`; a `QueryDataError` your function raises | yes |
     | Static query error | Syntax, unknown column, table or function, type mismatch | no |
     | Host or resource error | Network error or transport timeout; HTTP 401, 403, 407, 408, 429 or 5xx; Trino resource, internal and external errors and cancellations; BigQuery rate limit, quota, backend, internal, resource, timeout and stopped reasons | no |
     | Unknown | Everything else, including HTTP 404, 409, 412, 422 and 499 | no |
@@ -327,12 +327,14 @@ and the difference say so). Example: the reference uses `SAFE_CAST(s AS INT64)` 
     verification note. The list is deliberately short: a data error missing from it costs a
     confirmation, not a finding. A function you supply with `--connection` raises
     `isitright.packs.sql.QueryDataError` for an error the data causes (or lets through a client
-    exception that carries a recognized `error_name`), and `OSError` (for example
+    exception that carries a recognized `error_name` and `error_type` `USER_ERROR`), and `OSError` (for example
     `ConnectionError`) when it cannot reach the engine. Because the state is inlined as literals,
     a Trino or Presto cast of a constant in the query text that always fails is not told apart from
-    one that fails on the data. The BigQuery messages for an invalid value, an invalid date, an
-    `int64` overflow and a scalar subquery, and the Trino names for an overflow and a scalar
-    subquery, have not been observed on a server; PrestoDB's error names have not been checked.
+    one that fails on the data. BigQuery's other data errors (a bad value of another type, an invalid
+    date or time, a scalar subquery with several rows, other overflow wordings) stay unknown until
+    their message text is observed or documented. `Bad int64 value` is taken from Google's
+    documentation, and the Trino overflow and scalar subquery names from Trino's source; neither has
+    been observed on a server, and no PrestoDB server has been run.
 - In the report the candidate's result is one `query_error` column holding the first line of the
   error message, so a replay and an exported eval case reproduce it.
 

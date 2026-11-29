@@ -8,7 +8,8 @@ Add authentication the way your deployment needs it; never write a password into
 
 The contract: return ``(column names, rows)``; let the client's exception through for an error of
 the query (a candidate error confirms only when the exception's ``error_name`` is a recognized data
-error); raise ``OSError`` (``ConnectionError``) when the server cannot be reached.
+error and its ``error_type`` is ``USER_ERROR``); raise ``OSError`` (``ConnectionError``) when the
+server cannot be reached.
 """
 
 from __future__ import annotations

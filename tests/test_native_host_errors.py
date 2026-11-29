@@ -395,8 +395,10 @@ def test_an_engine_error_name_decides_the_class(
     ("status", "reason", "message", "expected"),
     [
         (400, "invalidQuery", "division by zero: 1 / 0", QueryDataError),
-        (400, "invalidQuery", "Scalar subquery produced more than one element", QueryDataError),
-        (400, "invalidQuery", "Invalid date: 'x'", QueryDataError),
+        (400, "invalidQuery", "Array index 5 is out of bounds (overflow)", QueryDataError),
+        (400, "invalidQuery", "Integer Overflow", QueryDataError),
+        (400, "invalidQuery", "Array cannot have a null element; field f0_", QueryDataError),
+        (400, "invalidQuery", "Bad int64 value: x", QueryDataError),
         (400, "invalidQuery", "Syntax error: Unexpected keyword", QueryStaticError),
         (400, "invalidQuery", "No matching signature", QueryExecutionError),
         (400, "invalid", "division by zero: 1 / 0", QueryExecutionError),
@@ -413,8 +415,64 @@ def test_a_bigquery_reason_and_message_decide_the_class(
 
 
 def test_bigquery_messages_mean_nothing_on_another_engine() -> None:
+    """BigQuery's wording is not evidence about another engine."""
     error = _bigquery_error(400, "invalidQuery", "division by zero: 1 / 0")
     assert type(engine_error(error)) is QueryExecutionError
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Bad double value: x",
+        "Bad bool value: x",
+        "int64 overflow: 9223372036854775807 + 1",
+        "numeric overflow",
+        "Scalar subquery produced more than one element",
+        "Invalid date: 'x'",
+        "Invalid timestamp: 'x'",
+    ],
+)
+def test_a_bigquery_message_without_evidence_does_not_confirm(message: str) -> None:
+    """Plausible wordings that no run recorded and no documentation quotes stay unknown."""
+    error = _bigquery_error(400, "invalidQuery", message)
+    assert type(engine_error(error, "bigquery")) is QueryExecutionError
+    verification = _confirmed(error).findings[0].fidelity.verification
+    assert verification is not None and verification.status == "NOT_VERIFIED"
+
+
+_ABSENT = object()
+
+
+@pytest.mark.parametrize("kind", [_ABSENT, None, "", "SOMETHING_UNKNOWN", "user_error", 0])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "DIVISION_BY_ZERO",
+        "INVALID_CAST_ARGUMENT",
+        "NUMERIC_VALUE_OUT_OF_RANGE",
+        "SUBQUERY_MULTIPLE_ROWS",
+        "INVALID_FUNCTION_ARGUMENT",
+    ],
+)
+def test_a_data_error_name_needs_the_user_error_type(name: str, kind: Any) -> None:
+    attrs = {"error_name": name, "message": "Array subscript out of bounds"}
+    if kind is not _ABSENT:
+        attrs["error_type"] = kind
+    error = type("TrinoUserError", (Exception,), attrs)(name)
+    assert type(engine_error(error)) is QueryExecutionError
+
+
+@pytest.mark.parametrize("kind", ["INSUFFICIENT_RESOURCES", "INTERNAL_ERROR", "EXTERNAL"])
+def test_a_data_error_name_with_a_conflicting_type_is_a_host_error(kind: str) -> None:
+    error = _engine_query_error("INVALID_CAST_ARGUMENT", kind, "x")
+    assert type(engine_error(error)) is NativeHostError
+
+
+@pytest.mark.parametrize("kind", ["", "SOMETHING_UNKNOWN", "INTERNAL_ERROR"])
+def test_an_inconsistent_error_type_leaves_a_trino_finding_unverified(kind: str) -> None:
+    failure = _engine_query_error("INVALID_CAST_ARGUMENT", kind, "Cannot cast")
+    finding = _confirmed_on_trino(failure).findings[0]
+    assert finding.fidelity.verification.status == "NOT_VERIFIED"
 
 
 def test_every_recorded_native_error_is_recognized_as_a_data_error() -> None:
