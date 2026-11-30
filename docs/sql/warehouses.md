@@ -349,9 +349,22 @@ Spider 2.0's evaluator needs options the strict default does not have, all recor
 
 - `examples/sql/bigquery/`: a constructed schema and two queries, offline, a few seconds.
 - `examples/sql/spider2/`: the BigQuery tasks of Spider 2.0-lite whose published gold SQL passes in a published schemagate run (73 selected by a rule fixed before any audit ran; the rule and commits are in `selection.json`). Each task is audited from its table definitions only, under Spider's comparison settings and under isitright's strict default. Findings are emulated; none is confirmed on BigQuery unless you run the BigQuery steps. The scripts are `prepare.py` (selects and copies from two local clones), `run_demo.py`, `clean_cases.py` and `bigquery_steps.py`; the third-party licences are in `licenses/`. These are proposed fixtures, not a benchmark result.
-  - A task with several accepted `condition_cols` lists (17 of the 73) is audited once per list, and a benchmark finding counts only if **no** list accepts the candidate's result on that world, as Spider accepts a prediction that matches any of its gold files (0.7 used the first list only).
-  - The baseline step (`bigquery_steps.py baseline`) compares the candidate with each of Spider's result files and uses them as the reference where the gold SQL matches none; the gold SQL is the reference otherwise. The report keeps both counts.
-  - `clean_cases.py` runs hand-written worlds for `bq402`, `bq025` and `bq398`, the three findings the 0.7 review found hard to read, under both comparisons, and writes the inline text for confirmation on BigQuery. `bigquery_steps.py smoke-detected` sends the fixtures the pack refuses (`LIMIT` inside `ARRAY_AGG`, geography) so BigQuery's outcome can be recorded.
+  - A task with several accepted `condition_cols` lists (17 of the 73) is audited once per list. A
+    benchmark counterexample needs a world on which **every** list was evaluated and rejects the
+    candidate. Otherwise the task is `INCONCLUSIVE` if a search failed or a finding could not be
+    judged by every list, `ACCEPTED` if some list accepts each finding's result, and
+    `NOT_FOUND_WITHIN_BUDGET` if every search found nothing. Each list has its own budget (so such
+    a task gets several times the budget of a one-list task), and a search stops at its first
+    finding: a later world that every list rejects can be missed.
+  - The baseline step (`bigquery_steps.py baseline`) gives the published-benchmark verdict from
+    Spider's result files alone, mapped to the column lists as Spider's evaluator maps them
+    (`kept_against_spider_files`; `benchmark_unresolved` where a file or mapping is missing or
+    unreadable). Separately it reports whether the gold SQL agrees with the candidate
+    (`kept_with_gold_sql_as_reference`) and reproduces a published file (`gold_trusted`). The files
+    hold answers on the published data, so they are never the reference for a generated world.
+    `--write-results DIR` saves the candidate's results to check the verdicts with Spider's own
+    evaluator, which has not been done: the mapping is tested on synthetic files only.
+  - `clean_cases.py` runs hand-written worlds for `bq402`, `bq025` and `bq398`, the three findings the 0.7 review found hard to read, under both comparisons, and writes the inline text for confirmation on BigQuery. `bigquery_steps.py smoke-detected` sends the fixtures the pack refuses (`LIMIT` inside `ARRAY_AGG`, geography) so BigQuery's outcome can be recorded; the wildcard-table fixture needs real tables and is not tested. The `bq398` gold result is what DuckDB returned: its `LIMIT 3` has no outer `ORDER BY`, and one of its two column lists cannot be evaluated, so it is not a confirmed benchmark failure.
 
 ## Not supported
 

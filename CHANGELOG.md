@@ -245,6 +245,21 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - The Trino, PrestoDB and BigQuery smoke runs count an expected error only when it is recognized;
   otherwise they record `UNRECOGNIZED_ERROR`.
 
+### Spider 2.0-lite demo verdicts (breaking for its scripts)
+
+- The published-benchmark verdict comes from Spider's result files alone: a candidate that matches
+  any of them is accepted, whatever the gold SQL returns, and it is judged even when the gold query
+  fails or no column list fits it. `baseline` reports `kept_against_spider_files`,
+  `benchmark_unresolved`, `gold_trusted` and `kept_with_gold_sql_as_reference`; `kept_pairs`,
+  `kept`, `baseline_reference` and `baseline_agrees` are gone.
+- Result files are mapped to column lists as Spider's evaluator maps them; a list is no longer
+  reused for extra files, and missing or unrecognized files are reported.
+- A task with several column lists: a failed search or a missing outcome gives `INCONCLUSIVE`, not
+  `NOT_FOUND_WITHIN_BUDGET`; findings that a list accepts give `ACCEPTED`. The per-list budgets and
+  their limit are recorded.
+- `baseline --write-results DIR` saves the candidate's results; the `bq025` clean world uses a
+  synthetic country code.
+
 ### Fixes
 
 - **Data runner on Windows.** The runner sent its reply before it left the program's work directory, so a caller that deleted the directory at once could fail with `PermissionError: [WinError 32]` (seen as an intermittent failure of a live data audit). It now leaves the directory first.

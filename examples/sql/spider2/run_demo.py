@@ -259,51 +259,66 @@ def audit_one(task_id: str, out: Path, cap: float, nested_scope: str = "path") -
     return result
 
 
-def _rejected_by_all(entry: dict) -> bool:
-    """A finding is a benchmark finding when every accepted list was evaluated and none accepts."""
+def _rejected_by_all(entry: dict, lists: int) -> bool:
+    """A finding is a benchmark finding when every one of the ``lists`` accepted column lists has
+    an outcome on its world and every outcome is a rejection. A record without those outcomes is
+    not evidence of rejection."""
     if entry.get("status") != "COUNTEREXAMPLE_FOUND":
         return False
-    outcomes = entry["finding"].get("variant_outcomes")
-    if outcomes is None:  # an entry without outcomes: fall back on the accepting indexes
-        return not entry["finding"]["accepted_by_variants"]
-    return all(o == REJECTS for o in outcomes)
+    outcomes = entry["finding"].get("variant_outcomes") or []
+    return len(outcomes) == lists and all(o == REJECTS for o in outcomes)
+
+
+def _accepted(entry: dict) -> bool:
+    finding = entry["finding"]
+    return ACCEPTS in (finding.get("variant_outcomes") or []) or bool(
+        finding.get("accepted_by_variants")
+    )
+
+
+LIMITATION = (
+    "each accepted column list is searched on its own, with its own budget, and a search stops at "
+    "its first finding: a later world that every list rejects can be missed"
+)
+SEARCHED = ("COUNTEREXAMPLE_FOUND", "NOT_FOUND_WITHIN_BUDGET")
 
 
 def combine_variants(entries: list[dict], labels: list[str] | None = None) -> dict:
-    """The benchmark verdict of a task with several accepted column lists. A finding counts only if
-    every list was evaluated on the finding's world and none accepts the candidate's result
-    (Spider accepts a prediction that matches any of its gold files). A list that cannot be
-    evaluated on the gold SQL's columns is not a rejection: a finding that no list accepts but some
-    list could not judge is reported as unresolved, and the task is INCONCLUSIVE. The variant that
-    produced the verdict's finding is recorded (``found_by``), so a later step checks that one."""
+    """The benchmark verdict of a task with several accepted column lists, one search per list:
+
+    - ``COUNTEREXAMPLE_FOUND``: on some finding's world every list rejects the candidate's result.
+      The search that produced it is recorded (``found_by``), so a later step checks that one.
+    - ``INCONCLUSIVE``: no such world, and a search failed or did not run, or some finding is
+      neither accepted by a list nor rejected by all (a list could not be evaluated, or an outcome
+      is missing).
+    - ``ACCEPTED``: no such world, and every finding's result is accepted by some list.
+    - ``NOT_FOUND_WITHIN_BUDGET``: every search ran and found nothing.
+
+    A status shared by all searches that did not run (for example ``UNSUPPORTED``) is kept."""
     labels = labels or [f"benchmark[{i}]" for i in range(len(entries))]
     found = [i for i, e in enumerate(entries) if e.get("status") == "COUNTEREXAMPLE_FOUND"]
-    kept = [i for i in found if _rejected_by_all(entries[i])]
-    unresolved = [
-        i
-        for i in found
-        if i not in kept
-        and not entries[i]["finding"]["accepted_by_variants"]
-        and NOT_EVALUABLE in entries[i]["finding"].get("variant_outcomes", [])
-    ]
+    kept = [i for i in found if _rejected_by_all(entries[i], len(entries))]
+    accepted = [i for i in found if i not in kept and _accepted(entries[i])]
+    unresolved = [i for i in found if i not in kept and i not in accepted]
     statuses = [e.get("status") for e in entries]
     if kept:
         status = "COUNTEREXAMPLE_FOUND"
-    elif unresolved:
-        status = "INCONCLUSIVE"  # no list accepts, and some list could not be evaluated
-    elif found:
-        status = "NOT_FOUND_WITHIN_BUDGET"  # every finding is accepted under another list
-    elif all(s == statuses[0] for s in statuses):
+    elif statuses[0] not in SEARCHED and all(s == statuses[0] for s in statuses):
         status = statuses[0]
-    else:
+    elif unresolved or any(s not in SEARCHED for s in statuses):
         status = "INCONCLUSIVE"
+    elif accepted:
+        status = "ACCEPTED"
+    else:
+        status = "NOT_FOUND_WITHIN_BUDGET"
     out: dict = {
         "status": status,
         "variants": len(entries),
         "variant_statuses": statuses,
-        "findings_accepted_under_another_list": sum(
-            1 for i in found if entries[i]["finding"]["accepted_by_variants"]
-        ),
+        "searches": len(entries),
+        "attempts_by_variant": [e.get("attempts") for e in entries],
+        "limitation": LIMITATION,
+        "findings_accepted_under_another_list": len(accepted),
         "findings_unresolved": [
             {
                 "found_by": labels[i],

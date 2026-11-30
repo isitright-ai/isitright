@@ -28,11 +28,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
+from string import ascii_lowercase
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -330,12 +332,95 @@ def _sample(result: tuple[list[str], list[tuple[Any, ...]]], rows: int = 3) -> d
 # --- step 4: baseline ---------------------------------------------------------------------------
 
 
+def spider_files(
+    task_id: str, condition_cols: Any, gold_dir: Path
+) -> tuple[list[tuple[Path, list[int] | None]], list[str]]:
+    """Which of Spider's result files score a task, each with its column list (``None``: all
+    columns), and what could not be mapped. Follows ``spider2-lite/evaluation_suite/evaluate.py``
+    at the commit in ``selection.json``:
+
+    - ``<id>.csv`` is used alone. Otherwise the files ``<id>_a.csv``, ``<id>_b.csv``, ... are used,
+      sorted by name, and a prediction passes if it matches any of them.
+    - A list of lists gives one list per file, by position. A flat list applies to every file; with
+      a single suffixed file the evaluator reads only its first entry (and 0 means all columns).
+
+    Where the evaluator would fail, or would silently drop something, the problem is reported and
+    nothing is guessed: no list is reused for a file beyond the lists, and after a missing letter no
+    further file is mapped."""
+
+    def columns(value: Any) -> list[int] | None:
+        if not value:
+            return None
+        return [int(c) for c in value] if isinstance(value, list) else [int(value)]
+
+    own = re.compile(rf"^{re.escape(task_id)}(?![0-9A-Za-z]).*\.csv$")
+    names = sorted(p.name for p in gold_dir.glob(f"{task_id}*") if own.match(p.name))
+    single = f"{task_id}.csv"
+    suffixed = [n for n in names if re.match(rf"^{re.escape(task_id)}_[a-z]\.csv$", n)]
+    problems = [f"unrecognized: {n}" for n in names if n != single and n not in suffixed]
+    everything = condition_cols in (None, [], [[]], [None])
+    per_file = (
+        not everything
+        and isinstance(condition_cols, list)
+        and all(isinstance(c, list) for c in condition_cols)
+    )
+    pairs: list[tuple[Path, list[int] | None]] = []
+    if single in names:
+        if per_file:
+            problems.append(f"several column lists for the single file {single}")
+        else:
+            pairs.append((gold_dir / single, None if everything else columns(condition_cols)))
+    elif not suffixed:
+        problems.append(f"no result file for {task_id}")
+    elif everything:
+        pairs = [(gold_dir / n, None) for n in suffixed]
+    elif per_file:
+        if len(condition_cols) != len(suffixed):
+            problems.append(f"{len(condition_cols)} column lists for {len(suffixed)} result files")
+        for name, letter, value in zip(suffixed, ascii_lowercase, condition_cols, strict=False):
+            if name != f"{task_id}_{letter}.csv":
+                problems.append(f"expected {task_id}_{letter}.csv, found {name}")
+                break
+            pairs.append((gold_dir / name, columns(value)))
+    elif len(suffixed) > 1:
+        pairs = [(gold_dir / n, columns(condition_cols)) for n in suffixed]
+    elif isinstance(condition_cols, list):
+        pairs = [(gold_dir / suffixed[0], columns(condition_cols[0]))]
+    else:
+        problems.append(f"a single column number for the suffixed file {suffixed[0]}")
+    return pairs, problems
+
+
+def _write_result(path: Path, result: tuple[list[str], list[tuple[Any, ...]]]) -> None:
+    """A query result as the CSV Spider's evaluator reads (NULL as an empty cell)."""
+    import csv
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(result[0])
+        writer.writerows(["" if v is None else v for v in row] for row in result[1])
+
+
 def baseline(
-    runner: Runner, spider2: Path, demo: Path = HERE, only: list[str] | None = None
+    runner: Runner,
+    spider2: Path,
+    demo: Path = HERE,
+    only: list[str] | None = None,
+    write_results: Path | None = None,
 ) -> dict[str, Any]:
     """Run each task's gold and candidate SQL (the ORIGINAL, not the rewritten) once on the public
-    data and keep the pairs that match under the task's comparison. Spider's gold result is read
-    from ``spider2`` only to cross-check the gold run."""
+    data and judge two things separately:
+
+    - the benchmark verdict: the candidate's result against Spider's published result files
+      (``spider_files``): ``accepted``, ``rejected``, or ``unresolved`` when none matches and a
+      file or its mapping is missing or cannot be read. It does not depend on the gold SQL.
+    - the gold SQL against the candidate under the task's comparison, and whether the gold SQL
+      reproduces a published file (``gold_trusted``).
+
+    The files hold answers on the published data: they are never the reference for a generated
+    world. ``write_results`` saves the candidate's results as ``<id>.csv``, to check the verdicts
+    with Spider's own evaluator."""
     sys.path.insert(0, str(ROOT / "src"))
     from isitright.packs.sql.comparison import compare_results
     from isitright.packs.sql.models import (
@@ -368,119 +453,103 @@ def baseline(
         )
 
     def result_vs_files(
-        task: dict[str, Any], result: Any, csv_files: list[Path]
+        task: dict[str, Any], result: Any, pairs: list[tuple[Path, list[int] | None]]
     ) -> tuple[list[str], list[str]]:
-        """The Spider result files ``result`` matches, each under its own ``condition_cols`` (the
-        way Spider scores a prediction), and the files the comparison could not read."""
-        cols = task["condition_cols"]
-        variants = cols if cols and all(isinstance(c, list) for c in cols) else [cols]
+        """The mapped result files ``result`` matches, and the files the comparison could not
+        read."""
         matched: list[str] = []
         problems: list[str] = []
-        for index, path in enumerate(csv_files):
-            variant = (
-                variants[index] if len(variants) > 1 and index < len(variants) else variants[0]
-            )
-            rows = _read_csv_full(path)
-            if not rows:
-                continue
-            reference = QueryResult(
-                columns=[ResultColumn(name=n) for n in rows[0]],
-                rows=[
-                    [
-                        CanonicalValue(kind=CanonicalValueKind.NULL, value=None)
-                        if cell == ""
-                        else CanonicalValue(kind=CanonicalValueKind.TEXT, value=cell)
-                        for cell in row
-                    ]
-                    for row in rows[1:]
-                ],
-            )
-            policy = ComparisonPolicy(
-                columns=ColumnComparisonPolicy.CONTAINED,
-                ordering=OrderingPolicy.UNORDERED
-                if task["ignore_order"]
-                else OrderingPolicy.ORDERED,
-                null_as_zero=True,
-                float_absolute_tolerance=0.01,
-                reference_columns=[int(c) for c in variant] or None,
-            )
-            try:
+        for path, columns in pairs:
+            try:  # a file this comparison cannot read is not a match
+                rows = _read_csv_full(path)
+                if not rows:
+                    problems.append(f"{path.name}: empty file")
+                    continue
+                reference = QueryResult(
+                    columns=[ResultColumn(name=n) for n in rows[0]],
+                    rows=[
+                        [
+                            CanonicalValue(kind=CanonicalValueKind.NULL, value=None)
+                            if cell == ""
+                            else CanonicalValue(kind=CanonicalValueKind.TEXT, value=cell)
+                            for cell in row
+                        ]
+                        for row in rows[1:]
+                    ],
+                )
+                policy = ComparisonPolicy(
+                    columns=ColumnComparisonPolicy.CONTAINED,
+                    ordering=OrderingPolicy.UNORDERED
+                    if task["ignore_order"]
+                    else OrderingPolicy.ORDERED,
+                    null_as_zero=True,
+                    float_absolute_tolerance=0.01,
+                    reference_columns=columns,
+                )
                 if compare_results(reference, as_result(*result), policy=policy).matches:
                     matched.append(path.name)
-            except Exception as error:  # a file this comparison cannot read is not a match
+            except Exception as error:
                 problems.append(f"{path.name}: {type(error).__name__}")
         return matched, problems
 
-    def gold_vs_files(task: dict[str, Any], gold: Any, csv_files: list[Path]) -> dict[str, Any]:
-        """Is the gold SQL trustworthy as a reference? Only if its result on today's data equals one
-        of Spider's published result files. The files are what the benchmark scores; the SQL is
-        not."""
-        if not csv_files:
-            return {"gold_trusted": None, "gold_trust_basis": "no Spider result file for the task"}
-        matched, problems = result_vs_files(task, gold, csv_files)
+    def gold_vs_files(
+        task: dict[str, Any],
+        gold: Any,
+        pairs: list[tuple[Path, list[int] | None]],
+        unmapped: list[str],
+    ) -> dict[str, Any]:
+        """Does the gold SQL's result on today's data equal one of Spider's published files? The
+        files are what the benchmark scores; the SQL is not."""
+        if not pairs:
+            basis = "no Spider result file for the task"
+            if unmapped and not unmapped[-1].startswith("no result file"):
+                basis = f"Spider's result files could not be mapped: {'; '.join(unmapped)}"
+            return {"gold_trusted": None, "gold_trust_basis": basis}
+        matched, problems = result_vs_files(task, gold, pairs)
+        trusted: bool | None = True if matched else None if unmapped or problems else False
         basis = (
             f"the gold SQL's result on the real data equals Spider's result file {matched[0]}"
             if matched
-            else f"the gold SQL's result on the real data equals none of Spider's {len(csv_files)} "
+            else f"the gold SQL's result on the real data equals none of Spider's {len(pairs)} "
             "result files (the data may have changed since the files were made, or the gold SQL "
             "is not the query behind them)"
         )
-        out: dict[str, Any] = {"gold_matches_spider_files": matched, "gold_trusted": bool(matched)}
+        if trusted is None:
+            basis += f"; not all files could be judged: {'; '.join(unmapped + problems)}"
+        out: dict[str, Any] = {"gold_matches_spider_files": matched, "gold_trusted": trusted}
         out["gold_trust_basis"] = basis
         if problems:
             out["gold_vs_files_problems"] = problems
         return out
 
-    spider_gold = spider2 / "spider2-lite" / "evaluation_suite" / "gold" / "exec_result"
-    if not runner.dry_run_only and not spider_gold.is_dir():
-        raise SystemExit(f"{spider_gold} not found: --spider2 must be the Spider2 checkout")
-    out: list[dict[str, Any]] = []
-    for line in (demo / "tasks.jsonl").read_text(encoding="utf-8").splitlines():
-        task = json.loads(line)
-        if only and task["id"] not in only:
-            continue
-        entry: dict[str, Any] = {"id": task["id"]}
-        if runner.dry_run_only:
-            try:
-                runner.run((demo / "original" / "gold" / f"{task['id']}.sql").read_text("utf-8"))
-                entry["gold_estimate"] = runner.last_estimate
-                runner.run(
-                    (demo / "original" / "candidate" / f"{task['id']}.sql").read_text("utf-8")
-                )
-                entry["candidate_estimate"] = runner.last_estimate
-            except Exception as error:
-                entry["error"] = f"{type(error).__name__}: {str(error)[:160]}"
-            out.append(entry)
-            continue
+    def run_side(task_id: str, side: str, entry: dict[str, Any]) -> Any:
+        """The side's result, or None with the reason recorded in ``entry``."""
         try:
-            gold = runner.run((demo / "original" / "gold" / f"{task['id']}.sql").read_text("utf-8"))
-            cand = runner.run(
-                (demo / "original" / "candidate" / f"{task['id']}.sql").read_text("utf-8")
-            )
+            result = runner.run((demo / "original" / side / f"{task_id}.sql").read_text("utf-8"))
         except CapExceeded as error:
-            entry["skipped"] = str(error)
-            out.append(entry)
-            continue
+            entry.setdefault("skipped", str(error))
+            return None
         except Exception as error:
-            entry["error"] = f"{type(error).__name__}: {str(error)[:200]}"
-            out.append(entry)
-            continue
-        if not gold[0] or not cand[0]:
-            entry["error"] = "a query returned no column names; not compared"
-            out.append(entry)
-            continue
-        entry.update(gold_vs_files(task, gold, sorted(spider_gold.glob(f"{task['id']}*.csv"))))
-        # Spider keeps one gold result per accepted variant (`_a`, `_b`, ...) with its own
-        # `condition_cols`; a prediction passes if it matches any. Only the gold SQL's own result is
-        # available here, so try each list that fits its columns and keep the pair if one matches.
+            entry.setdefault("error", f"{side} query: {type(error).__name__}: {str(error)[:200]}")
+            return None
+        if not result[0]:
+            entry.setdefault("error", "a query returned no column names; not compared")
+            return None
+        return result
+
+    def gold_against_candidate(
+        task: dict[str, Any], gold: Any, cand: Any, entry: dict[str, Any]
+    ) -> Any:
+        """The comparison of the two queries' results, or None with the reason in ``entry``. Spider
+        keeps one gold result per accepted variant with its own ``condition_cols``; only the gold
+        SQL's own result is here, so each list that fits its columns is tried."""
         cols = task["condition_cols"]
         variants = cols if cols and all(isinstance(c, list) for c in cols) else [cols]
         fitting = [v for v in variants if all(0 <= int(c) < len(gold[0]) for c in v)]
         entry["condition_cols_lists_fitting"] = f"{len(fitting)} of {len(variants)}"
         if not fitting:
             entry["error"] = f"no condition_cols list fits the gold's {len(gold[0])} columns"
-            out.append(entry)
-            continue
+            return None
         match = None
         try:
             for variant in fitting:
@@ -499,29 +568,63 @@ def baseline(
                     break
         except Exception as error:  # one task's comparison must not lose the other tasks' runs
             entry["error"] = f"comparison: {type(error).__name__}: {str(error)[:200]}"
-            out.append(entry)
-            continue
+            return None
         assert match is not None
         entry["pair_matches_under_task_settings"] = match.matches
         entry["difference"] = match.difference
-        entry["gold_rows"], entry["candidate_rows"] = len(gold[1]), len(cand[1])
-        csv_files = sorted(spider_gold.glob(f"{task['id']}*.csv"))
-        # 0.9: where the gold SQL does not reproduce any of Spider's files, the files are the
-        # reference on the real data (Spider accepts a candidate that matches any of them).
-        cand_files, cand_problems = result_vs_files(task, cand, csv_files)
-        entry["candidate_matches_spider_files"] = cand_files
-        if cand_problems:
-            entry["candidate_vs_files_problems"] = cand_problems
-        if entry.get("gold_trusted") is False:
-            entry["baseline_reference"] = "Spider's result files (the gold SQL matches none)"
-            entry["baseline_agrees"] = bool(cand_files)
+        return match
+
+    spider_gold = spider2 / "spider2-lite" / "evaluation_suite" / "gold" / "exec_result"
+    if not runner.dry_run_only and not spider_gold.is_dir():
+        raise SystemExit(f"{spider_gold} not found: --spider2 must be the Spider2 checkout")
+    out: list[dict[str, Any]] = []
+    for line in (demo / "tasks.jsonl").read_text(encoding="utf-8").splitlines():
+        task = json.loads(line)
+        if only and task["id"] not in only:
+            continue
+        entry: dict[str, Any] = {"id": task["id"]}
+        out.append(entry)
+        if runner.dry_run_only:
+            try:
+                runner.run((demo / "original" / "gold" / f"{task['id']}.sql").read_text("utf-8"))
+                entry["gold_estimate"] = runner.last_estimate
+                runner.run(
+                    (demo / "original" / "candidate" / f"{task['id']}.sql").read_text("utf-8")
+                )
+                entry["candidate_estimate"] = runner.last_estimate
+            except Exception as error:
+                entry["error"] = f"{type(error).__name__}: {str(error)[:160]}"
+            continue
+        pairs, unmapped = spider_files(task["id"], task["condition_cols"], spider_gold)
+        entry["spider_gold_result_files"] = [path.name for path, _ in pairs]
+        gold = run_side(task["id"], "gold", entry)
+        cand = run_side(task["id"], "candidate", entry)
+        if cand is None:
+            entry["benchmark_verdict"] = "unresolved"
+            entry["benchmark_unresolved_reasons"] = ["the candidate query gave no result"]
         else:
-            entry["baseline_reference"] = "the gold SQL" + (
-                "" if entry.get("gold_trusted") else " (no Spider result file to check it)"
+            if write_results is not None:
+                _write_result(write_results / f"{task['id']}.csv", cand)
+            matched, problems = result_vs_files(task, cand, pairs)
+            reasons = unmapped + problems
+            entry["candidate_matches_spider_files"] = matched
+            entry["benchmark_verdict"] = (
+                "accepted" if matched else "unresolved" if reasons or not pairs else "rejected"
             )
-            entry["baseline_agrees"] = match.matches
-        entry["spider_gold_result_files"] = [p.name for p in csv_files]
-        csv_rows = [_read_csv(p) for p in csv_files]
+            if reasons:
+                entry["benchmark_unresolved_reasons"] = reasons
+        if gold is None:
+            entry["gold_trusted"] = None
+            entry["gold_trust_basis"] = "the gold SQL gave no result"
+            continue
+        entry.update(gold_vs_files(task, gold, pairs, unmapped))
+        if cand is None:
+            continue
+        entry["gold_rows"], entry["candidate_rows"] = len(gold[1]), len(cand[1])
+        match = gold_against_candidate(task, gold, cand, entry)
+        if match is None:
+            continue
+        csv_rows = [_read_csv(path) for path, _ in pairs]
         # Spider keeps one gold result per accepted variant; the gold SQL should match one of them
         entry["spider_gold_row_counts"] = [max(len(r) - 1, 0) for r in csv_rows]
         entry["gold_row_count_equals_spider_gold_csv"] = (
@@ -532,14 +635,18 @@ def baseline(
             entry["gold_sample"] = _sample(gold)
             entry["candidate_sample"] = _sample(cand)
             entry["spider_gold_csv_samples"] = [r[:4] for r in csv_rows]
-        out.append(entry)
-    kept = [e["id"] for e in out if e.get("baseline_agrees")]
-    gold_sql_kept = [e["id"] for e in out if e.get("pair_matches_under_task_settings")]
     return {
         "tasks": out,
-        "kept_pairs": kept,
-        "kept": len(kept),
-        "kept_with_gold_sql_as_reference": len(gold_sql_kept),
+        "kept_against_spider_files": [
+            e["id"] for e in out if e.get("benchmark_verdict") == "accepted"
+        ],
+        "benchmark_unresolved": [
+            e["id"] for e in out if e.get("benchmark_verdict") == "unresolved"
+        ],
+        "gold_trusted": [e["id"] for e in out if e.get("gold_trusted") is True],
+        "kept_with_gold_sql_as_reference": sum(
+            1 for e in out if e.get("pair_matches_under_task_settings")
+        ),
         **runner.summary(),
     }
 
@@ -745,6 +852,9 @@ def main(argv: list[str]) -> None:
     parser.add_argument("--results", type=Path, help="results directory of run_demo.py (confirm)")
     parser.add_argument("--only", help="comma-separated task ids (baseline)")
     parser.add_argument(
+        "--write-results", type=Path, help="baseline: save the candidate's results as <id>.csv"
+    )
+    parser.add_argument(
         "--dry-run-only", action="store_true", help="baseline: estimate, read nothing"
     )
     parser.add_argument("--max-bytes-per-query", type=int, default=2 * 1024**3)
@@ -777,7 +887,7 @@ def main(argv: list[str]) -> None:
             result = schema_check(runner)
         elif args.step == "baseline":
             only = args.only.split(",") if args.only else None
-            result = baseline(runner, args.spider2, only=only)
+            result = baseline(runner, args.spider2, only=only, write_results=args.write_results)
         else:
             result = rewrite_equivalence(runner, args.project, args.dataset)
     args.out.write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
