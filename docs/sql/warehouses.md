@@ -356,14 +356,25 @@ Spider 2.0's evaluator needs options the strict default does not have, all recor
     `NOT_FOUND_WITHIN_BUDGET` if every search found nothing. Each list has its own budget (so such
     a task gets several times the budget of a one-list task), and a search stops at its first
     finding: a later world that every list rejects can be missed.
-  - The baseline step (`bigquery_steps.py baseline`) gives the published-benchmark verdict from
-    Spider's result files alone, mapped to the column lists as Spider's evaluator maps them
-    (`kept_against_spider_files`; `benchmark_unresolved` where a file or mapping is missing or
-    unreadable). Separately it reports whether the gold SQL agrees with the candidate
-    (`kept_with_gold_sql_as_reference`) and reproduces a published file (`gold_trusted`). The files
-    hold answers on the published data, so they are never the reference for a generated world.
-    `--write-results DIR` saves the candidate's results to check the verdicts with Spider's own
-    evaluator, which has not been done: the mapping is tested on synthetic files only.
+  - Three results are easy to confuse. **Spider's official score** comes only from Spider's own
+    evaluator, which has not been run on these tasks. **isitright's assessment against the published
+    files** is what `bigquery_steps.py baseline` reports (`kept_against_spider_files`;
+    `benchmark_unresolved` where a file or mapping is missing or unreadable). **The comparison on
+    generated worlds** (`run_demo.py`, `clean_cases.py`) uses settings taken from Spider's
+    (`condition_cols`, `ignore_order`, NULL as zero, 0.01) and is not a Spider score either.
+  - The baseline maps result files to column lists as Spider's evaluator does and judges the
+    candidate from those files alone. Separately it reports whether the gold SQL agrees with the
+    candidate (`kept_with_gold_sql_as_reference`) and reproduces a published file (`gold_trusted`).
+    The files hold answers on the published data, so they are never the reference for a generated
+    world.
+  - The assessment was compared with the evaluator at the pinned commit on small synthetic files
+    (`tests/spider_evaluator_observations.json`; rerun with `compare_evaluator.py`). They differ,
+    on purpose, where the evaluator adds a relative tolerance of 1e-9 to the 0.01; sorts unordered
+    numbers as strings; reads text such as `NA` or `None` as missing, `true` as a boolean and `True`
+    as equal to 1; scores a task 0 because one file cannot be compared; or maps a file after a
+    missing letter. `--write-results DIR` saves the candidate's results to run the evaluator on them.
+    Of the 73 tasks' published files, one does not match its column lists (`bq060`: four lists, five
+    files).
   - `clean_cases.py` runs hand-written worlds for `bq402`, `bq025` and `bq398`, the three findings the 0.7 review found hard to read, under both comparisons, and writes the inline text for confirmation on BigQuery. `bigquery_steps.py smoke-detected` sends the fixtures the pack refuses (`LIMIT` inside `ARRAY_AGG`, geography) so BigQuery's outcome can be recorded; the wildcard-table fixture needs real tables and is not tested. The `bq398` gold result is what DuckDB returned: its `LIMIT 3` has no outer `ORDER BY`, and one of its two column lists cannot be evaluated, so it is not a confirmed benchmark failure.
 
 ## Not supported

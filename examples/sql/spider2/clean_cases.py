@@ -297,7 +297,7 @@ def main(argv: list[str]) -> int:
             "",
         ]
         md += [f"- {name}: {verdict}" for name, verdict in case["verdicts"].items()]
-        md += [f"- benchmark verdict over its column lists: {case['benchmark_verdict']}"]
+        md += [f"- isitright's verdict over Spider's column lists: {case['benchmark_verdict']}"]
         md += [
             "",
             f"**Reading (mine, a proposal):** {case['reading']}",

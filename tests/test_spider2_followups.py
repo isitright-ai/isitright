@@ -250,6 +250,8 @@ def test_spider_files_follows_the_evaluator(
             "expected bq001_b.csv",
         ),
         (["bq001.csv"], [[0], [1]], [], "several column lists for the single file"),
+        (["bq001_a.csv", "bq001_b.csv"], 1, [], "a single column number"),
+        (["bq001_a.csv"], 1, [], "a single column number"),
         (["bq001_a.csv", "bq001_1.csv"], [], ["bq001_a.csv"], "unrecognized: bq001_1.csv"),
     ],
 )
@@ -369,11 +371,110 @@ def test_a_file_without_a_list_is_not_compared_and_leaves_the_task_unresolved(
     assert any("1 column lists for 2" in r for r in entry["benchmark_unresolved_reasons"])
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"\xff\xfe\x00 not text",  # not UTF-8
+        b'id,tag\n"1,5\n',  # a quote never closed
+        b"id,tag\n1\n2,3,4\n",  # ragged rows
+        b"",
+    ],
+    ids=["bytes", "quote", "ragged", "empty"],
+)
+def test_an_unreadable_result_file_does_not_stop_the_later_tasks(
+    tmp_path: Path, content: bytes
+) -> None:
+    demo = _mini_demo(tmp_path)
+    task = json.loads((demo / "tasks.jsonl").read_text(encoding="utf-8"))
+    (demo / "tasks.jsonl").write_text(
+        json.dumps(task) + "\n" + json.dumps(dict(task, id="t2")) + "\n", encoding="utf-8"
+    )
+    for side in ("gold", "candidate"):
+        text = (demo / "original" / side / "t1.sql").read_text(encoding="utf-8")
+        (demo / "original" / side / "t2.sql").write_text(text, encoding="utf-8")
+    gold_dir = tmp_path / "spider2" / "spider2-lite" / "evaluation_suite" / "gold" / "exec_result"
+    (gold_dir / "t1.csv").write_bytes(content)
+    (gold_dir / "t2.csv").write_text("id,tag\n1,5\n", encoding="utf-8")
+    same = Client(respond=lambda sql: (["id", "tag"], [(1, 5)]))
+    out = steps.baseline(runner(same), tmp_path / "spider2", demo=demo)
+    first, second = out["tasks"]
+    assert first["benchmark_verdict"] == "unresolved" and first["benchmark_unresolved_reasons"]
+    assert second["benchmark_verdict"] == "accepted"
+    assert out["kept_against_spider_files"] == ["t2"] and out["benchmark_unresolved"] == ["t1"]
+
+
+def test_the_baseline_says_whose_assessment_it_is(tmp_path: Path) -> None:
+    out = _baseline(tmp_path, {"t1.csv": "id,tag\n1,5\n"}, _gold_left_candidate_cross)
+    assert "not a score from Spider's evaluator" in out["assessment"]
+    combined = run_demo.combine_variants([{"status": "NOT_FOUND_WITHIN_BUDGET"}] * 2)
+    assert "not a Spider score" in combined["comparison"]
+
+
+@pytest.mark.parametrize("column", [0, 1])
+def test_a_single_column_number_does_not_stop_the_baseline(tmp_path: Path, column: int) -> None:
+    demo = _mini_demo(tmp_path)
+    task = json.loads((demo / "tasks.jsonl").read_text(encoding="utf-8"))
+    task["condition_cols"] = column
+    (demo / "tasks.jsonl").write_text(json.dumps(task) + "\n", encoding="utf-8")
+    gold_dir = tmp_path / "spider2" / "spider2-lite" / "evaluation_suite" / "gold" / "exec_result"
+    (gold_dir / "t1.csv").write_text("id,tag\n1,5\n", encoding="utf-8")
+    same = Client(respond=lambda sql: (["id", "tag"], [(1, 5)]))
+    out = steps.baseline(runner(same), tmp_path / "spider2", demo=demo)
+    entry = out["tasks"][0]
+    assert entry["benchmark_verdict"] == "accepted"
+    assert entry["pair_matches_under_task_settings"] is True
+
+
+@pytest.mark.parametrize(
+    ("value", "cell", "verdict"),
+    [
+        (True, "True", "accepted"),
+        (False, "False", "accepted"),
+        (False, "True", "rejected"),
+        (True, "1", "rejected"),  # a boolean is not a number here
+    ],
+)
+def test_a_boolean_matches_the_files_the_way_pandas_writes_it(
+    tmp_path: Path, value: bool, cell: str, verdict: str
+) -> None:
+    same = lambda sql: (["flag"], [(value,)])  # noqa: E731
+    out = _baseline(tmp_path, {"t1.csv": f"flag\n{cell}\n"}, same)
+    assert out["tasks"][0]["benchmark_verdict"] == verdict
+    assert out["tasks"][0]["gold_trusted"] is (verdict == "accepted")
+
+
+def test_short_rows_and_blank_lines_are_read_as_pandas_reads_them(tmp_path: Path) -> None:
+    def respond(sql: str) -> tuple[list[str], list[tuple[Any, ...]]]:
+        return ["id", "tag"], [(1, None), (2, 5)]
+
+    out = _baseline(tmp_path, {"t1.csv": "id,tag\n1\n\n2,5\n"}, respond)
+    assert out["tasks"][0]["benchmark_verdict"] == "accepted"
+
+
 def test_the_candidate_results_can_be_written_for_spiders_evaluator(tmp_path: Path) -> None:
     demo = _mini_demo(tmp_path)
     same = Client(respond=lambda sql: (["id", "tag"], [(1, None)]))
     steps.baseline(runner(same), tmp_path / "spider2", demo=demo, write_results=tmp_path / "pred")
     assert (tmp_path / "pred" / "t1.csv").read_text(encoding="utf-8").split() == ["id,tag", "1,"]
+
+
+# --- against Spider's own evaluator -------------------------------------------------------------
+
+
+def test_the_recorded_comparison_with_spiders_evaluator_still_holds(tmp_path: Path) -> None:
+    """Spider's scores are recorded observations (its code is not run here). isitright must give
+    the recorded verdicts, and every case where the two differ must say why. A difference that
+    is a bug is fixed, not recorded."""
+    compare = _load("compare_evaluator")
+    path = Path(__file__).parent / "spider_evaluator_observations.json"
+    cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    verdicts = compare.isitright_side(cases, tmp_path)
+    assert verdicts == [c["isitright"] for c in cases]
+    for case, verdict in zip(cases, verdicts, strict=True):
+        differs = compare.disagrees(case["spider_score"], verdict)
+        assert differs == ("difference" in case), case["name"]
+        if differs:
+            assert case["difference"]["kind"] == "intentional" and case["difference"]["reason"]
 
 
 # --- clean counterexamples ----------------------------------------------------------------------

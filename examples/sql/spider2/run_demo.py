@@ -167,6 +167,7 @@ def audit_one(task_id: str, out: Path, cap: float, nested_scope: str = "path") -
         "constraints": constraints is not None,
         "gold_trusted": trust.get("trusted"),
         "settings": {
+            "comparison": COMPARISON,
             "condition_cols": record["condition_cols"],
             "ignore_order": record["ignore_order"],
             "wall_time_cap_seconds": cap,
@@ -281,6 +282,7 @@ LIMITATION = (
     "its first finding: a later world that every list rejects can be missed"
 )
 SEARCHED = ("COUNTEREXAMPLE_FOUND", "NOT_FOUND_WITHIN_BUDGET")
+COMPARISON = "generated worlds under Spider-inspired comparison settings; not a Spider score"
 
 
 def combine_variants(entries: list[dict], labels: list[str] | None = None) -> dict:
@@ -313,6 +315,7 @@ def combine_variants(entries: list[dict], labels: list[str] | None = None) -> di
         status = "NOT_FOUND_WITHIN_BUDGET"
     out: dict = {
         "status": status,
+        "comparison": COMPARISON,
         "variants": len(entries),
         "variant_statuses": statuses,
         "searches": len(entries),

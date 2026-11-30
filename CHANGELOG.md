@@ -259,6 +259,13 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   their limit are recorded.
 - `baseline --write-results DIR` saves the candidate's results; the `bq025` clean world uses a
   synthetic country code.
+- The baseline's result is isitright's assessment, not Spider's official score, and says so.
+  `compare_evaluator.py` compares the two on synthetic files; the intended differences are in
+  `docs/sql/warehouses.md`. Fixed by that comparison: boolean cells (`True`, `False`) now match,
+  rows shorter than the header are read, and a single column number no longer stops the run.
+- An unreadable result file no longer stops the baseline.
+- `confirm` counts a finding only with a successful native check on the recorded world and, for
+  the benchmark comparison, a rejection from every column list; missing evidence is unconfirmed.
 
 ### Fixes
 

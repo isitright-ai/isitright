@@ -277,6 +277,41 @@ def test_the_rewrite_check_compares_the_wildcard_with_the_rewrite() -> None:
     assert result["all_equal"] is True and len(result["checks"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("change", "lists", "confirmed"),
+    [
+        ({}, 2, True),
+        ({"verification": {"status": "NOT_VERIFIED"}}, 2, False),
+        ({"verification": None}, 2, False),
+        ({"verified_on": None}, 2, False),
+        ({"same_world_as_recorded": False}, 2, False),
+        ({"same_world_as_recorded": None}, 2, False),  # no recorded world: not shown
+        ({"native_variant_outcomes": None}, 2, False),
+        ({"native_variant_outcomes": []}, 2, False),
+        ({"native_variant_outcomes": ["rejects"]}, 2, False),  # one of two lists
+        ({"native_variant_outcomes": ["rejects", "accepts"]}, 2, False),
+        ({"native_variant_outcomes": ["rejects", "not_evaluable"]}, 2, False),
+        ({"native_variant_outcomes": ["rejects"]}, 1, True),
+        ({"native_variant_outcomes": None}, 1, False),
+        # the strict comparison has no column lists
+        ({"comparison": "strict", "native_variant_outcomes": None}, 2, True),
+        ({"comparison": "strict", "same_world_as_recorded": None}, 2, False),
+    ],
+)
+def test_a_confirmation_needs_positive_evidence_of_everything(
+    change: dict[str, Any], lists: int, confirmed: bool
+) -> None:
+    entry = {
+        "comparison": "benchmark",
+        "verified_on": "NATIVE_INLINE",
+        "verification": {"status": "VERIFIED"},
+        "same_world_as_recorded": True,
+        "native_variant_outcomes": ["rejects", "rejects"],
+        **change,
+    }
+    assert steps.confirms_recorded_finding(entry, lists) is confirmed
+
+
 def test_confirm_reruns_tasks_with_a_finding_on_the_given_host(tmp_path: Path) -> None:
     demo = _mini_demo(tmp_path)
     results = tmp_path / "results"
@@ -300,8 +335,9 @@ def test_confirm_reruns_tasks_with_a_finding_on_the_given_host(tmp_path: Path) -
         return ["id", "tag"], ([[10, None]] if "LEFT JOIN" in sql else [])
 
     result = steps.confirm(ConnectionHost(run=run), results, demo=demo)
-    assert result["total"] == 1 and result["verified"] == 1
+    assert result["total"] == 1 and result["verified"] == 0  # no recorded world to compare with
     assert result["confirmations"][0]["verified_on"] == "NATIVE_INLINE" and seen
+    assert result["confirmations"][0]["same_world_as_recorded"] is None
 
 
 def steps_dialect() -> Any:
@@ -549,3 +585,10 @@ def test_confirm_checks_the_variant_that_produced_the_finding_and_its_world(
     (row,) = right["confirmations"]
     assert row["same_world_as_recorded"] is True
     assert len(row["native_variant_outcomes"]) == 2  # every accepted list judged the native result
+    assert row["native_variant_outcomes"] == ["rejects", "rejects"]
+    assert row["confirms_recorded_finding"] is True and right["verified"] == 1
+    (results / "t1.json").write_text(json.dumps(summary(None)), encoding="utf-8")
+    unknown = steps.confirm(ConnectionHost(run=run), results, demo=demo)
+    (row,) = unknown["confirmations"]
+    assert row["verified_on"] == "NATIVE_INLINE" and row["same_world_as_recorded"] is None
+    assert row["confirms_recorded_finding"] is False and unknown["verified"] == 0

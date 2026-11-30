@@ -314,11 +314,29 @@ def _read_csv(path: Path) -> list[list[str]]:
 
 
 def _read_csv_full(path: Path) -> list[list[str]]:
+    """The file's rows, header first. As pandas reads them: blank lines are skipped and a row
+    shorter than the header ends in empty cells (one of Spider's files has such rows). A longer
+    row or a quote that never closes is an error."""
     import csv
 
     csv.field_size_limit(10**9)
     with path.open(encoding="utf-8-sig", newline="") as handle:
-        return [list(row) for row in csv.reader(handle)]
+        rows = [list(row) for row in csv.reader(handle, strict=True) if row]
+    if any(len(row) > len(rows[0]) for row in rows):
+        raise ValueError(f"{path.name}: a row is longer than the header")
+    return [row + [""] * (len(rows[0]) - len(row)) for row in rows]
+
+
+def _readable_rows(paths: list[Path]) -> list[list[list[str]]]:
+    """The rows of the files that can be read, for the diagnostics; an unreadable file is already
+    reported by the comparison and must not stop the run."""
+    out = []
+    for path in paths:
+        try:
+            out.append(_read_csv(path))
+        except Exception:  # reported where it was compared
+            continue
+    return out
 
 
 def _sample(result: tuple[list[str], list[tuple[Any, ...]]], rows: int = 3) -> dict[str, Any]:
@@ -382,12 +400,12 @@ def spider_files(
                 problems.append(f"expected {task_id}_{letter}.csv, found {name}")
                 break
             pairs.append((gold_dir / name, columns(value)))
+    elif not isinstance(condition_cols, list):
+        problems.append(f"a single column number for the suffixed files of {task_id}")
     elif len(suffixed) > 1:
         pairs = [(gold_dir / n, columns(condition_cols)) for n in suffixed]
-    elif isinstance(condition_cols, list):
-        pairs = [(gold_dir / suffixed[0], columns(condition_cols[0]))]
     else:
-        problems.append(f"a single column number for the suffixed file {suffixed[0]}")
+        pairs = [(gold_dir / suffixed[0], columns(condition_cols[0]))]
     return pairs, problems
 
 
@@ -402,6 +420,12 @@ def _write_result(path: Path, result: tuple[list[str], list[tuple[Any, ...]]]) -
         writer.writerows(["" if v is None else v for v in row] for row in result[1])
 
 
+ASSESSMENT = (
+    "isitright's comparison of the candidate with Spider's published result files; not a score "
+    "from Spider's evaluator, which reads and compares the files differently"
+)
+
+
 def baseline(
     runner: Runner,
     spider2: Path,
@@ -412,7 +436,8 @@ def baseline(
     """Run each task's gold and candidate SQL (the ORIGINAL, not the rewritten) once on the public
     data and judge two things separately:
 
-    - the benchmark verdict: the candidate's result against Spider's published result files
+    - isitright's assessment against the published files (not Spider's official score; see
+      ``compare_evaluator.py``): the candidate's result against Spider's result files
       (``spider_files``): ``accepted``, ``rejected``, or ``unresolved`` when none matches and a
       file or its mapping is missing or cannot be read. It does not depend on the gold SQL.
     - the gold SQL against the candidate under the task's comparison, and whether the gold SQL
@@ -452,6 +477,13 @@ def baseline(
             rows=[[canonical(v) for v in row] for row in rows],
         )
 
+    def as_file_result(names: list[str], rows: list[tuple[Any, ...]]) -> QueryResult:
+        """``as_result`` for a comparison with a result file, whose cells are text: a boolean as
+        the files hold it (``True``, ``False``, as pandas writes them)."""
+        return as_result(
+            names, [tuple(str(v) if isinstance(v, bool) else v for v in row) for row in rows]
+        )
+
     def result_vs_files(
         task: dict[str, Any], result: Any, pairs: list[tuple[Path, list[int] | None]]
     ) -> tuple[list[str], list[str]]:
@@ -486,7 +518,7 @@ def baseline(
                     float_absolute_tolerance=0.01,
                     reference_columns=columns,
                 )
-                if compare_results(reference, as_result(*result), policy=policy).matches:
+                if compare_results(reference, as_file_result(*result), policy=policy).matches:
                     matched.append(path.name)
             except Exception as error:
                 problems.append(f"{path.name}: {type(error).__name__}")
@@ -543,7 +575,9 @@ def baseline(
         """The comparison of the two queries' results, or None with the reason in ``entry``. Spider
         keeps one gold result per accepted variant with its own ``condition_cols``; only the gold
         SQL's own result is here, so each list that fits its columns is tried."""
-        cols = task["condition_cols"]
+        cols = task["condition_cols"] or []  # a bare 0 means all columns, as in the evaluator
+        if isinstance(cols, int):
+            cols = [cols]
         variants = cols if cols and all(isinstance(c, list) for c in cols) else [cols]
         fitting = [v for v in variants if all(0 <= int(c) < len(gold[0]) for c in v)]
         entry["condition_cols_lists_fitting"] = f"{len(fitting)} of {len(variants)}"
@@ -624,7 +658,7 @@ def baseline(
         match = gold_against_candidate(task, gold, cand, entry)
         if match is None:
             continue
-        csv_rows = [_read_csv(path) for path, _ in pairs]
+        csv_rows = _readable_rows([path for path, _ in pairs])
         # Spider keeps one gold result per accepted variant; the gold SQL should match one of them
         entry["spider_gold_row_counts"] = [max(len(r) - 1, 0) for r in csv_rows]
         entry["gold_row_count_equals_spider_gold_csv"] = (
@@ -637,6 +671,7 @@ def baseline(
             entry["spider_gold_csv_samples"] = [r[:4] for r in csv_rows]
     return {
         "tasks": out,
+        "assessment": ASSESSMENT,
         "kept_against_spider_files": [
             e["id"] for e in out if e.get("benchmark_verdict") == "accepted"
         ],
@@ -715,6 +750,23 @@ def rewrite_equivalence(runner: Runner, project: str, dataset: str) -> dict[str,
 
 
 # --- step 6: confirm the emulated findings -------------------------------------------------
+
+
+def confirms_recorded_finding(entry: dict[str, Any], lists: int) -> bool:
+    """A recorded finding is confirmed only on positive evidence: the native check succeeded, it
+    ran the recorded world and, for the benchmark comparison, every one of the task's ``lists``
+    column lists has an outcome on the native results and every outcome is a rejection."""
+    verification = entry.get("verification") or {}
+    if not (
+        entry.get("verified_on") == "NATIVE_INLINE"
+        and verification.get("status") == "VERIFIED"
+        and entry.get("same_world_as_recorded") is True
+    ):
+        return False
+    if entry.get("comparison") == "strict":
+        return True
+    outcomes = entry.get("native_variant_outcomes") or []
+    return len(outcomes) == lists and all(o == "rejects" for o in outcomes)
 
 
 def confirm(host: Any, results_dir: Path, demo: Path = HERE) -> dict[str, Any]:
@@ -812,16 +864,7 @@ def confirm(host: Any, results_dir: Path, demo: Path = HERE) -> dict[str, Any]:
                     else None,
                 }
             )
-    for e in out:  # a confirmation counts only for the recorded world and, for the benchmark, if
-        # no accepted list takes the native result
-        e["confirms_recorded_finding"] = (
-            e["verified_on"] == "NATIVE_INLINE"
-            and e["same_world_as_recorded"] is not False
-            and (
-                e["native_variant_outcomes"] is None
-                or set(e["native_variant_outcomes"]) == {"rejects"}
-            )
-        )
+            out[-1]["confirms_recorded_finding"] = confirms_recorded_finding(out[-1], len(variants))
     verified = sum(1 for e in out if e["confirms_recorded_finding"])
     return {
         "confirmations": out,
