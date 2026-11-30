@@ -116,7 +116,7 @@ def smoke(host: Any, fixtures: list[Any] | None = None) -> dict[str, Any]:
     from isitright.packs.sql.inline import inline_sql
     from isitright.packs.sql.mapping import build_model
     from isitright.packs.sql.replaying import _state
-    from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+    from isitright.packs.sql.sqlite_sandbox import QueryDataError, QueryExecutionError
     from isitright.packs.sql.warehouse_ddl import parse_warehouse_schema
     from isitright.packs.sql.warehouse_sql import parse_query, resolve_tables
     from tests.warehouse_fixtures import BQ_DDL, BQ_ROWS, ERROR, FIXTURES
@@ -133,8 +133,10 @@ def smoke(host: Any, fixtures: list[Any] | None = None) -> dict[str, Any]:
         try:
             result = host.run_inline(text, dialect, timeout_seconds=60, max_rows=100)
             observed: Any = [[cell.value for cell in row] for row in result.rows]
-        except QueryExecutionError as error:
+        except QueryDataError as error:
             observed, detail = ERROR, str(error)[:200]
+        except QueryExecutionError as error:  # not a recognized data error
+            observed, detail = "UNRECOGNIZED_ERROR", str(error)[:200]
         else:
             detail = ""
         expected = fixture.native
@@ -187,7 +189,7 @@ def smoke_detected(host: Any, fixtures: list[Any] | None = None) -> dict[str, An
     from isitright.packs.sql.mapping import build_model
     from isitright.packs.sql.native import NativeHostError
     from isitright.packs.sql.replaying import _state
-    from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+    from isitright.packs.sql.sqlite_sandbox import QueryDataError, QueryExecutionError
     from isitright.packs.sql.warehouse_ddl import parse_warehouse_schema
     from isitright.packs.sql.warehouse_sql import resolve_tables
     from tests.warehouse_fixtures import BQ_DDL, BQ_ROWS, ERROR, FIXTURES
@@ -211,8 +213,14 @@ def smoke_detected(host: Any, fixtures: list[Any] | None = None) -> dict[str, An
             result = host.run_inline(text, dialect, timeout_seconds=60, max_rows=100)
         except NativeHostError as error:  # the host could not run it: no outcome either way
             row.update(outcome="not run", reason=str(error)[:200])
-        except QueryExecutionError as error:
+        except QueryDataError as error:
             row.update(outcome="observed", observed_native=ERROR, detail=str(error)[:200])
+        except QueryExecutionError as error:
+            row.update(
+                outcome="observed",
+                observed_native="UNRECOGNIZED_ERROR",
+                detail=str(error)[:200],
+            )
         else:
             observed = [[cell.value for cell in r] for r in result.rows]
             row.update(outcome="observed", observed_native=observed, detail="")

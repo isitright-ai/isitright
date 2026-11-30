@@ -1,14 +1,17 @@
-"""A native host tells the query's own error apart from a failure to reach the engine.
+"""A native host confirms a candidate error only when it recognizes a data error.
 
-Confirmation reads a query error of the candidate as "the candidate errors natively too", which
-verifies a finding. A failure to reach the engine (a network error, an authentication, quota or
-server error) must leave the finding unverified instead.
+Confirmation reads a data error of the candidate as "the candidate errors natively too", which
+verifies a finding. A failure to reach the engine, a resource limit, a static query error and any
+error that is not recognized must leave the finding unverified instead.
 
 Proposed fixture: pending owner review (fake clients and queries written by Claude).
 """
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -20,7 +23,11 @@ from isitright.packs.sql import BigQueryHost, check
 from isitright.packs.sql.dialects import get_dialect
 from isitright.packs.sql.errors import SqlInputError
 from isitright.packs.sql.native import ConnectionHost, NativeHostError, TrinoHost, engine_error
-from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+from isitright.packs.sql.sqlite_sandbox import (
+    QueryDataError,
+    QueryExecutionError,
+    QueryStaticError,
+)
 
 DDL = "CREATE TABLE t (id INT64, s STRING)"
 SAFE = "SELECT id, SAFE_CAST(s AS INT64) AS n FROM t"
@@ -83,10 +90,102 @@ def test_a_failure_to_reach_bigquery_does_not_confirm_a_candidate_error(
     assert report.findings[0].fidelity.verified_on is None
 
 
-def test_a_query_error_on_bigquery_still_confirms_the_candidate_error() -> None:
-    report = _confirmed(RuntimeError("Bad int64 value: x"))
+def _bigquery_error(status: int, reason: str, message: str) -> Exception:
+    """Shaped like google.api_core's errors: ``code`` and a list of ``errors`` with a reason."""
+    errors = [{"reason": reason, "message": message, "location": "query"}]
+    return type("BadRequest", (Exception,), {"code": status, "errors": errors})(message)
+
+
+def _engine_query_error(name: str, kind: str, message: str) -> Exception:
+    """Shaped like the trino client's query errors: ``error_name``, ``error_type``, ``message``."""
+    attrs = {"error_name": name, "error_type": kind, "message": message}
+    return type("TrinoUserError", (Exception,), attrs)(f"name={name}, message={message}")
+
+
+def test_a_data_error_on_bigquery_confirms_the_candidate_error() -> None:
+    report = _confirmed(_bigquery_error(400, "invalidQuery", "Bad int64 value: x"))
     verification = report.findings[0].fidelity.verification
     assert verification is not None and verification.status == "VERIFIED"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError("Bad int64 value: x"),  # the right words are not a structured data error
+        _bigquery_error(400, "jobRateLimitExceeded", "Exceeded rate limits"),
+        _bigquery_error(400, "jobBackendError", "The job encountered an error"),
+        _bigquery_error(400, "jobInternalError", "The job encountered an internal error"),
+        _bigquery_error(400, "resourcesExceeded", "Resources exceeded"),
+        _bigquery_error(400, "invalidQuery", "Unrecognized name: x"),
+        _bigquery_error(400, "invalidQuery", "Something nobody has listed"),
+        _bigquery_error(404, "notFound", "Not found: Job p:US.j"),
+        _bigquery_error(409, "duplicate", "Already Exists"),
+        _bigquery_error(499, "stopped", "Job execution was cancelled"),
+    ],
+    ids=[
+        "runtime-error",
+        "rate-limit-400",
+        "backend-400",
+        "internal-400",
+        "resources-400",
+        "static-name",
+        "unlisted-400",
+        "missing-job-404",
+        "conflict-409",
+        "cancelled-499",
+    ],
+)
+def test_nothing_but_a_recognized_data_error_confirms_on_bigquery(failure: Exception) -> None:
+    verification = _confirmed(failure).findings[0].fidelity.verification
+    assert verification is not None and verification.status == "NOT_VERIFIED", verification
+
+
+def _confirmed_on_trino(failure: BaseException) -> Any:
+    """The reference runs; the candidate's execution fails with ``failure``."""
+
+    class Cursor:
+        description = [("id", "bigint"), ("n", "bigint")]  # noqa: RUF012
+
+        def execute(self, sql: str) -> None:
+            if "TRY_CAST" not in sql:
+                raise failure
+
+        def fetchmany(self, size: int) -> list[tuple[Any, ...]]:
+            return [(10, None)]
+
+    class Connection:
+        def cursor(self) -> Cursor:
+            return Cursor()
+
+        def close(self) -> None:
+            pass
+
+    return check(
+        reference_sql="SELECT id, TRY_CAST(s AS BIGINT) AS n FROM t",
+        candidate_sql="SELECT id, CAST(s AS BIGINT) AS n FROM t",
+        dialect="trino",
+        ddl="CREATE TABLE t (id bigint, s varchar)",
+        confirm=TrinoHost(connect=Connection),
+    )
+
+
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [
+        (_engine_query_error("INVALID_CAST_ARGUMENT", "USER_ERROR", "Cannot cast"), "VERIFIED"),
+        (_engine_query_error("EXCEEDED_TIME_LIMIT", "INSUFFICIENT_RESOURCES", "x"), "NOT_VERIFIED"),
+        (_engine_query_error("QUERY_QUEUE_FULL", "INSUFFICIENT_RESOURCES", "x"), "NOT_VERIFIED"),
+        (_engine_query_error("SYNTAX_ERROR", "USER_ERROR", "x"), "NOT_VERIFIED"),
+        (_engine_query_error("SOMETHING_NEW", "USER_ERROR", "x"), "NOT_VERIFIED"),
+        (RuntimeError("TrinoUserError(DIVISION_BY_ZERO)"), "NOT_VERIFIED"),
+    ],
+    ids=["cast", "time-limit", "queue-full", "syntax", "unlisted", "runtime-error"],
+)
+def test_nothing_but_a_recognized_data_error_confirms_on_trino(
+    failure: BaseException, status: str
+) -> None:
+    finding = _confirmed_on_trino(failure).findings[0]
+    assert finding.fidelity.verification.status == status, finding.fidelity.verification
 
 
 @pytest.mark.parametrize(
@@ -96,6 +195,8 @@ def test_a_query_error_on_bigquery_still_confirms_the_candidate_error() -> None:
         (RuntimeError("INVALID_CAST_ARGUMENT"), QueryExecutionError),
         (ConnectionRefusedError("refused"), NativeHostError),
         (OSError("network is unreachable"), NativeHostError),
+        (QueryDataError("the function says the data caused it"), QueryDataError),
+        (NativeHostError("the function says the engine did"), NativeHostError),
     ],
 )
 def test_the_connection_host_classifies_what_the_users_function_raises(
@@ -195,10 +296,10 @@ def test_bigquery_result_failures_by_status_do_not_confirm(status: int) -> None:
     assert verification.fidelity.verification.status == "NOT_VERIFIED"
 
 
-@pytest.mark.parametrize("status", [400, 404])
-def test_bigquery_result_failures_about_the_query_still_confirm(status: int) -> None:
+@pytest.mark.parametrize("status", [400, 404, 409, 412, 422, 499])
+def test_a_status_alone_does_not_confirm(status: int) -> None:
     finding = _confirmed(_with_status("GoogleShaped", code=status)).findings[0]
-    assert finding.fidelity.verification.status == "VERIFIED"
+    assert finding.fidelity.verification.status == "NOT_VERIFIED"
 
 
 @pytest.mark.parametrize(
@@ -262,6 +363,138 @@ def test_a_missing_client_library_is_still_an_input_error_not_a_host_error() -> 
         )
 
 
+# --- the four classes ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "message", "expected"),
+    [
+        ("DIVISION_BY_ZERO", "USER_ERROR", "Division by zero", QueryDataError),
+        ("NUMERIC_VALUE_OUT_OF_RANGE", "USER_ERROR", "bigint overflow", QueryDataError),
+        ("SUBQUERY_MULTIPLE_ROWS", "USER_ERROR", "multiple rows", QueryDataError),
+        ("INVALID_FUNCTION_ARGUMENT", "USER_ERROR", "Key not present in map: z", QueryDataError),
+        ("INVALID_FUNCTION_ARGUMENT", "USER_ERROR", "pattern is wrong", QueryExecutionError),
+        ("EXCEEDED_TIME_LIMIT", "INSUFFICIENT_RESOURCES", "x", NativeHostError),
+        ("EXCEEDED_MEMORY_LIMIT", "", "x", NativeHostError),
+        ("EXCEEDED_LOCAL_MEMORY_LIMIT", "", "x", NativeHostError),
+        ("QUERY_QUEUE_FULL", "", "x", NativeHostError),
+        ("DIVISION_BY_ZERO", "INTERNAL_ERROR", "x", NativeHostError),
+        ("USER_CANCELED", "USER_ERROR", "x", NativeHostError),
+        ("SYNTAX_ERROR", "USER_ERROR", "x", QueryStaticError),
+        ("COLUMN_NOT_FOUND", "USER_ERROR", "x", QueryStaticError),
+        ("SOMETHING_NEW", "USER_ERROR", "x", QueryExecutionError),
+    ],
+)
+def test_an_engine_error_name_decides_the_class(
+    name: str, kind: str, message: str, expected: type[Exception]
+) -> None:
+    assert type(engine_error(_engine_query_error(name, kind, message))) is expected
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "message", "expected"),
+    [
+        (400, "invalidQuery", "division by zero: 1 / 0", QueryDataError),
+        (400, "invalidQuery", "Array index 5 is out of bounds (overflow)", QueryDataError),
+        (400, "invalidQuery", "Integer Overflow", QueryDataError),
+        (400, "invalidQuery", "Array cannot have a null element; field f0_", QueryDataError),
+        (400, "invalidQuery", "Bad int64 value: x", QueryDataError),
+        (400, "invalidQuery", "Syntax error: Unexpected keyword", QueryStaticError),
+        (400, "invalidQuery", "No matching signature", QueryExecutionError),
+        (400, "invalid", "division by zero: 1 / 0", QueryExecutionError),
+        (404, "invalidQuery", "division by zero: 1 / 0", QueryExecutionError),
+        (400, "jobRateLimitExceeded", "x", NativeHostError),
+        (400, "timeout", "x", NativeHostError),
+    ],
+)
+def test_a_bigquery_reason_and_message_decide_the_class(
+    status: int, reason: str, message: str, expected: type[Exception]
+) -> None:
+    error = _bigquery_error(status, reason, message)
+    assert type(engine_error(error, "bigquery")) is expected
+
+
+def test_bigquery_messages_mean_nothing_on_another_engine() -> None:
+    """BigQuery's wording is not evidence about another engine."""
+    error = _bigquery_error(400, "invalidQuery", "division by zero: 1 / 0")
+    assert type(engine_error(error)) is QueryExecutionError
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Bad double value: x",
+        "Bad bool value: x",
+        "int64 overflow: 9223372036854775807 + 1",
+        "numeric overflow",
+        "Scalar subquery produced more than one element",
+        "Invalid date: 'x'",
+        "Invalid timestamp: 'x'",
+    ],
+)
+def test_a_bigquery_message_without_evidence_does_not_confirm(message: str) -> None:
+    """Plausible wordings that no run recorded and no documentation quotes stay unknown."""
+    error = _bigquery_error(400, "invalidQuery", message)
+    assert type(engine_error(error, "bigquery")) is QueryExecutionError
+    verification = _confirmed(error).findings[0].fidelity.verification
+    assert verification is not None and verification.status == "NOT_VERIFIED"
+
+
+_ABSENT = object()
+
+
+@pytest.mark.parametrize("kind", [_ABSENT, None, "", "SOMETHING_UNKNOWN", "user_error", 0])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "DIVISION_BY_ZERO",
+        "INVALID_CAST_ARGUMENT",
+        "NUMERIC_VALUE_OUT_OF_RANGE",
+        "SUBQUERY_MULTIPLE_ROWS",
+        "INVALID_FUNCTION_ARGUMENT",
+    ],
+)
+def test_a_data_error_name_needs_the_user_error_type(name: str, kind: Any) -> None:
+    attrs = {"error_name": name, "message": "Array subscript out of bounds"}
+    if kind is not _ABSENT:
+        attrs["error_type"] = kind
+    error = type("TrinoUserError", (Exception,), attrs)(name)
+    assert type(engine_error(error)) is QueryExecutionError
+
+
+@pytest.mark.parametrize("kind", ["INSUFFICIENT_RESOURCES", "INTERNAL_ERROR", "EXTERNAL"])
+def test_a_data_error_name_with_a_conflicting_type_is_a_host_error(kind: str) -> None:
+    error = _engine_query_error("INVALID_CAST_ARGUMENT", kind, "x")
+    assert type(engine_error(error)) is NativeHostError
+
+
+@pytest.mark.parametrize("kind", ["", "SOMETHING_UNKNOWN", "INTERNAL_ERROR"])
+def test_an_inconsistent_error_type_leaves_a_trino_finding_unverified(kind: str) -> None:
+    failure = _engine_query_error("INVALID_CAST_ARGUMENT", kind, "Cannot cast")
+    finding = _confirmed_on_trino(failure).findings[0]
+    assert finding.fidelity.verification.status == "NOT_VERIFIED"
+
+
+def test_every_recorded_native_error_is_recognized_as_a_data_error() -> None:
+    """The errors Trino 484 and BigQuery returned for the fixtures, as recorded."""
+    path = Path(__file__).parent / "warehouse_native_observations.json"
+    records = json.loads(path.read_text(encoding="utf-8"))["records"]
+    errors = [r for r in records if r["observed"] == "ERROR"]
+    assert {r["engine"] for r in errors} == {"trino", "bigquery"}
+    for record in errors:
+        if record["engine"] == "trino":
+            match = re.search(r'type=(\w+), name=(\w+), message="(.*)", query_id', record["error"])
+            assert match is not None, record["id"]
+            kind, name, message = match.groups()
+            classified = engine_error(_engine_query_error(name, kind, message))
+        else:
+            reason = re.search(r"reason: (\w+), location: \w+, message: (.*)", record["error"])
+            assert reason is not None, record["id"]
+            error = _bigquery_error(400, reason.group(1), reason.group(2))
+            classified = engine_error(error, "bigquery")
+        assert type(classified) is QueryDataError, (record["id"], record["error"])
+
+
 # --- the real exception classes, when the client libraries are installed -------------------------
 # (the extras ``bigquery`` and ``trino`` are not in CI's ``all``, so these run only where the
 # libraries are present; the shapes above are the same ones, written by hand)
@@ -274,7 +507,7 @@ def test_trino_client_classes_are_told_apart() -> None:
     for name in ("Http502Error", "Http503Error", "Http504Error"):
         assert type(engine_error(getattr(exceptions, name)("x"))) is NativeHostError, name
     query = {"errorName": "DIVISION_BY_ZERO", "message": "Division by zero", "errorCode": 8}
-    assert type(engine_error(exceptions.TrinoUserError(query))) is QueryExecutionError
+    assert type(engine_error(exceptions.TrinoUserError(query))) is QueryDataError
 
 
 def test_google_client_classes_are_told_apart() -> None:

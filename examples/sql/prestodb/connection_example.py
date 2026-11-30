@@ -6,9 +6,10 @@ Uses the ``presto-python-client`` package (``pip install presto-python-client``)
 ``PRESTODB_PORT`` (default 8080), ``PRESTODB_USER``, ``PRESTODB_CATALOG``, ``PRESTODB_SCHEMA``.
 Add authentication the way your deployment needs it; never write a password into this file.
 
-The contract: return ``(column names, rows)``; raise any exception for an error of the query; raise
-``OSError`` (``ConnectionError``) when the server cannot be reached, so the finding stays
-unconfirmed instead of being read as the query's own error.
+The contract: return ``(column names, rows)``; let the client's exception through for an error of
+the query (a candidate error confirms only when the exception's ``error_name`` is a recognized data
+error and its ``error_type`` is ``USER_ERROR``); raise ``OSError`` (``ConnectionError``) when the
+server cannot be reached.
 """
 
 from __future__ import annotations

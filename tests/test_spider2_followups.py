@@ -266,6 +266,6 @@ def test_the_detected_fixtures_are_sent_inline_except_the_one_that_needs_real_ta
     assert by_id["bq-wildcard-table"]["outcome"] == "not sent"
     assert "wildcard table" in by_id["bq-wildcard-table"]["reason"]
     assert by_id["bq-array-agg-limit"]["observed_native"] == [["[1, 2]"]]
-    assert by_id["bq-geography"]["observed_native"] == "ERROR"
+    assert by_id["bq-geography"]["observed_native"] == "UNRECOGNIZED_ERROR"
     assert len(sent) == 2 and all("`d.t`" not in s and " d.t" not in s for s in sent)
     assert report["counts"] == {"observed": 2, "not sent": 1}
