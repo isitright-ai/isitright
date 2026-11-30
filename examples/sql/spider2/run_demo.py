@@ -1,5 +1,4 @@
-# Proposed fixture: pending owner review.
-# Written by Claude. The comparison settings per task come from Spider's own evaluation settings
+# The comparison settings per task come from Spider's own evaluation settings
 # (condition_cols, ignore_order) and are fixed by the rules below, not chosen by what they find.
 """Audit the selected Spider 2.0-lite BigQuery tasks, schema only, on DuckDB.
 

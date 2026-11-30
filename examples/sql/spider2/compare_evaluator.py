@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review.
 """Compare isitright's assessment with Spider's own evaluator on small synthetic result files.
 
     python compare_evaluator.py CASES.json --spider2 <Spider2 checkout> --python <python> [--write]

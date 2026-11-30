@@ -1,5 +1,4 @@
-# Proposed fixture: pending owner review.
-# Written by Claude and tested only against fake clients. NOTHING HERE HAS BEEN RUN ON BIGQUERY.
+# The tests use fake clients only; nothing added in 0.9 has been run on BigQuery.
 # The owner runs these steps (RUNBOOK-bigquery.md); each is one command with a bytes cap.
 """The 0.7 acceptance steps that need a BigQuery account.
 

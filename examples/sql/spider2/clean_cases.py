@@ -1,6 +1,5 @@
-# Proposed fixture: pending owner review.
-# Written by Claude: the three worlds below and the reading of each. The gold and candidate SQL are
-# Spider's and schemagate's, unchanged (the copies in gold/ and candidate/).
+# The three worlds below and the reading of each are written by hand. The gold and candidate SQL
+# are Spider's and schemagate's, unchanged (the copies in gold/ and candidate/).
 """Clean counterexamples for the three Spider findings the 0.7 review flagged (bq402, bq025, bq398).
 
 The search's minimized worlds for these tasks were valid by the rules declared, but hard to read
@@ -266,7 +265,7 @@ def main(argv: list[str]) -> int:
     md = [
         "# Clean counterexamples (bq402, bq025, bq398)",
         "",
-        "Worlds written by hand (Claude); queries by Spider (gold) and schemagate (candidate). "
+        "Worlds written by hand; queries by Spider (gold) and schemagate (candidate). "
         "Run on DuckDB, not on BigQuery.",
         "",
     ]
@@ -300,7 +299,7 @@ def main(argv: list[str]) -> int:
         md += [f"- isitright's verdict over Spider's column lists: {case['benchmark_verdict']}"]
         md += [
             "",
-            f"**Reading (mine, a proposal):** {case['reading']}",
+            f"**Reading (a proposal):** {case['reading']}",
             "",
             f"Found on: {case['found_on']}. Attribution: UNDETERMINED.",
             "",

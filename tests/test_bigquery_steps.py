@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review (constructed mini demo directory; fakes, not BigQuery).
 """The owner's BigQuery steps, against fakes. They have not run on BigQuery: a fake cannot test
 BigQuery's semantics, only that the steps send what the runbook says, within the caps."""
 

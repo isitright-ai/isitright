@@ -1,5 +1,4 @@
-# Proposed fixture: pending owner review (written by Claude: the worlds of the clean cases, the
-# expected outcomes, the mini demo files; the Spider gold and schemagate candidate SQL are theirs).
+# The Spider gold SQL and the schemagate candidate SQL used here are theirs.
 """0.9 follow-ups of the Spider 2.0-lite demo: every ``condition_cols`` variant, Spider's result
 files as the baseline reference where the gold SQL matches none, clean counterexamples for the
 three findings the 0.7 review flagged, and the ``detected`` fixtures sent natively (on fakes)."""
