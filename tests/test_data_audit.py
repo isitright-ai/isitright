@@ -12,6 +12,7 @@ pytest.importorskip("pandas")
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
 from isitright.core.evidence import AuditReport, DivergenceStatus
+from isitright.core.search import Verdict
 from isitright.packs.data.audit import AuditConfig, AuditInputError, DataAudit
 from isitright.packs.data.host import UntrustedCodeError
 from isitright.packs.data.reports import (
@@ -129,6 +130,59 @@ def test_a_narrative_answer_cannot_be_judged(audit: DataAudit) -> None:
     assert (
         case.errors[0]["code"] == "CANNOT_JUDGE" or case.errors[0]["code"] == "BASELINE_DISAGREES"
     )
+
+
+def _judging(audit: DataAudit, monkeypatch: pytest.MonkeyPatch, unjudged) -> None:  # type: ignore[no-untyped-def]
+    """Judge the original data for real; then call the worlds ``unjudged`` picks undecidable."""
+    real, calls = audit.judge, [0]
+
+    def judge(pair):  # type: ignore[no-untyped-def]
+        calls[0] += 1
+        if calls[0] > 1 and unjudged(calls[0]):
+            return Verdict.INCONCLUSIVE, "cannot_judge", {}
+        return real(pair)
+
+    monkeypatch.setattr(audit, "judge", judge)
+
+
+def test_worlds_that_could_not_be_compared_are_named_beside_the_result(
+    audit: DataAudit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _judging(audit, monkeypatch, lambda call: call % 2 == 0)
+    case = audit.check_frozen(program(CORRECT, "some-unjudged"))
+    assert case.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
+    unjudged = case.search.rejected["cannot_judge"]
+    assert 0 < unjudged < case.search.executed
+    assert f"could not be compared on {unjudged} of them" in case.headline
+
+
+def test_when_no_world_could_be_compared_the_result_is_inconclusive(
+    audit: DataAudit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _judging(audit, monkeypatch, lambda call: True)
+    case = audit.check_frozen(program(CORRECT, "all-unjudged"))
+    assert case.divergence_status is DivergenceStatus.INCONCLUSIVE and not case.findings
+    assert "could not be compared" in case.headline
+
+
+def test_a_difference_the_question_does_not_settle_is_not_a_finding(tmp_path: Path) -> None:
+    """The program prints four decimals where the question allows two or four: on the original
+    data the two readings give different verdicts, so nothing is decided."""
+    directory = make_task(tmp_path / "t")
+    text = (directory / "task.yaml").read_text(encoding="utf-8")
+    assert "Round to 2 decimal places." in text
+    (directory / "task.yaml").write_text(
+        text.replace(
+            "Round to 2 decimal places.", "Round to 2 decimal places, or to 4 decimal places."
+        ),
+        encoding="utf-8",
+    )
+    with DataAudit(load_task(directory), CONFIG) as value:
+        case = value.check_frozen(program(CORRECT.replace("{m:.2f}", "{m:.4f}"), "four"))
+    assert case.divergence_status is DivergenceStatus.INCONCLUSIVE and not case.findings
+    assert case.errors[0]["code"] == "CANNOT_JUDGE"
+    assert "decimal places applies" in case.errors[0]["message"]
+    assert case.comparison_policy["precision_undetermined_otherwise"]["named"] == [2, 4]
 
 
 def test_nothing_runs_without_trust_code(tmp_path: Path) -> None:

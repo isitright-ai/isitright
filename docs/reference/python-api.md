@@ -131,7 +131,7 @@ from isitright.packs.data.live import run_live, LiveConfig
 | `DataAudit(task, config)` | A context manager. Prepares the task once and checks recorded programs against it. `AuditConfig` has `seed`, `attempts`, `depth`, `timeout_seconds`, `memory_mb`, `trust_code` (must be `True` to run any program), `cache_dir` (resume an interrupted audit) and `parallel` |
 | `DataAudit.check_frozen(program)` | Replays one `RecordedProgram` on generated worlds and returns a `CaseReport` |
 | `load_programs(path)` | Reads recorded programs from a JSONL file |
-| `AnswerPolicy.for_question(text)`, `DataComparator` | The comparison policy of a task: tolerance and its basis, `ulps` (a margin of exactly that many units in the last place, new in 0.9), `per_answer` decimals (new in 0.9). `NumericComparator(abs_tol, rel_tol, basis, ulps=0)` is the core class |
+| `AnswerPolicy.for_question(text)`, `DataComparator` | The comparison policy of a task: tolerance and its basis, `ulps` (a margin of exactly that many units in the last place, new in 0.9), `per_answer` decimals (new in 0.9), `undetermined` and `default_undetermined` precisions (a verdict that depends on them is inconclusive). `NumericComparator(abs_tol, rel_tol, basis, ulps=0)` is the core class; its tolerances must be finite and non-negative |
 | `memory_enforcement()`, `DataHost.describe()["memory_enforcement"]` | How the memory limit is enforced here: `job_object`, `rss_watchdog`, `address_space` or `none` (new in 0.9) |
 | `run_live(audit, agent, program=..., config=..., budget=...)` | Runs a `DataAgent` (`name`, `model`, `solve(question, directory)`) on the ranked worlds, under the budgets and sequential test of `agents run`. `LiveConfig` has the trial and world limits |
 

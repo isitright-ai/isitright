@@ -245,6 +245,19 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - The Trino, PrestoDB and BigQuery smoke runs count an expected error only when it is recognized;
   otherwise they record `UNRECOGNIZED_ERROR`.
 
+### Ambiguous precision and comparison boundaries (breaking: data verdicts)
+
+- A data answer whose precision the question does not settle is judged at the coarsest and the
+  finest precision named; different verdicts are inconclusive. Before, the finest was used for a
+  clause naming several, and the coarsest for an unmentioned answer. A later clause that
+  contradicts an earlier one is no longer ignored, and answer names match in any case.
+- A data audit says how many worlds it could not compare, and is `INCONCLUSIVE` when it could
+  compare none.
+- Fixed: `replay` of a data finding rebuilt the comparison without `ulps`, per-answer decimals or
+  frame rules; a loaded task dropped the undetermined precisions.
+- Fixed: tolerances that are not finite are refused, and so is a `row_count` rule whose `min` is
+  above its `max`.
+
 ### Fixes
 
 - **Data runner on Windows.** The runner sent its reply before it left the program's work directory, so a caller that deleted the directory at once could fail with `PermissionError: [WinError 32]` (seen as an intermittent failure of a live data audit). It now leaves the directory first.
@@ -384,7 +397,8 @@ paid service was used.
   599 (a database's own error number) is not a status.
 - A question that says "r_value and p_value are rounded to two and four decimal places
   respectively" gave both answers the coarser precision. "Respectively" now pairs them in order; a
-  precision the text does not settle is reported (`precision_undetermined`) and taken at its finest.
+  precision the text does not settle is reported (`precision_undetermined`; see ambiguous
+  precision above for how it is judged).
 - Spider demo: the native confirmation checked the first accepted column list instead of the variant
   that produced the finding, a column list that does not fit the gold SQL's columns counted as a
   rejection, and a failed cleanup of scratch tables did not show in `rewrite_equivalence`'s result.

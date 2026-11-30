@@ -107,3 +107,24 @@ def test_a_data_task_declares_it_and_keeps_its_per_answer_decimals(tmp_path: Pat
     )
     stated = load_task(tmp_path).policy
     assert stated.abs_tol == 0.05 and stated.per_answer == {}  # a stated tolerance covers all
+
+
+def test_a_bound_of_zero_and_an_empty_collection() -> None:
+    assert spec(RowCount(collection="t", max=0)).validate(state(0)).status is ValidityStatus.VALID
+    assert spec(RowCount(collection="t", max=0)).validate(state(1)).status is ValidityStatus.INVALID
+    assert spec(RowCount(collection="t", min=0)).validate(state(0)).status is ValidityStatus.VALID
+    empty = spec(RowCount(collection="t", min=1)).validate(state(0))
+    assert empty.status is ValidityStatus.INVALID and "0 rows, fewer than 1" in empty.problems[0]
+    assert RowCount(collection="t", min=2, max=2).describe() == "t has 2 to 2 rows"
+
+
+@pytest.mark.parametrize("bounds", [{"min": -1}, {"max": -1}])
+def test_a_negative_bound_is_refused(bounds: dict[str, int]) -> None:
+    with pytest.raises(ValueError, match="greater than or equal to 0"):
+        constraints_from_json([{"kind": "row_count", "collection": "t", **bounds}])
+
+
+def test_a_minimum_above_the_maximum_is_refused() -> None:
+    """No world satisfies it: every candidate would be invalid and nothing would be searched."""
+    with pytest.raises(ValueError, match="min 5 is above max 3"):
+        constraints_from_json([{"kind": "row_count", "collection": "t", "min": 5, "max": 3}])

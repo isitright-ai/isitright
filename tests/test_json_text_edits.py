@@ -81,3 +81,41 @@ def test_the_memory_graph_gets_the_world_where_the_new_fact_is_already_there() -
         found.append(alice["observations"])
     assert [old, "prefers email", new] in found
     assert [new, "prefers email"] in found  # the old fact already replaced
+
+
+def test_the_text_family_works_on_an_unrelated_list_and_path() -> None:
+    """Different facts at a deeper path: support tickets with labels inside a metadata object."""
+    shape = {
+        "type": "object",
+        "properties": {"labels": {"type": "array", "items": {"type": "string"}}},
+    }
+    schema = EntitySchema(
+        collections=[
+            CollectionSpec(
+                name="tickets",
+                key="number",
+                fields=[
+                    FieldSpec(name="number", type="int"),
+                    FieldSpec(name="meta", type="json", shape=shape),
+                ],
+            )
+        ]
+    )
+    base = State(
+        {"tickets": ({"number": 7, "meta": {"labels": ["billing"]}},)}, {"tickets": "number"}
+    )
+    hint = Hint(
+        kind="json_path",
+        name="meta",
+        args={"path": "tickets.meta.labels[*]", "values": ["refund requested", "billing"]},
+    )
+    got = []
+    for mutation in JsonEdit().propose(
+        WorldSpec(id="w", schema=schema), World(base), Hints([hint])
+    ):
+        state_after = apply_edits(base, mutation.edits)
+        got.append(next(iter(state_after.entities("tickets")))["meta"]["labels"])
+    assert ["billing", "refund requested"] in got and ["refund requested", "billing"] in got
+    assert ["refund requested"] in got  # replaced
+    assert ["BILLING"] in got and ["billing "] in got and [""] in got and [] in got
+    assert not any(labels.count("billing") > 1 and "refund requested" in labels for labels in got)

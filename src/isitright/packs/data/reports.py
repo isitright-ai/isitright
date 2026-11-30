@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ from isitright.core.replay import (
     write_artifact,
 )
 from isitright.core.shown import check_artifact_world
-from isitright.packs.data.comparison import AnswerPolicy, DataComparator
+from isitright.packs.data.comparison import AnswerPolicy, DataComparator, FramePolicy
 from isitright.packs.data.host import DataHost
 
 
@@ -165,7 +166,10 @@ def replay_artifact(
         return {
             "differs": bool(
                 gold.status == "ok"
-                and (program.status == "error" or (outcome and not outcome.matches))
+                and (
+                    program.status == "error"
+                    or (outcome and not outcome.matches and not outcome.inconclusive)
+                )
             ),
             "gold_answer": gold.answer()[0],
             "program_answer": program.answer()[0],
@@ -223,12 +227,29 @@ def _json_safe(value: Any) -> Any:
 
 
 def _policy(described: dict[str, Any], artifact: ReplayArtifact) -> AnswerPolicy:
+    """The recorded comparison policy, rebuilt in full. A report written before 0.9 records
+    only the numeric tolerance; one that records the precision it ``used`` for an
+    undetermined answer is replayed with that one."""
     numbers = described.get("numbers", {})
+    unsettled = described.get("precision_undetermined", {})
+    used = {name: int(v["used"]) for name, v in unsettled.items() if "used" in v}
+    per_answer = {
+        name: round(-math.log10(v["abs_tol"]))
+        for name, v in described.get("numbers_per_answer", {}).items()
+    }
+    frame = described.get("frame")
     return AnswerPolicy(
         abs_tol=float(numbers.get("abs_tol", 1e-9)),
         rel_tol=float(numbers.get("rel_tol", 1e-9)),
         basis=str(numbers.get("basis", "")),
         text=str(described.get("text", "normalized")),
+        frame=FramePolicy(**frame) if frame else None,
+        ulps=int(numbers.get("ulps", 0)),
+        per_answer={**per_answer, **used},
+        undetermined={n: list(v["named"]) for n, v in unsettled.items() if n not in used},
+        default_undetermined=list(
+            described.get("precision_undetermined_otherwise", {}).get("named", [])
+        ),
     )
 
 

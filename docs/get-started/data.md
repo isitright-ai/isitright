@@ -88,7 +88,8 @@ What the report states beside the disagreement:
 - **Comparison policy and its basis.** Numbers are compared with a tolerance of one unit in the last
   place of the decimals the question asks for (0.01), plus a margin of 2 ulps for floating-point
   noise; the basis is printed with the difference. A question that names no decimals gets a tolerance
-  of floating-point noise only.
+  of floating-point noise only, and one that names several without saying which applies decides only
+  where the coarsest and the finest agree.
 - **Validity: `STRUCTURAL`.** Types and keys hold. No domain rule vouches for the world: this task
   declares none (see `constraints.yaml` in [Data analysis](../data.md)), so a reader decides whether
   a missing amount in a north order is plausible. Here it is allowed by the original file.

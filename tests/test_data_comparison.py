@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip("pandas")
 
+from isitright.core.compare import NumericComparator
 from isitright.packs.data.comparison import (
     AnswerPolicy,
     CannotJudge,
@@ -254,7 +255,7 @@ def test_respectively_follows_the_order_the_answers_are_listed_in() -> None:
     assert policy.per_answer == {"rvalue": 4} and policy.abs_tol == 0.01  # p_value: 2, r_value: 4
 
 
-def test_a_precision_the_text_does_not_settle_is_reported_and_taken_at_its_finest() -> None:
+def test_a_precision_the_text_does_not_settle_is_reported_and_judged_both_ways() -> None:
     # three answers, two precisions, "respectively": the pairing is not given
     unmatched = (
         "Format: @a[a] @b[b] @c[c] where a, b and c are rounded to two decimal places and four "
@@ -262,19 +263,271 @@ def test_a_precision_the_text_does_not_settle_is_reported_and_taken_at_its_fines
     )
     policy = AnswerPolicy.for_question(unmatched)
     assert policy.undetermined == {"a": [2, 4], "b": [2, 4], "c": [2, 4]}
-    assert policy.per_answer == {"a": 4, "b": 4, "c": 4}
+    assert policy.per_answer == {}
     split = (
         "Format: @r_value[r_value] @p_value[p_value] where r_value is rounded to two decimal "
         "places and p_value to four decimal places or to six decimal places."
     )
     policy = AnswerPolicy.for_question(split)
-    assert policy.undetermined == {"pvalue": [4, 6]} and policy.per_answer == {"pvalue": 6}
+    assert policy.undetermined == {"pvalue": [4, 6]}
+    assert "pvalue" not in policy.per_answer
     note = policy.describe()["precision_undetermined"]["pvalue"]
-    assert note["named"] == [4, 6] and note["used"] == 6 and "finest" in note["note"]
+    assert note["named"] == [4, 6] and "inconclusive" in note["note"]
     assert "without saying which applies" in policy.numeric("pvalue").describe()["basis"]
     comparator = DataComparator(policy)
     expected = "@r_value[0.53] @p_value[0.0012]"
-    assert not comparator.compare(expected, "@r_value[0.53] @p_value[0.00121]").matches
+    # within the coarser precision and outside the finer one: the question does not say
+    unsure = comparator.compare(expected, "@r_value[0.53] @p_value[0.00121]")
+    assert unsure.inconclusive and not unsure.matches
     assert comparator.compare(expected, "@r_value[0.53] @p_value[0.0012000004]").matches
     # a policy with nothing undetermined says nothing about it
     assert "precision_undetermined" not in AnswerPolicy.for_question(PEARSON).describe()
+
+
+# --- ambiguous precision: both plausible tolerances ----------------------------------------------
+
+TWO_OR_FOUR = (
+    "Format: @mean[mean] where the mean is rounded to two decimal places, "
+    "or to four decimal places."
+)
+
+
+@pytest.mark.parametrize(
+    ("candidate", "verdict"),
+    [
+        (0.12340004, "match"),  # both tolerances accept
+        (0.1236, "cannot judge"),  # two decimals accept, four reject
+        (0.20, "disagree"),  # both reject
+    ],
+)
+def test_an_ambiguous_precision_decides_only_when_both_readings_agree(
+    candidate: float, verdict: str
+) -> None:
+    outcome = DataComparator(AnswerPolicy.for_question(TWO_OR_FOUR)).compare(
+        "@mean[0.1234]", f"@mean[{candidate}]"
+    )
+    got = "match" if outcome.matches else "cannot judge" if outcome.inconclusive else "disagree"
+    assert got == verdict, outcome.difference
+
+
+def test_a_definite_disagreement_outweighs_an_undecided_answer() -> None:
+    policy = AnswerPolicy.for_question(
+        "Format: @a[a] @b[b] where a is rounded to two decimal places or four decimal places, "
+        "and b is rounded to two decimal places."
+    )
+    comparator = DataComparator(policy)
+    outcome = comparator.compare("@a[0.1234] @b[1.00]", "@a[0.1236] @b[9.00]")
+    assert not outcome.matches and not outcome.inconclusive and "[b]" in str(outcome.difference)
+
+
+def test_a_later_clause_that_contradicts_the_first_is_not_ignored() -> None:
+    policy = AnswerPolicy.for_question(
+        "Format: @r_value[r] @p_value[p] where p_value is rounded to two decimal places. "
+        "r_value is rounded to two decimal places. Report p_value to four decimal places."
+    )
+    assert policy.undetermined == {"pvalue": [2, 4]} and "pvalue" not in policy.per_answer
+
+
+def test_respectively_contradicted_by_a_clause_is_undetermined() -> None:
+    policy = AnswerPolicy.for_question(RESPECTIVELY + " Round r_value to three decimal places.")
+    assert policy.undetermined == {"rvalue": [2, 3]} and policy.per_answer == {"pvalue": 4}
+
+
+def test_an_answer_without_a_stated_precision_is_ambiguous_when_several_are_named() -> None:
+    policy = AnswerPolicy.for_question(
+        "Format: @r_value[r] @p_value[p] @slope[s] where r_value is rounded to two decimal places "
+        "and p_value is rounded to four decimal places."
+    )
+    assert policy.per_answer == {"rvalue": 2, "pvalue": 4}
+    assert policy.default_undetermined == [2, 4]
+    comparator = DataComparator(policy)
+    base = "@r_value[0.53] @p_value[0.0012] @slope[1.234]"
+    unsure = comparator.compare(base, "@r_value[0.53] @p_value[0.0012] @slope[1.236]")
+    assert unsure.inconclusive, unsure.difference
+    # the settled answers keep their own precision
+    assert not comparator.compare(base, "@r_value[0.53] @p_value[0.0015] @slope[1.234]").matches
+    assert comparator.compare(base, "@r_value[0.534] @p_value[0.0012] @slope[1.234]").matches
+    assert policy.describe()["precision_undetermined_otherwise"]["named"] == [2, 4]
+
+
+def test_a_task_that_states_one_answers_decimals_keeps_the_others_the_question_settles(
+    tmp_path,  # type: ignore[no-untyped-def]
+) -> None:
+    from isitright.packs.data.task import load_task
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "t.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "gold.py").write_text("result = 1\n", encoding="utf-8")
+    (tmp_path / "task.yaml").write_text(
+        "id: t\nquestion: 'Format: @r_value[r] @slope[s] @p_value[p] where r_value is rounded "
+        "to two decimal places and p_value to four decimal places.'\nfiles: [{file: t.csv}]\n"
+        "answer: {per_answer: {slope: 3}}\n",
+        encoding="utf-8",
+    )
+    policy = load_task(tmp_path).policy
+    assert policy.per_answer == {"rvalue": 2, "pvalue": 4, "slope": 3}
+
+
+def test_two_precisions_without_named_answers_are_ambiguous() -> None:
+    policy = AnswerPolicy.for_question(
+        "Round intermediate values to four decimal places and the result to two decimal places."
+    )
+    assert policy.default_undetermined == [2, 4]
+    assert DataComparator(policy).compare(0.1234, 0.1236).inconclusive
+
+
+@pytest.mark.parametrize("written", ["P_Value", "p_value", "P_VALUE"])
+def test_the_case_of_an_answer_name_does_not_matter(written: str) -> None:
+    policy = AnswerPolicy.for_question(
+        f"Format: @r_value[r] @p_value[p] where r_value is rounded to two decimal places and "
+        f"{written} is rounded to four decimal places."
+    )
+    assert policy.per_answer == {"pvalue": 4} and policy.undetermined == {}
+
+
+def test_one_precision_for_everything_stays_decided() -> None:
+    policy = AnswerPolicy.for_question("Round every value to two decimal places.")
+    assert not policy.undetermined and not policy.default_undetermined
+    assert "precision_undetermined" not in str(policy.describe())
+
+
+def test_a_task_that_states_its_tolerance_is_not_ambiguous(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from isitright.packs.data.task import load_task
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "t.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "gold.py").write_text("result = 1\n", encoding="utf-8")
+    head = f"id: t\nquestion: '{TWO_OR_FOUR}'\nfiles: [{{file: t.csv}}]\n"
+    (tmp_path / "task.yaml").write_text(head, encoding="utf-8")
+    loaded = load_task(tmp_path).policy
+    assert loaded.undetermined == {"mean": [2, 4]}
+    assert DataComparator(loaded).compare("@mean[0.1234]", "@mean[0.1236]").inconclusive
+    (tmp_path / "task.yaml").write_text(
+        head + "answer: {abs_tol: 0.001, basis: stated}\n", encoding="utf-8"
+    )
+    stated = load_task(tmp_path).policy
+    assert stated.undetermined == {} and stated.default_undetermined == []
+    assert DataComparator(stated).compare("@mean[0.1234]", "@mean[0.1236]").matches
+    (tmp_path / "task.yaml").write_text(
+        head + "answer: {per_answer: {mean: 2}}\n", encoding="utf-8"
+    )
+    assert load_task(tmp_path).policy.undetermined == {}
+
+
+@pytest.mark.parametrize("value", [".nan", ".inf", "-1"])
+def test_a_task_tolerance_that_is_not_a_finite_non_negative_number_is_refused(
+    tmp_path,
+    value: str,  # type: ignore[no-untyped-def]
+) -> None:
+    from isitright.packs.data.task import TaskError, load_task
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "t.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "gold.py").write_text("result = 1\n", encoding="utf-8")
+    (tmp_path / "task.yaml").write_text(
+        f"id: t\nquestion: q\nfiles: [{{file: t.csv}}]\nanswer: {{abs_tol: {value}}}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(TaskError, match="tolerance"):
+        load_task(tmp_path)
+
+
+# --- replay judges with the policy the report recorded -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        PEARSON,  # per-answer decimals and the two-ulp margin
+        TWO_OR_FOUR,
+        "Format: @a[a] @b[b] where a is rounded to two decimal places, and b "
+        "to four decimal places "
+        "or two decimal places.",
+        "Round to two decimal places.",
+        "How many?",
+    ],
+)
+def test_the_replayed_policy_is_the_recorded_one(question: str) -> None:
+    from isitright.packs.data.reports import _policy
+
+    recorded = AnswerPolicy.for_question(question)
+    replayed = _policy(recorded.describe(), None)  # type: ignore[arg-type]
+    assert replayed.describe() == recorded.describe()
+    for pair in [
+        ("@p_value[0.0012]", "@p_value[0.0015]"),
+        ("@mean[0.1234]", "@mean[0.1236]"),
+        ("@a[2243963.30] @b[1.0]", "@a[2243963.31] @b[1.0]"),
+    ]:
+        assert DataComparator(replayed).compare(*pair) == DataComparator(recorded).compare(*pair)
+
+
+def test_the_replayed_policy_keeps_the_frame_rules() -> None:
+    from isitright.packs.data.reports import _policy
+
+    recorded = AnswerPolicy(frame=FramePolicy(row_order="ignore", column_order="ignore"))
+    assert _policy(recorded.describe(), None).frame == recorded.frame  # type: ignore[arg-type]
+
+
+# --- the numeric comparator at its boundaries ----------------------------------------------------
+
+
+def _ulps_only(count: int = 2) -> NumericComparator:
+    return NumericComparator(0.0, 0.0, "margin only", ulps=count)
+
+
+@pytest.mark.parametrize("power", [1.0, 1024.0, 2.0**52])
+def test_the_margin_follows_the_larger_operand_across_a_power_of_two(power: float) -> None:
+    """Spacing below a power of two is half the spacing above it: two ulps of the larger operand
+    are four representable steps downwards, and the margin is not a count of steps."""
+    below = power
+    for _ in range(4):
+        below = math.nextafter(below, 0.0)
+    assert _ulps_only(1).compare(power, below).matches is False
+    assert _ulps_only(2).compare(power, below).matches is True
+    assert _ulps_only(2).compare(power, math.nextafter(below, 0.0)).matches is False
+
+
+def test_the_margin_at_subnormal_values() -> None:
+    tiny = math.ulp(0.0)
+    assert _ulps_only().compare(0.0, 2 * tiny).matches
+    assert not _ulps_only().compare(0.0, 3 * tiny).matches
+    assert not NumericComparator(0.0, 0.0, "exact").compare(0.0, tiny).matches
+
+
+def test_opposite_signs_are_compared_by_their_difference() -> None:
+    assert not _ulps_only().compare(1.0, -1.0).matches
+    assert NumericComparator(2.0, 0.0, "wide").compare(1.0, -1.0).matches
+    assert not NumericComparator(1.9, 0.0, "narrower").compare(1.0, -1.0).matches
+    huge = 1.7976931348623157e308
+    assert not _ulps_only().compare(huge, -huge).matches  # the difference overflows to infinity
+
+
+@pytest.mark.parametrize(("magnitude", "apart", "matches"), [(1e6, 0.02, False), (1e16, 4.0, True)])
+def test_at_large_magnitudes_the_margin_can_exceed_the_stated_tolerance(
+    magnitude: float, apart: float, matches: bool
+) -> None:
+    two_decimals = NumericComparator(0.01, 0.0, "two decimals", ulps=2)
+    assert two_decimals.compare(magnitude, magnitude + apart).matches is matches
+
+
+def test_integers_beyond_the_float_range_of_exactness_are_not_told_apart() -> None:
+    """A limitation, stated in the docs: inputs are converted to floats."""
+    assert NumericComparator(0.0, 0.0, "exact").compare(2**53, 2**53 + 1).matches
+
+
+@pytest.mark.parametrize(
+    ("abs_tol", "rel_tol", "ulps"),
+    [
+        (float("nan"), 0.0, 0),
+        (float("inf"), 0.0, 0),
+        (0.0, float("nan"), 0),
+        (0.0, float("inf"), 0),
+        (0.0, 0.0, -1),
+        (-0.1, 0.0, 0),
+    ],
+)
+def test_a_tolerance_must_be_finite_and_non_negative(
+    abs_tol: float, rel_tol: float, ulps: int
+) -> None:
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        NumericComparator(abs_tol, rel_tol, "basis", ulps=ulps)

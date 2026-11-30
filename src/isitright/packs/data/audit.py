@@ -435,11 +435,13 @@ class DataAudit:
                 )
             except _NotReproduced as error:
                 lost.append(str(error))
+        unjudged = result.rejected.get("cannot_judge", 0)
+        none_judged = bool(unjudged) and unjudged >= result.executed
         status = (
             DivergenceStatus.COUNTEREXAMPLE_FOUND
             if findings
             else DivergenceStatus.INCONCLUSIVE
-            if lost
+            if lost or none_judged
             else DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
         )
         summary = (
@@ -451,6 +453,8 @@ class DataAudit:
             if lost
             else f"no disagreement in {result.executed} worlds executed ({result.attempts} tried)"
         )
+        if unjudged and not findings and not lost:
+            summary += f"; the answers could not be compared on {unjudged} of them"
         return self._report(
             program,
             started,
