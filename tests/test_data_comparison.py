@@ -414,6 +414,26 @@ def test_a_task_that_states_its_tolerance_is_not_ambiguous(tmp_path) -> None:  #
     assert load_task(tmp_path).policy.undetermined == {}
 
 
+def test_a_stated_tolerance_also_settles_the_answers_the_question_leaves_open(
+    tmp_path,  # type: ignore[no-untyped-def]
+) -> None:
+    from isitright.packs.data.task import load_task
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "t.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "gold.py").write_text("result = 1\n", encoding="utf-8")
+    head = (
+        "id: t\nquestion: Round steps to four decimal places and the result to two decimal places."
+        "\nfiles: [{file: t.csv}]\n"
+    )
+    (tmp_path / "task.yaml").write_text(head, encoding="utf-8")
+    assert load_task(tmp_path).policy.default_undetermined == [2, 4]
+    (tmp_path / "task.yaml").write_text(head + "answer: {abs_tol: 0.001}\n", encoding="utf-8")
+    stated = load_task(tmp_path).policy
+    assert stated.default_undetermined == []
+    assert DataComparator(stated).compare(0.1234, 0.1236).matches
+
+
 @pytest.mark.parametrize("value", [".nan", ".inf", "-1"])
 def test_a_task_tolerance_that_is_not_a_finite_non_negative_number_is_refused(
     tmp_path,
