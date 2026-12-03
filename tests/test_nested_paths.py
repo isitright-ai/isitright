@@ -471,6 +471,14 @@ ADVERSARIAL = [
         "SELECT TO_JSON_STRING(t.b), t.s.a FROM d.t, (SELECT t.b FROM d.other AS t)",
         {"other.b": [("c",), ("e",)], "t.s": [("a",)]},
     ),
+    case(  # t.b.nope cannot be followed, and t is two tables that both have b
+        "unfollowable-chain-through-a-name-that-is-two-tables",
+        "bigquery",
+        "CREATE TABLE d.t (id INT64, b STRUCT<c INT64>); "
+        "CREATE TABLE d.other (id INT64, b STRUCT<c INT64, e STRING>)",
+        "SELECT t.b.nope FROM d.other AS t, d.t",
+        {"other.b": [("c",), ("e",)], "t.b": [("c",)]},
+    ),
 ]
 
 
