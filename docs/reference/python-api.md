@@ -144,8 +144,8 @@ The research pack is driven from the CLI (`isitright research`). Its modules are
 | Name (module) | Notes |
 |---|---|
 | `Retriever`, `FrozenIndex`, `EmbeddingIndex(embed, documents)`, `HybridIndex(first, second)`, `hashed_embedding(text)`, `build_index(stats, documents)`, `sentence_transformers_embedder(model)` (`retrieval`) | The retrievers behind the tools. `FrozenStats.from_documents(documents, retriever)` names which one a world uses (`bm25`, `hashed-dense`, `hybrid`) |
-| `SupportJudge`, `JudgeLabel`, `Validation`, `QuoteContainsAnswer`, `check_support(report, documents, judge, kind)` (`support`) | L2 behind a judge interface; no model judge is shipped |
-| `build_app(host, run_dir, token)`, `main` (`http_server`) | The streamable-HTTP MCP server with a bearer token |
+| `SupportJudge`, `JudgeLabel`, `Validation`, `QuoteContainsAnswer`, `check_support(report, documents, judge, kind)` (`support`) | L2 behind a judge interface; no model judge is shipped. `Judgement.answer_present_in_quote` is a lexical signal kept apart from the verdict; `QuoteContainsAnswer` sets it and never says `SUPPORTED` |
+| `build_app(host, run_dir, token)`, `main` (`http_server`) | The streamable-HTTP MCP server with a bearer token (an empty token raises `ValueError`; a request with several `Authorization` headers is refused) |
 | `RecordedRun.own_retrieval` (`runs`) | The searches an agent ran on its own retriever, for `own_retriever_fidelity` |
 
 

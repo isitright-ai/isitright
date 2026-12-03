@@ -64,6 +64,8 @@ def build_app(host: ToolHost, run_dir: Path, token: str) -> Any:
     from isitright.packs.mcp.host import HostTool, build_server
     from isitright.packs.mcp.trace import TraceEvent, TraceRecorder
 
+    if not token.strip():
+        raise ValueError("the bearer token must not be empty")
     schemas = http_tool_schemas()
     tools = [HostTool(n, s["description"], s["input_schema"]) for n, s in schemas.items()]
     trace_path = run_dir / "trace.jsonl"
@@ -89,9 +91,18 @@ def build_app(host: ToolHost, run_dir: Path, token: str) -> Any:
     inner = Starlette(routes=[Mount("/mcp", app=StreamableHTTPASGIApp(manager))], lifespan=lifespan)
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http":
-            given = dict(scope["headers"]).get(b"authorization", b"")
-            if not hmac.compare_digest(given, expected):
+        kind = scope["type"]
+        if kind == "websocket":
+            # no route serves a websocket; refuse it here rather than pass it on unauthenticated
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if kind not in ("http", "lifespan"):
+            raise ValueError(f"unsupported ASGI scope type: {kind!r}")
+        if kind == "http":
+            # header names are case-insensitive; ASGI servers lowercase them, but do not rely on it
+            sent = [v for name, v in scope["headers"] if bytes(name).lower() == b"authorization"]
+            # exactly one Authorization header: with several, which one counts is unclear
+            if len(sent) != 1 or not hmac.compare_digest(sent[0], expected):
                 seen = 0  # read (and drop) a bounded part of the body, so the client sees the 401
                 while seen < 1 << 20:
                     message = await receive()
@@ -134,8 +145,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     token = os.environ.get(args.token_env, "") if args.token_env else secrets.token_urlsafe(32)
-    if not token:
-        print(f"{args.token_env} is not set", file=sys.stderr)
+    if not token.strip():
+        print(f"{args.token_env} is not set or empty", file=sys.stderr)
         return 2
     try:
         host = build_host(args.world_file, args.stats_file)

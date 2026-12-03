@@ -75,6 +75,10 @@ class JudgeLabel:
 class Judgement:
     verdict: SupportVerdict
     basis: str
+    answer_present_in_quote: bool | None = None
+    """A lexical signal, kept apart from the verdict: whether the report's answer occurs in the
+    quote as a whole token. ``None`` when the judge did not look (no answer to look for). It is not
+    evidence that the cited document supports the claim."""
 
 
 class SupportJudge(Protocol):
@@ -99,24 +103,25 @@ _NEGATION = re.compile(
 
 
 class QuoteContainsAnswer:
-    """Baseline: the claim is supported if the report's own answer, normalized as its type says,
-    occurs inside the cited quote and the quote carries no negation or retraction cue.
+    """Baseline: reports whether the report's own answer, normalized as its type says, occurs in the
+    cited quote (``answer_present_in_quote``), and never says ``SUPPORTED``.
 
-    Where it is justified: for a closed-form answer (a number, a date, a short string) a quote that
-    states exactly that value, with no word that turns it around, is what "the document says so"
-    means to a person reading the citation. Where it is not: it cannot tell a quote that states the
-    value as a fact from one that states it as a hypothesis, a past plan or a different subject, and
-    it does not read the claim. So it only ever says ``SUPPORTED`` (when both conditions hold) or
-    ``CANNOT_JUDGE``; it never says ``NOT_SUPPORTED``, because a quote without the value may
-    support the claim in other words. It is a rule, not a model, and it is not validated.
+    Why it does not say ``SUPPORTED``: it does not read the claim. A quote that contains the value
+    may state it as a fact about another subject ("the company was founded in 1962" for the claim
+    "the bridge was completed in 1962"), as a hypothesis or as a past plan. Finding the value in the
+    quote is a lexical signal, not a judgment of meaning, so the verdict is ``CANNOT_JUDGE`` whether
+    or not the value occurs. It never says ``NOT_SUPPORTED`` either, because a quote without the
+    value may support the claim in other words. The signal is reported beside the verdict so that it
+    is not lost. It is a rule, not a model, and it is not validated.
     """
 
     label = JudgeLabel(
         name="quote-contains-answer",
         kind="deterministic_baseline",
         description=(
-            "supported when the normalized answer occurs in the cited quote and the quote has no "
-            "negation or retraction cue; otherwise cannot judge. Never says not supported."
+            "reports whether the normalized answer occurs in the cited quote as a lexical signal "
+            "(answer_present_in_quote) and always says cannot judge: it never says supported and "
+            "never says not supported."
         ),
     )
 
@@ -132,20 +137,45 @@ class QuoteContainsAnswer:
             )
         if squash(quote) not in squash(document_text):
             return Judgement(SupportVerdict.CANNOT_JUDGE, "the quote is not in the document (L1)")
-        if _NEGATION.search(quote):
+        present = _present(quote, wanted, kind)
+        if not present:
             return Judgement(
-                SupportVerdict.CANNOT_JUDGE, "the quote has a negation or retraction cue"
+                SupportVerdict.CANNOT_JUDGE,
+                f"the quote does not contain {wanted!r}; it may still support the claim in "
+                "other words",
+                answer_present_in_quote=False,
             )
-        if normalize(quote, kind) == wanted or _contains(quote, wanted):
-            return Judgement(SupportVerdict.SUPPORTED, f"the quote states {wanted!r}")
-        return Judgement(
-            SupportVerdict.CANNOT_JUDGE,
-            f"the quote does not contain {wanted!r}; it may still support the claim in other words",
+        basis = (
+            f"the quote contains {wanted!r}: a lexical match only; the rule does not read the "
+            "claim, so it does not show that the quote supports it"
         )
+        if _NEGATION.search(quote):
+            basis += "; the quote also has a negation or retraction cue"
+        return Judgement(SupportVerdict.CANNOT_JUDGE, basis, answer_present_in_quote=True)
+
+
+_BEFORE = r"(?<![\w+\-/.,])"
+"""Not inside a longer token: a word character, a sign, a date or path separator, a decimal point or
+a thousands separator directly before the value."""
+_AFTER = r"(?![\w/]|[-.,]\d)"
+"""Not followed by a word character or a separator that continues a number or a date."""
+
+
+_TOKEN = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?"
+
+
+def _present(quote: str, wanted: str, kind: AnswerKind) -> bool:
+    """Whether the quote holds the answer as a whole token. A number is compared by value, so
+    ``1,962`` is 1962, but ``1962.5``, ``-1962``, ``1962a`` and the year of ``1962-04-12`` are
+    not."""
+    if kind == "number":
+        found = re.finditer(rf"{_BEFORE}(?:{_TOKEN}){_AFTER}", squash(quote))
+        return any(normalize(m.group(), kind) == wanted for m in found)
+    return normalize(quote, kind) == wanted or _contains(quote, wanted)
 
 
 def _contains(quote: str, wanted: str) -> bool:
-    return re.search(rf"(?<![\w.]){re.escape(wanted)}(?![\w])", squash(quote)) is not None
+    return re.search(rf"{_BEFORE}{re.escape(wanted)}{_AFTER}", squash(quote)) is not None
 
 
 @dataclass
@@ -156,6 +186,9 @@ class SupportResult:
     cannot_judge: int = 0
     skipped: int = 0
     """Citations not sent to the judge: no document, no quote, or a quote not in the document."""
+    answer_present_in_quote: int = 0
+    """Judged citations whose quote contains the answer, as the judge reported it. A lexical
+    signal beside the verdicts, not a count of supported citations."""
     rows: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
@@ -166,6 +199,7 @@ class SupportResult:
             "supported": self.supported,
             "not_supported": self.not_supported,
             "cannot_judge": self.cannot_judge,
+            "answer_present_in_quote": self.answer_present_in_quote,
             "skipped_before_l2": self.skipped,
             "level": "L2 reported beside L0 and L1; it changes neither the level nor any outcome",
             "rows": self.rows,
@@ -205,7 +239,14 @@ def check_support(
                 result.not_supported += 1
             else:
                 result.cannot_judge += 1
+            if got.answer_present_in_quote:
+                result.answer_present_in_quote += 1
             result.rows.append(
-                {"doc_id": citation.doc_id, "verdict": got.verdict.value, "basis": got.basis}
+                {
+                    "doc_id": citation.doc_id,
+                    "verdict": got.verdict.value,
+                    "basis": got.basis,
+                    "answer_present_in_quote": got.answer_present_in_quote,
+                }
             )
     return result

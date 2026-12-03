@@ -255,7 +255,8 @@ def _attach_support(case: Any, judge: Any, audit: Any, recorded: Any, task: Any)
     )
     return (
         f"L2 ({label.name}, {kind}): {result.supported} supported, {result.not_supported} not "
-        f"supported, {result.cannot_judge} cannot judge, {result.skipped} not sent "
+        f"supported, {result.cannot_judge} cannot judge ({result.answer_present_in_quote} with the "
+        f"answer in the quote, a lexical signal only), {result.skipped} not sent "
         "(no document, no quote, or the quote is not in the document)"
     )
 
