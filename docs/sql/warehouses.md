@@ -102,15 +102,29 @@ error that names it. The values and the original texts are recorded in
 - **What counts as read.** A reference is followed through dot access (`s.b.c`), array subscripts
   (`items[OFFSET(0)].qty`), `UNNEST` aliases (BigQuery `UNNEST(items) AS i`, Presto and Trino
   `UNNEST(items) AS u(qty, sku)`, in `FROM`, `CROSS JOIN` and `LEFT JOIN`), an `UNNEST` of an alias
-  (arrays inside arrays), and columns a CTE or a derived table passes through. Anything else reads
-  the **whole column**: a `SELECT *`, a map subscript, a value passed whole to a function
-  (`ARRAY_LENGTH(items)`), `SELECT AS STRUCT`, lambdas, and any chain that cannot be followed. The
-  fallback only gives up the narrowing; it never loses a counterexample.
+  (arrays inside arrays), and columns a CTE or a derived table passes through, with or without a
+  column list. Anything else reads the **whole column**: a `SELECT *`, a map subscript, a value
+  passed whole to a function (`ARRAY_LENGTH(items)`), a table, alias, CTE or derived table used as
+  a value (`TO_JSON_STRING(t)`), the elements compared in `x IN UNNEST(labels)`, lambdas, and any
+  chain that cannot be followed. A name that is an alias in one subquery and a table in another
+  stands for every table it can mean. The fallback only gives up the narrowing; it never loses a
+  counterexample.
+- **A constraint keeps its column whole.** A column that your domain-constraints document names
+  (as a property, in `required` or `dependentRequired`, behind a `$ref` or `allOf`) is generated
+  and mutated whole even if no query reads the field the constraint needs; otherwise that field
+  would be NULL and no valid world could be built. A document that constrains properties by
+  pattern or name cannot be read, and neither can a custom validator, so every nested column a
+  query reads stays whole. The report shows these columns as `*`. A constraint on a nested column
+  that no query reads is not generated: the column is NULL where it may be.
 - **`--nested-scope column`** (or `CheckConfig(nested_scope="column")`) restores the 0.7 behavior.
   The report records which scope ran and the paths per column in `extensions.sql.nested_scope`
   (`[*].qty` is a field of every element; `(column) (array only)` is an array iterated without
   reading its elements; `*` is the whole column). Per-path against per-column is tested on every
-  nested fixture of the suite and gives the same status on each.
+  nested fixture of the suite: where the defect is known, both find it with the same validity tier,
+  the same change and difference, and a replay that reproduces it.
+- **The default changed in 0.9.** Existing warehouse audits can generate different worlds, spend
+  different attempts and find different things than under 0.8. Replay never regenerates a world: a
+  report from an earlier run reproduces on the states it recorded.
 - **Mutations**: an array emptied or set to NULL, an element set to NULL, removed or duplicated,
   elements reversed, a struct field or a struct set to NULL, a map entry removed. Map entries are
   never reordered. Numeric leaves are moved by the JSON family.

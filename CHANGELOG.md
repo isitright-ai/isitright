@@ -315,6 +315,28 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   `queries_with_results`, `queries_without_results`, `empty_results_agreed`, `not_replayed`,
   `queries_with_fewer_than_5_results`, `queries_with_duplicate_ids`, `denominators`.
 
+### Nested scope: unresolved references read the whole column (breaking: warehouse worlds)
+
+- **The default scope is `path`, and it changes what an audit generates.** A warehouse audit now
+  generates and mutates only the paths of a nested column that the queries read (`nested_scope="path"`,
+  added with 0.9). An existing audit can generate different worlds, spend a different number of
+  attempts and report different findings than under 0.8. `--nested-scope column` and
+  `CheckConfig(nested_scope="column")` keep the 0.7 and 0.8 behavior. Replaying a report or an eval
+  case reruns the recorded states and never regenerates a world, so an older artifact reproduces on
+  the world it recorded whatever the default.
+- **A reference the resolver cannot follow reads the whole column.** Six cases read less than the
+  query reads and could drop the one world that shows a defect; each now reads the whole column or
+  the whole row it stands for. A table, a table alias, a CTE or a derived table used as a value
+  (`TO_JSON_STRING(t)`); a CTE or derived table with a column list (`WITH x(q) AS (SELECT s ...)`); a
+  name that is an alias in one subquery and another table in the outer query; the elements of an
+  array compared in `x IN UNNEST(labels)` and `x NOT IN UNNEST(labels)`.
+- **A column a constraint needs is generated whole.** A column that a domain-constraints document
+  names (as a property, in `required` or `dependentRequired`, behind a `$ref` or `allOf`) keeps its
+  whole column in scope, because leaving an unread field NULL can leave no valid world. A document
+  that constrains properties by pattern or name, or the values of every other property, names every
+  column. A custom validator cannot be read, so with one every nested column a query reads is scoped
+  whole. The report lists these columns as `*` in `extensions.sql.nested_scope.paths`.
+
 ### Fixes
 
 - **Data runner on Windows.** The runner sent its reply before it left the program's work directory, so a caller that deleted the directory at once could fail with `PermissionError: [WinError 32]` (seen as an intermittent failure of a live data audit). It now leaves the directory first.

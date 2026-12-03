@@ -208,3 +208,293 @@ def test_the_cli_takes_the_scope(tmp_path: Path) -> None:
 
     report = json.loads((out / "case_report.json").read_text(encoding="utf-8"))
     assert report["cases"][0]["extensions"]["sql"]["nested_scope"]["mode"] == "column"
+
+
+# --- a declared constraint on a field no query reads (hardening review 2.5, 3.5) ------------------
+#
+# Per-path scope leaves a field NULL when no query reads it. If a declared rule needs that field,
+# the NULL world is invalid, no valid world is generated, and the one defect the search could
+# have shown is lost. So a column that a constraint names is scoped whole, as is every nested
+# column when the constraint is a validator that cannot be read.
+
+CONSTRAINED_DDL = (
+    "CREATE TABLE d.orders (id INT64 NOT NULL, "
+    "items ARRAY<STRUCT<qty INT64, sku STRING>>, "
+    "meta STRUCT<channel STRING, region STRING>)"
+)
+META_REF = "SELECT id, COALESCE(meta.channel, 'web') AS c FROM d.orders"
+META_CAND = "SELECT id, meta.channel AS c FROM d.orders"
+ITEMS_REF = (
+    "SELECT o.id, SUM(COALESCE(i.qty, 0)) AS n FROM d.orders AS o, UNNEST(o.items) AS i "
+    "GROUP BY o.id"
+)
+ITEMS_CAND = "SELECT o.id, COUNT(i.qty) AS n FROM d.orders AS o, UNNEST(o.items) AS i GROUP BY o.id"
+
+
+def _rule(*keys: str, **facts: Any) -> dict[str, Any]:
+    """``orders[].<keys...>`` carries ``facts`` as a JSON Schema over ``{table: [rows]}``."""
+    inner: dict[str, Any] = facts
+    for key in reversed(keys):
+        inner = {"properties": {key: inner}}
+    return {"properties": {"orders": {"items": inner}}}
+
+
+CONSTRAINTS: dict[str, dict[str, Any]] = {
+    "struct-field-required": {
+        "properties": {
+            "orders": {
+                "items": {
+                    "properties": {
+                        "meta": {
+                            "required": ["region"],
+                            "properties": {"region": {"type": "string"}},
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "struct-field-typed": {
+        "properties": {
+            "orders": {
+                "items": {
+                    "properties": {
+                        "meta": {"type": "object", "properties": {"region": {"type": "string"}}}
+                    }
+                }
+            }
+        }
+    },
+}
+
+
+def constrained(fixture: dict[str, Any], scope: str, constraints: Any = None) -> Any:
+    return check(
+        reference_sql=fixture["ref"],
+        candidate_sql=fixture["cand"],
+        dialect="bigquery",
+        ddl=CONSTRAINED_DDL,
+        constraints=constraints,
+        config=CheckConfig(max_attempts=200, nested_scope=scope),
+    )
+
+
+def _outcome(report: Any) -> tuple[Any, ...]:
+    """What the two scopes must agree on: the status and, for a finding, the validity tier, the
+    change that led to it, the difference it shows and whether its replay reproduces it. The
+    mutation family is not compared: two routes to the same change are the same defect."""
+    from isitright.packs.sql import replay_report
+
+    if not report.findings:
+        return (report.divergence_status, None, None, None, None)
+    finding = report.findings[0]
+    return (
+        report.divergence_status,
+        finding.validity.status if finding.validity else None,
+        finding.divergence["original_injected_change"],
+        finding.divergence["difference"],
+        replay_report(report)["reproduced"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "fixture"),
+    [
+        ("struct-field-required", {"ref": META_REF, "cand": META_CAND}),
+        ("struct-field-typed", {"ref": META_REF, "cand": META_CAND}),
+    ],
+)
+def test_a_constraint_on_a_field_no_query_reads_does_not_cost_a_counterexample(
+    name: str, fixture: dict[str, Any]
+) -> None:
+    rule = CONSTRAINTS[name]
+    column, path = constrained(fixture, "column", rule), constrained(fixture, "path", rule)
+    assert column.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, column.headline
+    assert path.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, path.headline
+    assert _outcome(path) == _outcome(column)
+    assert path.findings[0].validity is not None
+    assert path.findings[0].validity.status == "VALID"
+
+
+def test_the_report_says_that_a_constrained_column_is_scoped_whole() -> None:
+    report = constrained(
+        {"ref": META_REF, "cand": META_CAND}, "path", CONSTRAINTS["struct-field-typed"]
+    )
+    assert report.extensions["sql"]["nested_scope"]["paths"]["orders.meta"] == ["*"]
+    unconstrained = constrained({"ref": META_REF, "cand": META_CAND}, "path")
+    assert unconstrained.extensions["sql"]["nested_scope"]["paths"]["orders.meta"] == [".channel"]
+
+
+def test_a_constraint_on_another_column_leaves_the_narrowing_alone() -> None:
+    other = _rule("id", minimum=1)
+    report = constrained({"ref": META_REF, "cand": META_CAND}, "path", other)
+    assert report.extensions["sql"]["nested_scope"]["paths"]["orders.meta"] == [".channel"]
+
+
+def test_a_constraint_that_names_the_column_through_a_reference_or_a_list_is_found() -> None:
+    from isitright.packs.sql.nested_paths import constrained_columns
+
+    columns = {("orders", "meta"), ("orders", "items")}
+    by_defs = {
+        "$defs": {"m": {"properties": {"meta": {"type": "object"}}}},
+        "properties": {"orders": {"items": {"$ref": "#/$defs/m"}}},
+    }
+    assert constrained_columns(by_defs, columns) == {("orders", "meta")}
+    by_required = {"properties": {"orders": {"items": {"required": ["items", "id"]}}}}
+    assert constrained_columns(by_required, columns) == {("orders", "items")}
+    by_dependent = {"properties": {"orders": {"items": {"dependentRequired": {"id": ["meta"]}}}}}
+    assert constrained_columns(by_dependent, columns) == {("orders", "meta")}
+    by_combinator = {
+        "properties": {"orders": {"items": {"anyOf": [{"properties": {"items": {"minItems": 1}}}]}}}
+    }
+    assert constrained_columns(by_combinator, columns) == {("orders", "items")}
+    assert constrained_columns({"properties": {"orders": {"items": {}}}}, columns) == set()
+    assert constrained_columns(None, columns) == set()
+
+
+def test_a_pattern_of_property_names_cannot_be_read_so_every_column_is_constrained() -> None:
+    from isitright.packs.sql.nested_paths import constrained_columns
+
+    columns = {("orders", "meta"), ("orders", "items")}
+    for key in (
+        "patternProperties",
+        "propertyNames",
+        "additionalProperties",
+        "unevaluatedProperties",
+    ):
+        schema = {"properties": {"orders": {"items": {key: {"type": "string"}}}}}
+        assert constrained_columns(schema, columns) == columns, key
+
+
+class RegionValidator:
+    """A trusted validator the search cannot read: a meta that is present needs a region."""
+
+    @property
+    def name(self) -> str:
+        return "needs-a-region"
+
+    def __call__(self, state: Any) -> Any:
+        from isitright.packs.sql.validation import (
+            ValidationFinding,
+            ValidatorResult,
+            ValidatorStatus,
+        )
+
+        bad = [
+            row
+            for row in state.rows("orders")
+            if "'region': None" in str(row["meta"].value)  # a struct whose region is NULL
+        ]
+        findings = (
+            [ValidationFinding(rule_id="region", message="meta.region is NULL")] if bad else []
+        )
+        return ValidatorResult(
+            validator_name=self.name,
+            status=ValidatorStatus.INVALID if bad else ValidatorStatus.VALID,
+            checked_rules=["region"],
+            findings=findings,
+        )
+
+
+def test_a_validator_that_cannot_be_read_scopes_every_nested_column_whole() -> None:
+    fixture = {"ref": META_REF, "cand": META_CAND}
+
+    def run(scope: str) -> Any:
+        return check(
+            reference_sql=fixture["ref"],
+            candidate_sql=fixture["cand"],
+            dialect="bigquery",
+            ddl=CONSTRAINED_DDL,
+            validator=RegionValidator(),
+            config=CheckConfig(max_attempts=200, nested_scope=scope),
+        )
+
+    column, path = run("column"), run("path")
+    assert column.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, column.headline
+    assert path.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, path.headline
+    assert _outcome(path) == _outcome(column)
+    assert path.extensions["sql"]["nested_scope"]["paths"]["orders.meta"] == ["*"]
+
+
+# --- the same defect, the same validity tier and the same replay under both scopes -------------
+#
+# Two scopes that both return NOT_FOUND_WITHIN_BUDGET agree on nothing. On every fixture where the
+# defect is known, both must find it, with the same validity tier and a replay that reproduces it.
+
+KNOWN_DEFECT = [
+    "unnest-bigquery",
+    "unnest-presto",
+    "unnest-trino",
+    "struct-null-field",
+    "null-against-empty-presto",
+    "bigquery-example",
+    "wide-array-of-structs",
+    "wide-struct-field",
+    "wide-element-field-null",
+]
+
+
+@pytest.mark.parametrize("name", KNOWN_DEFECT)
+def test_both_scopes_find_the_known_defect_with_the_same_tier_and_a_reproducing_replay(
+    name: str,
+) -> None:
+    fixture = FIXTURES[name]
+    column, path = audit(fixture, "column"), audit(fixture, "path")
+    assert column.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, (
+        name,
+        column.headline,
+    )
+    assert path.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, (name, path.headline)
+    assert _outcome(path) == _outcome(column)
+    assert path.findings[0].validity is not None
+    assert path.findings[0].validity.status == "VALID"
+    assert _outcome(path)[4] is True
+
+
+def test_the_two_scopes_agree_that_equal_queries_have_no_counterexample_and_search_it() -> None:
+    """The other half: with nothing to find, both exhaust the same space and neither is empty-handed
+    for want of trying (the search ran, and per-path ran no more attempts)."""
+    # array-length-bigquery: BigQuery arrays are never NULL, so IFNULL(ARRAY_LENGTH(x), 0) is equal
+    for name in ("wide-struct-field", "wide-array-of-structs", "array-length-bigquery"):
+        fixture = {**FIXTURES[name], "cand": FIXTURES[name]["ref"]}
+        column, path = audit(fixture, "column"), audit(fixture, "path")
+        assert column.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET, name
+        assert path.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET, name
+        assert path.search is not None and column.search is not None
+        assert 0 < path.search.attempts <= column.search.attempts
+
+
+# --- the default changed: older reports still replay on their recorded world ---------------------
+
+
+def test_a_report_recorded_before_the_scope_field_replays_on_its_recorded_world(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replay reruns the stored states; it never regenerates a world, so the default scope cannot
+    change what an older artifact reproduces. Here the scope is removed from the report, and the
+    generator and the path resolver are made to fail if replay called them."""
+    from isitright.core.evidence import CaseReport
+    from isitright.packs.sql import audit as audit_module
+    from isitright.packs.sql import replay_report, warehouse_state
+
+    fixture = FIXTURES["wide-element-field-null"]
+    report = audit(fixture, "column")
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+    data = report.model_dump(mode="json")
+    del data["extensions"]["sql"]["nested_scope"]
+    older = CaseReport.model_validate(data)
+
+    def refuse(*_: Any, **__: Any) -> Any:
+        raise AssertionError("replay must not regenerate a world")
+
+    monkeypatch.setattr(audit_module, "nested_paths", refuse)
+    monkeypatch.setattr(warehouse_state, "warehouse_base_state", refuse)
+    replayed = replay_report(older)
+    assert replayed["reproduced"] is True
+
+
+def test_column_stays_available_as_an_explicit_option_and_path_is_the_default() -> None:
+    from isitright.packs.sql.models import CheckConfig as Config
+
+    assert Config().nested_scope == "path"
+    assert Config(nested_scope="column").nested_scope == "column"
