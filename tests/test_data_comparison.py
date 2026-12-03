@@ -530,6 +530,18 @@ def test_a_precision_named_before_its_answer_is_not_given_to_the_answer_before_i
     assert not clear.matches and not clear.inconclusive
 
 
+def test_a_precision_before_the_first_answer_without_for_is_not_given_to_the_answer_after_it() -> (
+    None
+):
+    # "to two decimal places" comes first; the clause rule would give "four" to r_value
+    policy = AnswerPolicy.for_question(
+        "Format: @r_value[r] @p_value[p]. Report to two decimal places the r_value and, to four "
+        "decimal places, the p_value."
+    )
+    assert policy.per_answer == {}
+    assert policy.undetermined == {"rvalue": [2, 4], "pvalue": [2, 4]}
+
+
 def test_a_precision_attached_to_a_later_answer_by_for_is_not_given_to_the_earlier_one() -> None:
     policy = AnswerPolicy.for_question(
         "Format: @r_value[r] @p_value[p]. Round r_value to two decimal places and to four "
