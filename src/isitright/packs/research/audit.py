@@ -258,6 +258,11 @@ def stand_in_subject(agent: Agent, task: ResearchTask, stats: FrozenStats) -> Su
     return Subject(agent.label, agent.stochastic, in_process_executor(agent, task, stats))
 
 
+def _first_ids(ids: Sequence[str], n: int = 5) -> list[str]:
+    """The first ``n`` distinct ids, in rank order."""
+    return list(dict.fromkeys(ids))[:n]
+
+
 class ResearchAudit:
     def __init__(
         self,
@@ -303,12 +308,19 @@ class ResearchAudit:
         return stand_in_subject(agent, self.task, self.stats)
 
     def replay_queries(self, world: World, queries: list[dict[str, Any]]) -> list[list[str]]:
+        return [ids or [] for ids in self.replay_queries_checked(world, queries)]
+
+    def replay_queries_checked(
+        self, world: World, queries: list[dict[str, Any]]
+    ) -> list[list[str] | None]:
+        """The ids each query returns on ``world``; ``None`` for a query the host refused (an empty
+        query, a ``k`` out of range), which is not the same as a query with no results."""
         index = build_index(self.stats, list(world.state.entities(COLLECTION)))
         host = ToolHost(index, world.response_edits)
-        out = []
+        out: list[list[str] | None] = []
         for q in queries:
             text, error = host.try_call("search", {"query": q["query"], "k": q["k"]})
-            out.append([] if error else [r["id"] for r in json.loads(text)["results"]])
+            out.append(None if error else [r["id"] for r in json.loads(text)["results"]])
         return out
 
     # -- live mode ---------------------------------------------------------------------------
@@ -948,7 +960,12 @@ class ResearchAudit:
         fidelity = self.frozen_fidelity(recorded)
         qualification = (
             f"ranking-dependent: the simulated retrieval returned the recorded first result in "
-            f"{fidelity['same_top1']} of {fidelity['queries']} recorded queries"
+            f"{fidelity['same_top1']} of {fidelity['queries_with_results']} recorded queries"
+            + (
+                f" with results ({fidelity['queries_without_results']} more returned none)"
+                if fidelity["queries_without_results"]
+                else ""
+            )
         )
 
         def evaluate(candidate: Candidate, validity: Validity) -> Evaluation:
@@ -1030,12 +1047,20 @@ class ResearchAudit:
         if not rows:
             return {
                 "runs_with_own_retrieval": 0,
+                "runs_without_own_retrieval": len(runs),
                 "runs": len(runs),
                 "note": "the agent gave no results of its own retriever: nothing to compare",
             }
-        lists = [{"query": r["query"], "k": max(1, len(r["ids"])), "ids": r["ids"]} for r in rows]
-        out = self._fidelity_of(lists, self.replay_queries(self.base, lists))
-        out.update(runs_with_own_retrieval=given, runs=len(runs))
+        lists = [
+            {"query": r["query"], "k": max(1, len(_first_ids(r["ids"]))), "ids": r["ids"]}
+            for r in rows
+        ]
+        out = self._fidelity_of(lists, self.replay_queries_checked(self.base, lists))
+        out.update(
+            runs_with_own_retrieval=given,
+            runs_without_own_retrieval=len(runs) - given,
+            runs=len(runs),
+        )
         out["note"] = (
             "the agent's own retriever against the simulated one on the same queries; the agent's "
             "results are as it reported them"
@@ -1048,28 +1073,58 @@ class ResearchAudit:
         Citation findings do not depend on it; exposure classes (what a changed corpus would show
         the agent) do. Reported as counts and a share, with no threshold."""
         recorded_lists = recorded.queries()
-        ours = self.replay_queries(self.base, recorded_lists)
+        ours = self.replay_queries_checked(self.base, recorded_lists)
         return self._fidelity_of(recorded_lists, ours)
 
     @staticmethod
-    def _fidelity_of(recorded_lists: list[dict[str, Any]], ours: list[list[str]]) -> dict[str, Any]:
+    def _fidelity_of(
+        recorded_lists: list[dict[str, Any]], ours: Sequence[list[str] | None]
+    ) -> dict[str, Any]:
+        """Counts and shares of how the simulated retrieval reproduces the recorded results, each
+        with its denominator named. Only the first five distinct ids of a result are compared
+        (``at_5``). A query for which the agent was shown no results has no first result and no
+        overlap: it is counted apart (``queries_without_results``), as is a query the simulated
+        retriever refused (``not_replayed``, which counts against the shares and never for them).
+        So a missing or empty observation cannot raise a share."""
         total = len(recorded_lists)
-        same_top = sum(
-            1 for q, mine in zip(recorded_lists, ours, strict=True) if mine[:1] == q["ids"][:1]
-        )
-        same_set = sum(
-            1 for q, mine in zip(recorded_lists, ours, strict=True) if set(mine) == set(q["ids"])
-        )
-        overlap = sum(
-            len(set(mine) & set(q["ids"])) / max(1, len(q["ids"]))
-            for q, mine in zip(recorded_lists, ours, strict=True)
-        )
+        with_results = same_top = same_set = empty_agreed = not_replayed = 0
+        fewer_than_5 = duplicates = 0
+        overlap = 0.0
+        for q, mine in zip(recorded_lists, ours, strict=True):
+            if mine is None:
+                not_replayed += 1
+            shown = _first_ids(q["ids"])
+            if len(set(q["ids"])) != len(q["ids"]):
+                duplicates += 1
+            if not shown:
+                empty_agreed += int(mine is not None and not mine)
+                continue
+            with_results += 1
+            fewer_than_5 += int(len(shown) < 5)
+            got = _first_ids(mine or [])
+            same_top += int(got[:1] == shown[:1])
+            same_set += int(set(got) == set(shown))
+            overlap += len(set(got) & set(shown)) / len(shown)
         return {
             "queries": total,
+            "distinct_queries": len({str(q["query"]) for q in recorded_lists}),
+            "queries_with_results": with_results,
+            "queries_without_results": total - with_results,
+            "empty_results_agreed": empty_agreed,
+            "not_replayed": not_replayed,
+            "queries_with_fewer_than_5_results": fewer_than_5,
+            "queries_with_duplicate_ids": duplicates,
             "same_top1": same_top,
             "same_top5_set": same_set,
-            "mean_overlap_at_5": round(overlap / total, 3) if total else None,
-            "top1_share": round(same_top / total, 3) if total else None,
+            "mean_overlap_at_5": round(overlap / with_results, 3) if with_results else None,
+            "top1_share": round(same_top / with_results, 3) if with_results else None,
+            "denominators": {
+                "same_top1": "queries_with_results",
+                "same_top5_set": "queries_with_results",
+                "mean_overlap_at_5": "queries_with_results",
+                "top1_share": "queries_with_results",
+                "empty_results_agreed": "queries_without_results",
+            },
             "depends_on_it": [
                 "exposure classes (STALE, UNSCREENABLE, RIGHT_IF_UNCHANGED)",
                 "UNOBSERVABLE",

@@ -285,12 +285,16 @@ def test_the_shipped_support_rule_needs_no_trust_and_reports_beside_l0_and_l1(
     out = tmp_path / "o"
     result = _careful(out, "--support-judge", "quote-contains-answer")
     assert result.exit_code == 0, result.output
-    assert "L2 (quote-contains-answer, deterministic_baseline, not validated): 1 supported" in (
-        result.output
+    assert (
+        "L2 (quote-contains-answer, deterministic_baseline, not validated): 0 supported, 0 not "
+        "supported, 1 cannot judge" in result.output
     )
+    assert "answer in the quote" in result.output
     support = _support(out)
     assert support is not None
-    assert (support["supported"], support["not_supported"], support["cannot_judge"]) == (1, 0, 0)
+    assert (support["supported"], support["not_supported"], support["cannot_judge"]) == (0, 0, 1)
+    assert support["answer_present_in_quote"] == 1
+    assert support["rows"][0]["answer_present_in_quote"] is True
     assert (
         support["judge"]["kind"] == "deterministic_baseline" and not support["judge"]["validated"]
     )

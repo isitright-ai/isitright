@@ -290,6 +290,30 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - Fixed: tolerances that are not finite are refused, and so is a `row_count` rule whose `min` is
   above its `max`.
 
+### Research: the support rule, the HTTP server and retriever fidelity (breaking: L2 verdicts)
+
+- **The shipped L2 rule no longer says `SUPPORTED`.** `quote-contains-answer` found the report's
+  answer in the cited quote and called the citation supported, although it does not read the claim
+  ("the construction company was founded in 1962" supported "the bridge was completed in 1962").
+  It now always says `CANNOT_JUDGE` and reports whether the answer occurs in the quote as a
+  separate lexical signal, `answer_present_in_quote` (per citation, and as a count under
+  `extensions.research.support`). A judge of your own can set the same field on its `Judgement`.
+- **Number boundaries.** `1962` is no longer found in `1962.5`, `-1962`, `+1962`, `1962a`, `21962`,
+  `1962-04-12` or `04-12-1962`, and `962` is not found in `1,962`. `1,962` is the number 1962.
+- **HTTP server.** An empty or blank token cannot start the server (`build_app` raises
+  `ValueError`; `--token-env` naming an empty variable exits with 2). A request with more than one
+  `Authorization` header is refused with 401. Before, the last one counted, and `Bearer ` matched an
+  empty token.
+- **Retriever fidelity counts have named denominators.** `frozen_fidelity` and
+  `own_retriever_fidelity` compare the first five distinct ids of each side. A query for which the
+  agent was shown no result is counted apart (`queries_without_results`, `empty_results_agreed`);
+  a query the simulated retriever refused is `not_replayed`; the shares (`top1_share`,
+  `mean_overlap_at_5`) and `same_top1`, `same_top5_set` are over `queries_with_results`, so a
+  missing or empty observation cannot raise them. A log with no results is a query without results;
+  a missing log is `runs_without_own_retrieval`. New keys: `distinct_queries`,
+  `queries_with_results`, `queries_without_results`, `empty_results_agreed`, `not_replayed`,
+  `queries_with_fewer_than_5_results`, `queries_with_duplicate_ids`, `denominators`.
+
 ### Fixes
 
 - **Data runner on Windows.** The runner sent its reply before it left the program's work directory, so a caller that deleted the directory at once could fail with `PermissionError: [WinError 32]` (seen as an intermittent failure of a live data audit). It now leaves the directory first.

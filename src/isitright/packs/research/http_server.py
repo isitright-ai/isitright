@@ -64,6 +64,8 @@ def build_app(host: ToolHost, run_dir: Path, token: str) -> Any:
     from isitright.packs.mcp.host import HostTool, build_server
     from isitright.packs.mcp.trace import TraceEvent, TraceRecorder
 
+    if not token.strip():
+        raise ValueError("the bearer token must not be empty")
     schemas = http_tool_schemas()
     tools = [HostTool(n, s["description"], s["input_schema"]) for n, s in schemas.items()]
     trace_path = run_dir / "trace.jsonl"
@@ -90,8 +92,9 @@ def build_app(host: ToolHost, run_dir: Path, token: str) -> Any:
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] == "http":
-            given = dict(scope["headers"]).get(b"authorization", b"")
-            if not hmac.compare_digest(given, expected):
+            sent = [value for name, value in scope["headers"] if name == b"authorization"]
+            # exactly one Authorization header: with several, which one counts is unclear
+            if len(sent) != 1 or not hmac.compare_digest(sent[0], expected):
                 seen = 0  # read (and drop) a bounded part of the body, so the client sees the 401
                 while seen < 1 << 20:
                     message = await receive()
@@ -134,8 +137,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     token = os.environ.get(args.token_env, "") if args.token_env else secrets.token_urlsafe(32)
-    if not token:
-        print(f"{args.token_env} is not set", file=sys.stderr)
+    if not token.strip():
+        print(f"{args.token_env} is not set or empty", file=sys.stderr)
         return 2
     try:
         host = build_host(args.world_file, args.stats_file)

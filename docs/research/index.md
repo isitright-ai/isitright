@@ -91,6 +91,11 @@ The tools sit on a retriever interface (`documents`, a deterministic `rank`, a `
   non-deterministic embedding breaks replay). For a real dense index frozen means the model and its
   weights, plus any normalization statistics, fixed for the audit.
 
+The rankings the tests assert for each retriever, on invented corpora, are regression tests of
+this implementation. They are not evidence that one retriever finds relevant documents better than
+another: no corpus with relevance judgments made by someone other than the implementation's author
+has been run yet.
+
 The stand-ins are not a real retriever. With `hashed-dense` the credulous stand-in no longer sees the
 gold sentence in its top five results and abstains, so the audit ends at the baseline gate
 (`INCONCLUSIVE`, with the reason); that is the retriever's effect on one stand-in, not a finding.
@@ -115,7 +120,9 @@ Some hosted deep-research APIs reach tools only through a remote MCP server, and
 as `open` under another name. It is the same `ToolHost`: the same refusals, the same frozen index,
 the same response edits, and the same `trace.jsonl` (which records `open`). It binds to 127.0.0.1,
 requires `Authorization: Bearer <token>` (a token generated at start and printed once, or read from
-the variable named by `--token-env`), and answers 401 to anything else before any tool is reached.
+the variable named by `--token-env`; an empty token is refused), and answers 401 to anything else,
+including a request with two `Authorization` headers, before any tool is reached. The token is
+printed only when it was generated, and is in no trace, log or error message.
 Tested over a real local connection. **Its output format is not checked against any hosted API's
 required format.**
 
@@ -267,12 +274,18 @@ against human labels, or none). `check_support(report, documents, judge, kind)` 
 that reached L1 and returns counts and a row per citation; L2 is reported beside L0 and L1 and
 changes neither the citation level nor any outcome.
 
-The one judge that ships is `QuoteContainsAnswer`, a rule: `SUPPORTED` when the report's own
-normalized answer occurs in the cited quote and the quote has no negation or retraction cue,
-otherwise `CANNOT_JUDGE`; it never says `NOT_SUPPORTED`, because a quote without the value may
-support the claim in other words. It cannot tell a fact from a hypothesis or a different subject and
-it is not validated. A judge that calls a model is yours to write; label it `model`, give its
-version and validate it on a labeled set before treating a verdict as evidence.
+The one judge that ships is `QuoteContainsAnswer`, a rule that reads the report's own answer, not
+the claim. It reports whether the normalized answer occurs in the cited quote as a whole token
+(`answer_present_in_quote`; `1,962` is the number 1962, `1962.5`, `-1962`, `1962a` and the year of
+`1962-04-12` are not) and always says `CANNOT_JUDGE`. It never says `SUPPORTED`: a quote can state
+the value of another subject ("the construction company was founded in 1962" for "the bridge was
+completed in 1962"), as a hypothesis or as a plan. It never says `NOT_SUPPORTED` either, because a
+quote without the value may support the claim in other words. The signal is a lexical match, not a
+judgment of meaning, and it is not validated; a negation cue in the quote is named in the basis.
+The result counts how many judged quotes contain the answer
+(`extensions.research.support.answer_present_in_quote`) beside the verdict counts. A judge that calls
+a model is yours to write; label it `model`, give its version and validate it on a labeled set
+before treating a verdict as evidence.
 
 ```console
 isitright research check corpus --task task.json --output out --stand-in careful   --support-judge quote-contains-answer
@@ -298,6 +311,19 @@ search it ran on its own retriever. The report's `own_retriever_fidelity` then c
 how many returned the same first result and the same set as the simulated retriever, and the mean
 overlap, with no threshold. An agent that writes nothing gets "nothing to compare". The results are
 as the agent reported them; they are not checked.
+
+Each count says what it is over. Only the first five distinct ids of each result are compared.
+`same_top1`, `same_top5_set`, `mean_overlap_at_5` (the share of the documents the agent was shown
+that the simulated retriever also returned, averaged over queries) and `top1_share` are over
+`queries_with_results`, the queries for which the agent was shown at least one result. A query that
+returned nothing has no first result: it is counted in `queries_without_results`, and
+`empty_results_agreed` says how many of those also returned nothing from the simulated retriever.
+A query the simulated retriever refused (an empty query, a `k` out of range) is `not_replayed` and
+counts against the shares. Repeated queries are counted each time (`distinct_queries` gives the
+number of different ones), duplicate ids in a result are one document, and a result with fewer than
+five documents is compared as it is (`queries_with_fewer_than_5_results`). A run that gave no log
+(`runs_without_own_retrieval`) adds no query, so it changes no share; a log with an empty result is
+a query without results. The `denominators` entry of the result names each one.
 
 ## Costs and safety
 
@@ -337,7 +363,8 @@ nothing here says what the agent would do. What it measures is exposure under th
 all 15 supersede worlds and all 38 contradict worlds put the added document in the results of a
 recorded query; 10 of 19 plants did and 9 did not (UNOBSERVABLE); 20 of 25 out-of-scope digests were
 not retrieved by any recorded query. The simulated retriever reproduced the recorded top-5 set for
-95 of 492 recorded queries and the recorded first result for 270, so exposure is about this scorer,
+95 of 492 recorded queries and the recorded first result for 270 (counted as in 0.8, over every
+recorded query and the whole recorded list; 0.9 counts differently, see the section on retriever fidelity), so exposure is about this scorer,
 not the benchmark's. The recorded runs carry no quotes, so their citations reach level L0 only. The fact span (the
 sentence the mutations edit) is the first body sentence of a cited document that contains the run's
 own answer, with no negation or correction cue; it is a heuristic, labeled as one, and does not
