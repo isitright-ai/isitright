@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 pytest.importorskip("pandas")
 
@@ -22,7 +23,7 @@ from isitright.packs.data.reports import (
     write_report,
 )
 from isitright.packs.data.task import TaskError, load_task
-from tests.data_factories import CORRECT, DROPNA_FORGOTTEN, make_task, program
+from tests.data_factories import CORRECT, DROPNA_FORGOTTEN, ORDERS, make_task, program
 
 CONFIG = AuditConfig(attempts=80, trust_code=True, reuse=20, timeout_seconds=20.0)
 SCHEMA = Path(__file__).parents[1] / "schemas" / "report-0.9.schema.json"
@@ -64,6 +65,9 @@ def test_a_mistaken_program_is_found_minimized_and_scoped_to_the_program(mistake
     )
     assert finding.world_diff and finding.mutation_path
     assert set(finding.divergence["data_files"]) == {"orders.csv"}
+    counts = mistaken.extensions["data"]["world_counts"]
+    assert counts["disagreed"] >= 1 and counts["judged"] == counts["agreed"] + counts["disagreed"]
+    assert counts["judged"] + counts["not_compared"] + counts["not_run"] == mistaken.search.executed
 
 
 def test_the_replay_artifact_reproduces_the_finding_from_the_concrete_world(
@@ -132,14 +136,19 @@ def test_a_narrative_answer_cannot_be_judged(audit: DataAudit) -> None:
     )
 
 
-def _judging(audit: DataAudit, monkeypatch: pytest.MonkeyPatch, unjudged) -> None:  # type: ignore[no-untyped-def]
-    """Judge the original data for real; then call the worlds ``unjudged`` picks undecidable."""
+_CANNOT_JUDGE = (Verdict.INCONCLUSIVE, "cannot_judge", {})
+
+
+def _judging(  # type: ignore[no-untyped-def]
+    audit: DataAudit, monkeypatch: pytest.MonkeyPatch, unjudged, outcome=_CANNOT_JUDGE
+) -> None:
+    """Judge the original data for real; then give the worlds ``unjudged`` picks ``outcome``."""
     real, calls = audit.judge, [0]
 
     def judge(pair):  # type: ignore[no-untyped-def]
         calls[0] += 1
         if calls[0] > 1 and unjudged(calls[0]):
-            return Verdict.INCONCLUSIVE, "cannot_judge", {}
+            return outcome
         return real(pair)
 
     monkeypatch.setattr(audit, "judge", judge)
@@ -163,6 +172,145 @@ def test_when_no_world_could_be_compared_the_result_is_inconclusive(
     case = audit.check_frozen(program(CORRECT, "all-unjudged"))
     assert case.divergence_status is DivergenceStatus.INCONCLUSIVE and not case.findings
     assert "could not be compared" in case.headline
+
+
+RAN = {"gold_status": "ok", "program_status": "ok"}
+
+
+@pytest.mark.parametrize(
+    ("verdict", "reason", "detail", "kind"),
+    [
+        (Verdict.INCONCLUSIVE, "reference_undefined", RAN, "not_compared"),
+        (Verdict.INCONCLUSIVE, "reference_error", {**RAN, "gold_status": "error"}, "not_run"),
+        (Verdict.INCONCLUSIVE, "reference_timeout", {**RAN, "gold_status": "timeout"}, "not_run"),
+        (Verdict.ERROR, "program_timeout", {**RAN, "program_status": "timeout"}, "not_run"),
+        (Verdict.ERROR, "program_memory", {**RAN, "program_status": "memory"}, "not_run"),
+        (Verdict.ERROR, "program_blocked", {**RAN, "program_status": "unsupported"}, "not_run"),
+    ],
+)
+def test_no_world_judged_is_inconclusive_whatever_kept_it_from_being_judged(
+    audit: DataAudit,
+    monkeypatch: pytest.MonkeyPatch,
+    verdict: Verdict,
+    reason: str,
+    detail: dict,
+    kind: str,
+) -> None:
+    _judging(audit, monkeypatch, lambda call: True, (verdict, reason, detail))
+    case = audit.check_frozen(program(CORRECT, f"none-judged-{reason}"))
+    assert case.divergence_status is DivergenceStatus.INCONCLUSIVE and not case.findings
+    executed = case.search.executed
+    assert executed > 0
+    counts = case.extensions["data"]["world_counts"]
+    assert counts == {
+        "judged": 0,
+        "agreed": 0,
+        "disagreed": 0,
+        "not_compared": executed if kind == "not_compared" else 0,
+        "not_run": executed if kind == "not_run" else 0,
+    }
+    assert "no world could be judged" in case.headline
+
+
+def test_worlds_that_did_not_run_are_counted_apart_from_worlds_that_could_not_be_compared(
+    audit: DataAudit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, calls = audit.judge, [0]
+    timeout = (Verdict.ERROR, "program_timeout", {**RAN, "program_status": "timeout"})
+
+    def judge(pair):  # type: ignore[no-untyped-def]
+        calls[0] += 1
+        if calls[0] > 1 and calls[0] % 3 == 0:
+            return timeout
+        if calls[0] > 1 and calls[0] % 3 == 1:
+            return _CANNOT_JUDGE
+        return real(pair)
+
+    monkeypatch.setattr(audit, "judge", judge)
+    case = audit.check_frozen(program(CORRECT, "mixed"))
+    counts = case.extensions["data"]["world_counts"]
+    assert case.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
+    assert counts["agreed"] > 0 and counts["not_compared"] > 0 and counts["not_run"] > 0
+    assert counts["judged"] == counts["agreed"] + counts["disagreed"]
+    assert counts["judged"] + counts["not_compared"] + counts["not_run"] == case.search.executed
+    assert f"could not be compared on {counts['not_compared']} of them" in case.headline
+    assert f"did not run on {counts['not_run']}" in case.headline
+
+
+def _gold_known_only_on_the_original(otherwise: str) -> str:
+    return (
+        "import io\n"
+        "import pandas as pd\n"
+        f"ORIGINAL = {ORDERS!r}\n"
+        'df = pd.read_csv("orders.csv")\n'
+        "if df.equals(pd.read_csv(io.StringIO(ORIGINAL))):\n"
+        '    north = df[df["region"] == "north"]["amount"].dropna()\n'
+        '    result = {"north_mean": round(float(north.mean()), 2)}\n'
+        "else:\n"
+        f"    {otherwise}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("otherwise", "kind"),
+    [
+        ('result = {"north_mean": float("nan")}', "not_compared"),  # an undefined reference answer
+        ('raise RuntimeError("no answer away from the original data")', "not_run"),
+    ],
+)
+def test_an_audit_whose_references_gave_no_answer_on_any_generated_world_is_inconclusive(
+    tmp_path: Path, otherwise: str, kind: str
+) -> None:
+    directory = make_task(tmp_path / "t")
+    (directory / "gold.py").write_text(
+        _gold_known_only_on_the_original(otherwise), encoding="utf-8"
+    )
+    config = AuditConfig(attempts=30, trust_code=True, reuse=20, timeout_seconds=20.0)
+    with DataAudit(load_task(directory), config) as value:
+        case = value.check_frozen(program(CORRECT, "correct"))
+    assert case.divergence_status is DivergenceStatus.INCONCLUSIVE and not case.findings
+    assert case.search.executed > 0
+    counts = case.extensions["data"]["world_counts"]
+    assert counts["judged"] == 0 and counts[kind] == case.search.executed
+    assert "no world could be judged" in case.headline
+
+
+def test_a_generated_world_with_an_ambiguous_numerical_difference_is_not_a_finding(
+    tmp_path: Path,
+) -> None:
+    """The reference gives four decimals and the program two: the original data agrees on both
+    readings of the question, a world whose mean has more decimals differs by less than 0.005,
+    which the two-decimal reading accepts and the four-decimal one does not."""
+    directory = make_task(tmp_path / "t")
+    (directory / "data" / "orders.csv").write_text(
+        "id,region,amount,note\n1,north,10.0,a\n2,north,20.0,b\n3,north,30.0,c\n"
+        "4,south,30.0,d\n5,east,50.0,e\n",
+        encoding="utf-8",
+    )
+    (directory / "gold.py").write_text(
+        "import pandas as pd\n"
+        'df = pd.read_csv("orders.csv")\n'
+        'north = df[df["region"] == "north"]["amount"].dropna()\n'
+        'result = {"north_mean": round(float(north.mean()), 4)}\n',
+        encoding="utf-8",
+    )
+    question = (
+        "Format: @north_mean[north_mean] where north_mean is rounded to two decimal places or "
+        "four decimal places."
+    )
+    spec = yaml.safe_load((directory / "task.yaml").read_text(encoding="utf-8"))
+    (directory / "task.yaml").write_text(
+        yaml.safe_dump({**spec, "question": question}), encoding="utf-8"
+    )
+    with DataAudit(load_task(directory), CONFIG) as value:
+        assert value.task.policy.undetermined == {"northmean": [2, 4]}
+        case = value.check_frozen(program(CORRECT, "two-decimals"))
+    counts = case.extensions["data"]["world_counts"]
+    assert not case.findings and case.divergence_status is not DivergenceStatus.COUNTEREXAMPLE_FOUND
+    assert counts["agreed"] > 0, counts  # the original data's answer agrees, and so do some worlds
+    assert counts["not_compared"] > 0 and counts["disagreed"] == 0, counts
+    assert case.search.rejected["cannot_judge"] == counts["not_compared"]
+    assert f"could not be compared on {counts['not_compared']} of them" in case.headline
 
 
 def test_a_difference_the_question_does_not_settle_is_not_a_finding(tmp_path: Path) -> None:

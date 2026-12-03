@@ -17,27 +17,49 @@ from isitright.core.compare import Comparison, NumericComparator, TextComparator
 
 _NAMED = re.compile(r"@\s*([A-Za-z0-9_\- ]+?)\s*\[(.*?)\]", re.S)
 _NUMBER = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
-_DECIMALS = re.compile(r"(?:to|by)\s+(?:the\s+)?(?:nearest\s+)?(\w+)\s+decimal", re.I)
+_DECIMAL_MENTION = re.compile(r"(?:(?:to|by)\s+(?:the\s+)?(?:nearest\s+)?)?(\w+)\s+decimal", re.I)
 RECORDS = "__records__"
 """Key of an answer that is a list of groups, such as one block of answers per continent."""
-_WORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+_WORDS = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+}
+_ATTACHED = re.compile(
+    r"(?:s|\s+places?|\s+digits?)?[\s,]*(?:for|of|on)\s+(?:the\s+)?(?:(?:answer|value)\s+)?", re.I
+)
+"""What can sit between a precision and the answer name it is attached to: "four decimal places
+for p_value"."""
 
 
 class CannotJudge(Exception):
     """The answer is narrative or has a shape the policy does not cover."""
 
 
+def _mentions(text: str) -> list[tuple[int, int, int]]:
+    """Every number of decimals a text names, as ``(start, end, places)`` in the order it names
+    them. "to two decimal places", "or four decimal places" and "2 decimals" all count: a leading
+    "to" or "by" is not needed, so a repeated mention is found like the first."""
+    found = []
+    for match in _DECIMAL_MENTION.finditer(text):
+        word = match.group(1).lower()
+        places = int(word) if word.isascii() and word.isdigit() else _WORDS.get(word)
+        if places is not None:
+            found.append((match.start(), match.end(), places))
+    return found
+
+
 def decimals_named(text: str) -> list[int]:
     """Every distinct number of decimals a text names ("rounded to two decimal places"), sorted."""
-    found = []
-    for match in _DECIMALS.finditer(text):
-        word = match.group(1).lower()
-        if word.isdigit():
-            found.append(int(word))
-        elif word in _WORDS:
-            found.append(_WORDS[word])
-    found.extend(int(m.group(1)) for m in re.finditer(r"(\d+)\s+decimal", text, re.I))
-    return sorted(set(found))
+    return sorted({places for _, _, places in _mentions(text)})
 
 
 def decimals_in(text: str) -> int | None:
@@ -47,19 +69,9 @@ def decimals_in(text: str) -> int | None:
     return found[0] if found else None
 
 
-_DECIMAL_MENTION = re.compile(r"(?:(?:to|by)\s+(?:the\s+)?(?:nearest\s+)?)?(\w+)\s+decimal", re.I)
-
-
 def _decimals_in_order(text: str) -> list[int]:
     """The decimals a text names, in the order it names them and with repeats."""
-    found = []
-    for match in _DECIMAL_MENTION.finditer(text):
-        word = match.group(1).lower()
-        if word.isdigit():
-            found.append(int(word))
-        elif word in _WORDS:
-            found.append(_WORDS[word])
-    return found
+    return [places for _, _, places in _mentions(text)]
 
 
 def _name_spots(names: dict[str, str], text: str) -> list[tuple[int, str]]:
@@ -83,7 +95,11 @@ def decimals_resolution(text: str) -> tuple[dict[str, int], dict[str, list[int]]
     the sentence states that answer's precision. A sentence ending in "respectively" that lists as
     many answers as precisions ("r_value and p_value are rounded to two decimal places and four
     decimal places respectively") gives them in order; one that does not pair them gives each
-    listed answer all of them. Everything the text says about an answer is collected: one distinct
+    listed answer all of them. A precision is read as belonging to the name before it. A sentence
+    that puts one before the first name ("to two decimal places for r_value and to four decimal
+    places for p_value") or right before the name it is attached to ("for p_value") cannot be read
+    that way without giving a precision to the wrong answer: every answer it names then gets every
+    precision it states. Everything the text says about an answer is collected: one distinct
     precision resolves it, several (in one clause, or in clauses that contradict each other) leave
     it ``undetermined``, and the precisions named are returned. Names come from the
     ``@name[...]`` template; the template itself is skipped."""
@@ -94,6 +110,7 @@ def decimals_resolution(text: str) -> tuple[dict[str, int], dict[str, list[int]]
     for sentence in re.split(r"\.(?:\s|$)", _NAMED.sub(" ", text)):
         spots = _name_spots(names, sentence)
         listed = list(dict.fromkeys(key for _, key in spots))
+        mentions = _mentions(sentence)
         if "respectively" in sentence.lower() and len(listed) > 1:
             in_order = _decimals_in_order(sentence)
             if len(listed) == len(in_order):
@@ -104,12 +121,31 @@ def decimals_resolution(text: str) -> tuple[dict[str, int], dict[str, list[int]]
                 for key in listed:
                     said.setdefault(key, set()).update(in_order)
                 continue
+        if spots and _precision_before_its_answer(sentence, spots, mentions):
+            for key in listed:
+                said.setdefault(key, set()).update(places for _, _, places in mentions)
+            continue
         for index, (start, key) in enumerate(spots):
             end = spots[index + 1][0] if index + 1 < len(spots) else len(sentence)
-            said.setdefault(key, set()).update(decimals_named(sentence[start:end]))
+            said.setdefault(key, set()).update(p for s, _, p in mentions if start <= s < end)
     resolved = {key: next(iter(d)) for key, d in said.items() if len(d) == 1}
     undetermined = {key: sorted(d) for key, d in said.items() if len(d) > 1}
     return resolved, undetermined
+
+
+def _precision_before_its_answer(
+    sentence: str, spots: list[tuple[int, str]], mentions: list[tuple[int, int, int]]
+) -> bool:
+    """Whether a sentence names a precision where the clause rule (a precision belongs to the name
+    before it) would give it to the wrong answer: before the first name, or attached to the name
+    after it by "for", "of" or "on"."""
+    if any(start < spots[0][0] for start, _, _ in mentions):
+        return True
+    for _, end, _ in mentions:
+        following = next((spot for spot, _ in spots if spot >= end), None)
+        if following is not None and _ATTACHED.fullmatch(sentence[end:following]):
+            return True
+    return False
 
 
 def decimals_per_answer(text: str) -> dict[str, int]:

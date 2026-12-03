@@ -273,8 +273,18 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   finest precision named; different verdicts are inconclusive. Before, the finest was used for a
   clause naming several, and the coarsest for an unmentioned answer. A later clause that
   contradicts an earlier one is no longer ignored, and answer names match in any case.
-- A data audit says how many worlds it could not compare, and is `INCONCLUSIVE` when it could
-  compare none.
+- A precision is found whether or not "to" or "by" comes before it ("two decimal places or four
+  decimal places" names two; before, only the first counted), and number words go up to ten. A
+  precision named before its answer ("to two decimal places for r_value and to four decimal places
+  for p_value") is no longer given to the answer before it: the answers in that sentence are
+  undetermined.
+- A data audit counts the worlds it could not compare and those on which the reference or the
+  program did not run (`extensions.data.world_counts`), and is `INCONCLUSIVE` when no world was
+  judged. Before, only `cannot_judge` was counted, so an audit whose reference answers were all
+  undefined, or whose reference or program never ran, reported `NOT_FOUND_WITHIN_BUDGET`.
+- Fixed: a precision stated for one answer in `task.yaml` (`per_answer`) dropped the precisions the
+  question settles for the other answers, and its name was not matched like the question's
+  (`p_value` against `pvalue`).
 - Fixed: `replay` of a data finding rebuilt the comparison without `ulps`, per-answer decimals or
   frame rules; a loaded task dropped the undetermined precisions.
 - Fixed: tolerances that are not finite are refused, and so is a `row_count` rule whose `min` is

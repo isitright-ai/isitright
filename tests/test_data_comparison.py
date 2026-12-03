@@ -15,6 +15,7 @@ from isitright.packs.data.comparison import (
     DataComparator,
     FramePolicy,
     decimals_in,
+    decimals_named,
     named_answers,
     normalize_answer,
     undefined_answer,
@@ -315,7 +316,11 @@ def test_a_definite_disagreement_outweighs_an_undecided_answer() -> None:
         "Format: @a[a] @b[b] where a is rounded to two decimal places or four decimal places, "
         "and b is rounded to two decimal places."
     )
+    # the first answer is undecided by the policy itself, not only by the comparison below
+    assert policy.undetermined == {"a": [2, 4]} and policy.per_answer == {}
     comparator = DataComparator(policy)
+    alone = comparator.compare("@a[0.1234] @b[1.00]", "@a[0.1236] @b[1.00]")
+    assert alone.inconclusive and not alone.matches
     outcome = comparator.compare("@a[0.1234] @b[1.00]", "@a[0.1236] @b[9.00]")
     assert not outcome.matches and not outcome.inconclusive and "[b]" in str(outcome.difference)
 
@@ -366,6 +371,188 @@ def test_a_task_that_states_one_answers_decimals_keeps_the_others_the_question_s
     )
     policy = load_task(tmp_path).policy
     assert policy.per_answer == {"rvalue": 2, "pvalue": 4, "slope": 3}
+
+
+def _task_policy(tmp_path, question: str, answer: str) -> AnswerPolicy:  # type: ignore[no-untyped-def]
+    from isitright.packs.data.task import load_task
+
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "t.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "gold.py").write_text("result = 1\n", encoding="utf-8")
+    (tmp_path / "task.yaml").write_text(
+        f"id: t\nquestion: '{question}'\nfiles: [{{file: t.csv}}]\nanswer: {answer}\n",
+        encoding="utf-8",
+    )
+    return load_task(tmp_path).policy
+
+
+SETTLED = (
+    "Format: @mean[m] @p_value[p] where mean is rounded to two decimal places and p_value is "
+    "rounded to four decimal places."
+)
+
+
+def test_an_explicit_precision_keeps_what_the_question_settles_for_the_other_answers(
+    tmp_path,  # type: ignore[no-untyped-def]
+) -> None:
+    policy = _task_policy(tmp_path, SETTLED, "{per_answer: {mean: 3}}")
+    assert policy.per_answer == {"mean": 3, "pvalue": 4}
+    comparator = DataComparator(policy)
+    base = "@mean[1.000] @p_value[0.0012]"
+    assert comparator.compare(base, "@mean[1.0004] @p_value[0.0012]").matches  # three decimals
+    outcome = comparator.compare(base, "@mean[1.000] @p_value[0.0015]")  # four decimals
+    assert not outcome.matches and not outcome.inconclusive and "pvalue" in str(outcome.difference)
+
+
+@pytest.mark.parametrize("written", ["p_value", "P_Value", "P_VALUE", "pvalue"])
+def test_an_explicit_answer_name_is_matched_like_a_name_in_the_question(
+    tmp_path,  # type: ignore[no-untyped-def]
+    written: str,
+) -> None:
+    question = (
+        "Format: @r_value[r] @p_value[p] where r_value is rounded to two decimal places and "
+        "p_value to four decimal places or six decimal places."
+    )
+    assert AnswerPolicy.for_question(question).undetermined == {"pvalue": [4, 6]}
+    policy = _task_policy(tmp_path, question, "{per_answer: {" + written + ": 4}}")
+    assert policy.per_answer == {"pvalue": 4} and policy.undetermined == {}
+    outcome = DataComparator(policy).compare(
+        "@r_value[0.53] @p_value[0.0012]", "@r_value[0.53] @p_value[0.0015]"
+    )
+    assert not outcome.matches and not outcome.inconclusive
+
+
+def test_an_explicit_precision_clears_the_ambiguity_only_of_the_answers_it_names(
+    tmp_path,  # type: ignore[no-untyped-def]
+) -> None:
+    question = (
+        "Format: @a[a] @b[b] where a is rounded to two decimal places or four decimal places, "
+        "and b is rounded to two decimal places or four decimal places."
+    )
+    assert AnswerPolicy.for_question(question).undetermined == {"a": [2, 4], "b": [2, 4]}
+    policy = _task_policy(tmp_path, question, "{per_answer: {A: 3}}")
+    assert policy.per_answer == {"a": 3} and policy.undetermined == {"b": [2, 4]}
+    comparator = DataComparator(policy)
+    assert comparator.compare("@a[1.000] @b[1.0000]", "@a[1.0004] @b[1.0000]").matches
+    unsure = comparator.compare("@a[1.000] @b[1.0000]", "@a[1.000] @b[1.0004]")
+    assert unsure.inconclusive
+
+
+def test_an_explicit_precision_for_an_answer_the_question_leaves_open_keeps_the_others_open(
+    tmp_path,  # type: ignore[no-untyped-def]
+) -> None:
+    question = (
+        "Format: @r_value[r] @p_value[p] @slope[s] where r_value is rounded to two decimal "
+        "places and p_value is rounded to four decimal places."
+    )
+    policy = _task_policy(tmp_path, question, "{per_answer: {slope: 3}}")
+    assert policy.per_answer == {"rvalue": 2, "pvalue": 4, "slope": 3}
+    assert policy.default_undetermined == [2, 4]  # the fallback for any other answer is kept
+    assert policy.strictest("slope") is None  # slope itself is settled
+
+
+def test_a_stated_tolerance_replaces_what_the_question_settled_even_with_per_answer(
+    tmp_path,  # type: ignore[no-untyped-def]
+) -> None:
+    policy = _task_policy(tmp_path, SETTLED, "{abs_tol: 0.001, per_answer: {Mean: 2}}")
+    assert policy.per_answer == {"mean": 2}  # p_value is no longer four decimals
+    assert policy.abs_tol == 0.001 and policy.undetermined == {}
+
+
+# --- a precision named without "to" or "by", and one named before the answer it belongs to -------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Round mean to four decimal places or two decimal places.",
+        "Round mean to two decimal places or four decimal places.",
+        "Round mean to 4 decimals or 2 decimals.",
+        "Round the mean to two decimal places, or four decimal places if you prefer.",
+        "Round to the nearest four decimal places and two decimal places.",
+        "Two decimal places, or four decimal places.",
+    ],
+)
+def test_every_precision_a_text_names_is_found_with_or_without_to(text: str) -> None:
+    assert decimals_named(text) == [2, 4]
+
+
+def test_a_precision_is_read_from_a_number_word_up_to_ten_or_from_digits() -> None:
+    assert decimals_named("Round to seven decimal places or to ten decimal places.") == [7, 10]
+    assert decimals_named("Zero decimal places, or 3 decimal places.") == [0, 3]
+    assert decimals_named("Several decimal places, or ³ decimal places.") == []  # not a number
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Round mean to four decimal places or two decimal places.",
+        "Round mean to two decimal places or four decimal places.",
+    ],
+)
+def test_a_bare_answer_with_two_precisions_is_ambiguous_in_either_order(question: str) -> None:
+    policy = AnswerPolicy.for_question(question)
+    assert policy.default_undetermined == [2, 4]
+    comparator = DataComparator(policy)
+    assert comparator.compare(0.1234, 0.1234).matches
+    unsure = comparator.compare(0.1234, 0.1236)  # inside two decimals, outside four
+    assert unsure.inconclusive and not unsure.matches
+    clear = comparator.compare(0.1234, 0.30)
+    assert not clear.matches and not clear.inconclusive
+
+
+@pytest.mark.parametrize("written", ["two decimal places or four", "four decimal places or two"])
+def test_a_named_answer_given_two_precisions_without_to_is_undetermined(written: str) -> None:
+    policy = AnswerPolicy.for_question(
+        f"Format: @mean[mean] where the mean is rounded to {written} decimal places."
+    )
+    assert policy.undetermined == {"mean": [2, 4]} and policy.per_answer == {}
+    assert DataComparator(policy).compare("@mean[0.1234]", "@mean[0.1236]").inconclusive
+
+
+@pytest.mark.parametrize(("first", "second"), [("two", "four"), ("four", "two")])
+def test_a_precision_named_before_its_answer_is_not_given_to_the_answer_before_it(
+    first: str, second: str
+) -> None:
+    policy = AnswerPolicy.for_question(
+        "Format: @r_value[r_value] @p_value[p_value]. "
+        f"Round to {first} decimal places for r_value and to {second} decimal places for p_value."
+    )
+    # the text does not say which answer the second precision belongs to, so neither is settled
+    assert policy.per_answer == {}
+    assert policy.undetermined == {"rvalue": [2, 4], "pvalue": [2, 4]}
+    comparator = DataComparator(policy)
+    base = "@r_value[0.530] @p_value[0.0012]"
+    for changed in ("@r_value[0.534] @p_value[0.0012]", "@r_value[0.530] @p_value[0.0016]"):
+        unsure = comparator.compare(base, changed)
+        assert unsure.inconclusive and not unsure.matches, changed
+    clear = comparator.compare(base, "@r_value[0.90] @p_value[0.0012]")
+    assert not clear.matches and not clear.inconclusive
+
+
+def test_a_precision_attached_to_a_later_answer_by_for_is_not_given_to_the_earlier_one() -> None:
+    policy = AnswerPolicy.for_question(
+        "Format: @r_value[r] @p_value[p]. Round r_value to two decimal places and to four "
+        "decimal places for p_value."
+    )
+    assert policy.per_answer == {}
+    assert policy.undetermined == {"rvalue": [2, 4], "pvalue": [2, 4]}
+
+
+def test_one_precision_named_before_the_answers_is_given_to_all_of_them() -> None:
+    policy = AnswerPolicy.for_question(
+        "Format: @r_value[r] @p_value[p]. Round to two decimal places for r_value and p_value."
+    )
+    assert policy.undetermined == {} and policy.default_undetermined == []
+    assert policy.abs_tol == 0.01 and policy.per_answer == {}
+
+
+def test_answers_each_followed_by_their_precision_are_still_settled() -> None:
+    policy = AnswerPolicy.for_question(
+        "Format: @r_value[r] @p_value[p]. Report r_value to two decimal places, p_value to four "
+        "decimal places."
+    )
+    assert policy.per_answer == {"pvalue": 4} and policy.undetermined == {}
 
 
 def test_two_precisions_without_named_answers_are_ambiguous() -> None:
