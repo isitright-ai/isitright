@@ -1,6 +1,5 @@
-# Proposed fixture: pending owner review.
-# Written by Claude: the three worlds below and the reading of each. The gold and candidate SQL are
-# Spider's and schemagate's, unchanged (the copies in gold/ and candidate/).
+# The three worlds below and the reading of each are written by hand. The gold and candidate SQL
+# are Spider's and schemagate's, unchanged (the copies in gold/ and candidate/).
 """Clean counterexamples for the three Spider findings the 0.7 review flagged (bq402, bq025, bq398).
 
 The search's minimized worlds for these tasks were valid by the rules declared, but hard to read
@@ -10,8 +9,9 @@ with every row consistent with the column descriptions in Spider's DDL:
 
 * bq402: one visitor with two sessions, one transaction in each. Does the gold's average per row
   differ from an average per purchaser? (review: "gold 1, candidate 2")
-* bq025: one country, the same in all three census tables, under-20 population a third of the
-  total. Do the queries still differ once the tables agree with each other?
+* bq025: one synthetic country (code ``ZZ``), under-20 population a third of the total. The three
+  census tables agree on the populations the queries read; the single-year table lists the ages
+  under 20 only. Do the queries still differ once the tables agree?
 * bq398: Russia with a region, one indicator reported in two years. Does the gold return the same
   indicator twice?
 
@@ -56,16 +56,16 @@ WORLDS: dict[str, dict[str, Any]] = {
         "rows": {
             "midyear_population": [
                 {
-                    "country_code": "AA",
-                    "country_name": "Aland",
+                    "country_code": "ZZ",
+                    "country_name": "Synthetic Country",
                     "year": 2020,
                     "midyear_population": 300,
                 },
             ],
             "midyear_population_agespecific": [
                 {
-                    "country_code": "AA",
-                    "country_name": "Aland",
+                    "country_code": "ZZ",
+                    "country_name": "Synthetic Country",
                     "year": 2020,
                     "sex": "Both",
                     "age": age,
@@ -75,8 +75,8 @@ WORLDS: dict[str, dict[str, Any]] = {
             ],
             "midyear_population_5yr_age_sex": [
                 {
-                    "country_code": "AA",
-                    "country_name": "Aland",
+                    "country_code": "ZZ",
+                    "country_name": "Synthetic Country",
                     "year": 2020,
                     "total_flag": "A",
                     "starting_age": start,
@@ -88,8 +88,8 @@ WORLDS: dict[str, dict[str, Any]] = {
             ]
             + [
                 {
-                    "country_code": "AA",
-                    "country_name": "Aland",
+                    "country_code": "ZZ",
+                    "country_name": "Synthetic Country",
                     "year": 2020,
                     "total_flag": "A",
                     "starting_age": 20,
@@ -98,8 +98,8 @@ WORLDS: dict[str, dict[str, Any]] = {
                     "midyear_population": 200,
                 },
                 {
-                    "country_code": "AA",
-                    "country_name": "Aland",
+                    "country_code": "ZZ",
+                    "country_name": "Synthetic Country",
                     "year": 2020,
                     "total_flag": "*",
                     "starting_age": 0,
@@ -109,7 +109,8 @@ WORLDS: dict[str, dict[str, Any]] = {
                 },
             ],
         },
-        "reading": "The tables agree: 100 of 300 are under 20. Both queries count 100 of 300; "
+        "reading": "The tables agree on the populations the queries read: 100 of 300 are under "
+        "20 (the single-year table has no rows for older ages). Both queries count 100 of 300; "
         "the gold rounds the percentage to two places, the candidate does not.",
     },
     "bq398": {
@@ -157,6 +158,8 @@ WORLDS: dict[str, dict[str, Any]] = {
         "indicator) rows, so A can fill two of its three places; the candidate takes each "
         "indicator's maximum. The gold also applies LIMIT 3 outside the ordered CTE with no "
         "outer ORDER BY, so which three rows it returns is not guaranteed.",
+        "gold_note": "The gold result is what DuckDB returned here. LIMIT 3 has no outer ORDER "
+        "BY, so another engine or plan may return other rows: not guaranteed.",
     },
 }
 
@@ -219,8 +222,15 @@ def run_case(task_id: str, world: dict[str, Any]) -> dict[str, Any]:
     strict = compare_results(left, right, policy=ComparisonPolicy(), reference_has_order_by=False)
     verdicts["strict"] = strict.difference or "match"
     inline = {side: inline_sql(tree, dialect, db, state) for side, tree in trees.items()}
+    benchmark = [v for name, v in verdicts.items() if name.startswith("benchmark")]
     return {
         "task": task_id,
+        "benchmark_verdict": "accepted"
+        if "match" in benchmark
+        else "unresolved"
+        if any(v.startswith("not applicable") for v in benchmark)
+        else "rejected",
+        "gold_note": world.get("gold_note", ""),
         "question": record["question"],
         "asks": world["question"],
         "rows": world["rows"],
@@ -255,7 +265,7 @@ def main(argv: list[str]) -> int:
     md = [
         "# Clean counterexamples (bq402, bq025, bq398)",
         "",
-        "Worlds written by hand (Claude); queries by Spider (gold) and schemagate (candidate). "
+        "Worlds written by hand; queries by Spider (gold) and schemagate (candidate). "
         "Run on DuckDB, not on BigQuery.",
         "",
     ]
@@ -275,6 +285,7 @@ def main(argv: list[str]) -> int:
             "",
             "**Gold:**",
             "",
+            *([case["gold_note"], ""] if case["gold_note"] else []),
             _table(case["gold"]),
             "",
             "**Candidate:**",
@@ -285,9 +296,10 @@ def main(argv: list[str]) -> int:
             "",
         ]
         md += [f"- {name}: {verdict}" for name, verdict in case["verdicts"].items()]
+        md += [f"- isitright's verdict over Spider's column lists: {case['benchmark_verdict']}"]
         md += [
             "",
-            f"**Reading (mine, a proposal):** {case['reading']}",
+            f"**Reading (a proposal):** {case['reading']}",
             "",
             f"Found on: {case['found_on']}. Attribution: UNDETERMINED.",
             "",

@@ -245,6 +245,28 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - The Trino, PrestoDB and BigQuery smoke runs count an expected error only when it is recognized;
   otherwise they record `UNRECOGNIZED_ERROR`.
 
+### Spider 2.0-lite demo verdicts (breaking for its scripts)
+
+- The published-benchmark verdict comes from Spider's result files alone: a candidate that matches
+  any of them is accepted, whatever the gold SQL returns, and it is judged even when the gold query
+  fails or no column list fits it. `baseline` reports `kept_against_spider_files`,
+  `benchmark_unresolved`, `gold_trusted` and `kept_with_gold_sql_as_reference`; `kept_pairs`,
+  `kept`, `baseline_reference` and `baseline_agrees` are gone.
+- Result files are mapped to column lists as Spider's evaluator maps them; a list is no longer
+  reused for extra files, and missing or unrecognized files are reported.
+- A task with several column lists: a failed search or a missing outcome gives `INCONCLUSIVE`, not
+  `NOT_FOUND_WITHIN_BUDGET`; findings that a list accepts give `ACCEPTED`. The per-list budgets and
+  their limit are recorded.
+- `baseline --write-results DIR` saves the candidate's results; the `bq025` clean world uses a
+  synthetic country code.
+- The baseline's result is isitright's assessment, not Spider's official score, and says so.
+  `compare_evaluator.py` compares the two on synthetic files; the intended differences are in
+  `docs/sql/warehouses.md`. Fixed by that comparison: boolean cells (`True`, `False`) now match,
+  rows shorter than the header are read, and a single column number no longer stops the run.
+- An unreadable result file no longer stops the baseline.
+- `confirm` counts a finding only with a successful native check on the recorded world and, for
+  the benchmark comparison, a rejection from every column list; missing evidence is unconfirmed.
+
 ### Ambiguous precision and comparison boundaries (breaking: data verdicts)
 
 - A data answer whose precision the question does not settle is judged at the coarsest and the
