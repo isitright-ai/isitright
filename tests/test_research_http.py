@@ -395,3 +395,56 @@ def test_a_blank_token_in_the_environment_is_refused(
     assert "ISITRIGHT_TEST_TOKEN is not set or empty" in capsys.readouterr().err
     monkeypatch.setenv("ISITRIGHT_TEST_TOKEN", "")
     assert http_server.main([*args, "--token-env", "ISITRIGHT_TEST_TOKEN"]) == 2
+
+
+# --- scope types and header-name case (defense in depth) -----------------------------------------
+
+
+def _direct_app(tmp_path: Path) -> Any:
+    stats = FrozenStats.from_documents(corpus().entities(COLLECTION))
+    (tmp_path / "world.json").write_text(json.dumps(World(corpus()).to_json()), encoding="utf-8")
+    (tmp_path / "stats.json").write_text(json.dumps(stats.to_json()), encoding="utf-8")
+    host = build_host(tmp_path / "world.json", tmp_path / "stats.json")
+    return http_server.build_app(host, tmp_path, TOKEN)
+
+
+def _run_scope(app: Any, scope: dict[str, Any]) -> list[dict[str, Any]]:
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    return sent
+
+
+def test_a_websocket_scope_is_closed_without_reaching_the_inner_app(tmp_path: Path) -> None:
+    app = _direct_app(tmp_path)
+    for headers in ([], [(b"authorization", f"Bearer {TOKEN}".encode())]):
+        sent = _run_scope(app, {"type": "websocket", "path": "/mcp/", "headers": headers})
+        assert sent and sent[0]["type"] == "websocket.close", headers
+        assert not (tmp_path / "trace.jsonl").exists()
+
+
+def test_an_unknown_scope_type_is_refused(tmp_path: Path) -> None:
+    app = _direct_app(tmp_path)
+    with pytest.raises(ValueError, match="scope"):
+        _run_scope(app, {"type": "something-new", "headers": []})
+
+
+def test_the_authorization_header_name_is_matched_whatever_its_case(tmp_path: Path) -> None:
+    app = _direct_app(tmp_path)
+    good = f"Bearer {TOKEN}".encode()
+    bad = b"Bearer wrong"
+    for headers in (
+        [(b"Authorization", good), (b"authorization", bad)],
+        [(b"AUTHORIZATION", bad), (b"authorization", good)],
+        [(b"Authorization", good), (b"AUTHORIZATION", good)],
+        [(b"Authorization", bad)],
+    ):
+        scope = {"type": "http", "method": "POST", "path": "/mcp/", "headers": headers}
+        sent = _run_scope(app, scope)
+        assert sent[0]["status"] == 401, headers

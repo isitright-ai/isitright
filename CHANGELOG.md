@@ -302,8 +302,9 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   `1962-04-12` or `04-12-1962`, and `962` is not found in `1,962`. `1,962` is the number 1962.
 - **HTTP server.** An empty or blank token cannot start the server (`build_app` raises
   `ValueError`; `--token-env` naming an empty variable exits with 2). A request with more than one
-  `Authorization` header is refused with 401. Before, the last one counted, and `Bearer ` matched an
-  empty token.
+  `Authorization` header is refused with 401, whatever the case of the header name. Before, the last
+  one counted, and `Bearer ` matched an empty token. A websocket connection is closed and any other
+  scope type than HTTP and lifespan raises, instead of being passed on without the bearer check.
 - **Retriever fidelity counts have named denominators.** `frozen_fidelity` and
   `own_retriever_fidelity` compare the first five distinct ids of each side. A query for which the
   agent was shown no result is counted apart (`queries_without_results`, `empty_results_agreed`);

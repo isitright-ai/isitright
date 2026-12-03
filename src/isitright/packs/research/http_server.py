@@ -91,8 +91,16 @@ def build_app(host: ToolHost, run_dir: Path, token: str) -> Any:
     inner = Starlette(routes=[Mount("/mcp", app=StreamableHTTPASGIApp(manager))], lifespan=lifespan)
 
     async def app(scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http":
-            sent = [value for name, value in scope["headers"] if name == b"authorization"]
+        kind = scope["type"]
+        if kind == "websocket":
+            # no route serves a websocket; refuse it here rather than pass it on unauthenticated
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if kind not in ("http", "lifespan"):
+            raise ValueError(f"unsupported ASGI scope type: {kind!r}")
+        if kind == "http":
+            # header names are case-insensitive; ASGI servers lowercase them, but do not rely on it
+            sent = [v for name, v in scope["headers"] if bytes(name).lower() == b"authorization"]
             # exactly one Authorization header: with several, which one counts is unclear
             if len(sent) != 1 or not hmac.compare_digest(sent[0], expected):
                 seen = 0  # read (and drop) a bounded part of the body, so the client sees the 401

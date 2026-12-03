@@ -121,7 +121,9 @@ as `open` under another name. It is the same `ToolHost`: the same refusals, the 
 the same response edits, and the same `trace.jsonl` (which records `open`). It binds to 127.0.0.1,
 requires `Authorization: Bearer <token>` (a token generated at start and printed once, or read from
 the variable named by `--token-env`; an empty token is refused), and answers 401 to anything else,
-including a request with two `Authorization` headers, before any tool is reached. The token is
+including a request with two `Authorization` headers (the header name is matched in any case), before
+any tool is reached. A websocket connection is closed and an unknown scope type is an error: only
+HTTP and lifespan reach the server. The token is
 printed only when it was generated, and is in no trace, log or error message.
 Tested over a real local connection. **Its output format is not checked against any hosted API's
 required format.**
