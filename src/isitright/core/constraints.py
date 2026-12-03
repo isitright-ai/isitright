@@ -22,7 +22,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from isitright.core.entities import (
     NUMERIC_TYPES,
@@ -513,6 +513,12 @@ class RowCount(_Base):
     collection: str
     min: int | None = Field(default=None, ge=0)
     max: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _bounds_in_order(self) -> RowCount:
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError(f"row_count: min {self.min} is above max {self.max}")
+        return self
 
     def describe(self) -> str:
         if self.min is not None and self.max is not None:

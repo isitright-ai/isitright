@@ -53,7 +53,7 @@ Each field answers one question and is never merged with another.
 | `findings` | Per finding: `evidence_grade` (0.9, live stochastic agents: `RATE_INCREASE` or `OBSERVED_FAILURE`; null for frozen programs and reports, deterministic subjects and SQL), `observation` (0.9: `world` and `baseline` each with `failures`, `judged`, `errors`, `unjudged`, `rate` and a 95% Wilson interval, descriptive), world, validity, [oracle](../concepts/oracles-and-roles.md) results, stability, world diff, mutation path (family, target, description, hints, atoms), pack-specific `divergence`, fidelity, replay, minimization |
 | `worlds`, `controls` | Every world run and the best-ranked worlds not run, with role, counts, screening class and rank, `run_status` (`RUN` or `NOT_RUN` with the reason) and validity `notes`. `controls`: `DISCRIMINATING`, `NOT_DISCRIMINATING` or `NOT_APPLICABLE` |
 | `headline` | One line derived from the above. It never says pass, fail, correct or wrong; the model rejects it |
-| `extensions` | `sql`, `mcp`, `data`: pack-specific fields, not part of the common contract |
+| `extensions` | `sql`, `mcp`, `data`: pack-specific fields, not part of the common contract. In a frozen data audit, `extensions.data.world_counts` says what came of the executed worlds: `judged` (`agreed` plus `disagreed`), `not_compared` (both programs ran, the answers could not be compared) and `not_run` (the reference or the program did not run to an answer). A case with `judged` 0 is `INCONCLUSIVE` |
 
 ### Invariants the model enforces
 

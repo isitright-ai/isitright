@@ -19,7 +19,7 @@ import yaml  # type: ignore[import-untyped]
 
 from isitright.core.constraints import Constraint, constraints_from_json
 from isitright.core.hints import Hint, hints_from_json
-from isitright.packs.data.comparison import AnswerPolicy, FramePolicy
+from isitright.packs.data.comparison import AnswerPolicy, FramePolicy, normal_name
 from isitright.packs.data.mapping import TableFile, table_name
 
 
@@ -69,8 +69,17 @@ def load_task(directory: Path) -> DataTask:
     answer = spec.get("answer", {}) or {}
     base = AnswerPolicy.for_question(question)
     frame = FramePolicy(**answer["frame"]) if "frame" in answer else None
-    # A tolerance the task states applies to every answer, unless it also states per_answer.
-    per_answer = answer.get("per_answer", {} if "abs_tol" in answer else base.per_answer)
+    # A tolerance the task states applies to every answer and replaces what the question says. The
+    # precisions the task states for single answers are added to what the question settles, under
+    # the names the question's answers are known by; they settle only the answers they name.
+    stated = "abs_tol" in answer
+    explicit = {
+        normal_name(str(k)): int(v) for k, v in dict(answer.get("per_answer") or {}).items()
+    }
+    per_answer = explicit if stated else {**base.per_answer, **explicit}
+    undetermined = (
+        {} if stated else {k: v for k, v in base.undetermined.items() if k not in explicit}
+    )
     policy = AnswerPolicy(
         abs_tol=float(answer.get("abs_tol", base.abs_tol)),
         rel_tol=float(answer.get("rel_tol", base.rel_tol)),
@@ -78,8 +87,14 @@ def load_task(directory: Path) -> DataTask:
         text=str(answer.get("text", base.text)),
         frame=frame,
         ulps=int(answer.get("ulps", base.ulps)),
-        per_answer={str(k): int(v) for k, v in dict(per_answer).items()},
+        per_answer=per_answer,
+        undetermined=undetermined,
+        default_undetermined=[] if stated else base.default_undetermined,
     )
+    try:
+        policy.numeric()
+    except ValueError as error:
+        raise TaskError(f"{spec_path}: answer tolerance: {error}") from error
     constraints_path = directory / "constraints.yaml"
     hints_path = directory / "hints.yaml"
     return DataTask(

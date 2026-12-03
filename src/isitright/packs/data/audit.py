@@ -95,6 +95,52 @@ class AuditInputError(ValueError):
     """The task or the data cannot be audited; the message says why."""
 
 
+@dataclass
+class WorldCounts:
+    """What came of the worlds a search executed. Only an ``agreed`` or ``disagreed`` world was
+    judged. The others were not: either both programs ran and their answers could not be compared
+    (``not_compared``: a narrative or undefined answer, a precision the question does not settle),
+    or the reference or the program did not run to an answer (``not_run``: error, time or memory
+    limit, blocked code)."""
+
+    agreed: int = 0
+    disagreed: int = 0
+    not_compared: int = 0
+    not_run: int = 0
+
+    @property
+    def judged(self) -> int:
+        return self.agreed + self.disagreed
+
+    def add(self, verdict: Verdict, detail: dict[str, Any]) -> None:
+        if verdict is Verdict.AGREE:
+            self.agreed += 1
+        elif verdict is Verdict.DISAGREE:
+            self.disagreed += 1
+        elif detail.get("gold_status", "ok") == "ok" and detail.get("program_status", "ok") == "ok":
+            self.not_compared += 1
+        else:
+            self.not_run += 1
+
+    def record(self) -> dict[str, int]:
+        return {
+            "judged": self.judged,
+            "agreed": self.agreed,
+            "disagreed": self.disagreed,
+            "not_compared": self.not_compared,
+            "not_run": self.not_run,
+        }
+
+    def gaps(self) -> str:
+        """The worlds that were not judged, in words; empty when every world was."""
+        parts = []
+        if self.not_compared:
+            parts.append(f"the answers could not be compared on {self.not_compared} of them")
+        if self.not_run:
+            parts.append(f"the reference or the program did not run on {self.not_run}")
+        return " and ".join(parts)
+
+
 def validity_record(validity: Validity) -> ValidityRecord:
     return ValidityRecord(
         status=validity.status.value,
@@ -399,9 +445,12 @@ class DataAudit:
         )
         hints.validate(p.spec.schema)
 
+        worlds = WorldCounts()
+
         def evaluate(candidate: Candidate, validity: Validity) -> Evaluation:
             pair = self.run_pair(program.code, candidate.world.state)
             outcome, why, info = self.judge(pair)
+            worlds.add(outcome, info)
             return Evaluation(outcome, validity, info, why)
 
         budget = Budget(attempts=config.attempts)
@@ -435,11 +484,14 @@ class DataAudit:
                 )
             except _NotReproduced as error:
                 lost.append(str(error))
+        # Nothing found counts as "not found" only if some world was judged to agree: a search that
+        # judged no world, whatever kept it from judging, has established nothing.
+        none_judged = worlds.judged == 0
         status = (
             DivergenceStatus.COUNTEREXAMPLE_FOUND
             if findings
             else DivergenceStatus.INCONCLUSIVE
-            if lost
+            if lost or none_judged
             else DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
         )
         summary = (
@@ -449,8 +501,12 @@ class DataAudit:
             else "a disagreement was found but did not reproduce when its world was rerun "
             "(the program is nondeterministic)"
             if lost
+            else f"no world could be judged ({result.executed} executed, {result.attempts} tried)"
+            if none_judged
             else f"no disagreement in {result.executed} worlds executed ({result.attempts} tried)"
         )
+        if worlds.gaps() and not findings and not lost:
+            summary += f"; {worlds.gaps()}"
         return self._report(
             program,
             started,
@@ -465,6 +521,7 @@ class DataAudit:
             flags=scan.flags,
             base_pair=base_pair,
             hints=hints,
+            worlds=worlds,
         )
 
     def _finding(
@@ -614,6 +671,7 @@ class DataAudit:
         flags: list[str] | None = None,
         base_pair: Pair | None = None,
         hints: Hints | None = None,
+        worlds: WorldCounts | None = None,
     ) -> CaseReport:
         task, config = self.task, self.config
         found = findings or []
@@ -701,6 +759,7 @@ class DataAudit:
                     "program_source_kind": program.source.kind,
                     "hints": hints.to_json() if hints is not None else [],
                     "row_key": ROW_KEY,
+                    **({"world_counts": worlds.record()} if worlds is not None else {}),
                 }
             },
         )
