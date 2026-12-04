@@ -346,6 +346,35 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   for the benchmark and the strict audit), so it rebuilds the world of the finding it confirms. A
   record from before the field existed was made with column scoping and is rerun with it.
 
+### Skipped worlds, PostgreSQL timeouts and the memory watchdog (breaking: verdicts of searches that skipped worlds)
+
+- **A world that could not be evaluated is not a world that agreed.** A world skipped because a
+  query timed out, or because a query raised an error (the reference failing on that data, both
+  queries failing, a static error), now counts as skipped in the headline. A search in which no
+  world could be evaluated, or in which the skipped worlds outnumber the evaluated ones, is
+  `INCONCLUSIVE` with the headline "No world could be evaluated" (or "Too few worlds could be
+  evaluated"), the skipped counts, and the first error. Before, it read "No disagreement found in N
+  admitted generated states" with N counting the skipped worlds. A search that skipped some worlds
+  and still evaluated most says so after its result. The report's `search.rejected` counts a
+  timeout under `query_timeout`, separately from `query_error`; the report schema is unchanged.
+- **PostgreSQL: a per-query timeout skips the world.** A query cancelled by the statement timeout
+  the library sets for each query (`--timeout`) is skipped like a SQLite timeout, and the search
+  goes on; before, it stopped the audit with an engine error. SQLSTATE 57014 also covers a user
+  request, `pg_cancel_backend` and a lock timeout, so only a cancellation whose message names the
+  statement timeout is a timeout; any other cancellation, a lost connection and any other error
+  still stop the audit. A timeout is never a candidate-errors finding.
+- **Data host memory watchdog.** A watchdog that cannot read the runner's memory, or that fails,
+  ends the runner and the run is `unsupported` with the reason, instead of running without a limit.
+  The documentation now states what the limit is: a watchdog that reads the runner every 10 ms and
+  its descendants every tenth reading, an approximation and not a hard cap, with the CI
+  observations behind it (540 runs, before and after the change of the reading interval; on macOS
+  the largest run went 1113 MB past a 300 MB limit). The macOS warning and `memory_limit_note`
+  quote them, and the earlier figures and headroom advice are removed.
+- **`tools/release.py` writes the version and the changelog together or not at all.** Each file is
+  written to a temporary file first; if putting the second in place fails, the first is put back
+  and the script exits 1 (it names a file it could not put back). Before, a failure on the second
+  file left a new version over the old heading.
+
 ### Fixes
 
 - **Data runner on Windows.** The runner sent its reply before it left the program's work directory, so a caller that deleted the directory at once could fail with `PermissionError: [WinError 32]` (seen as an intermittent failure of a live data audit). It now leaves the directory first.

@@ -128,7 +128,22 @@ CHUNKS = (
 """Allocates 1.5 GB in 16 MB steps: the fast allocator, with the lock released between steps."""
 
 
-@pytest.mark.parametrize("program", [ONE_CALL, CHUNKS], ids=["one-call", "chunks"])
+TOUCHED = (
+    "n = 1500 * 1024 * 1024\nx = bytearray(n)\n"
+    "for i in range(0, n, 4096):\n    x[i] = 1\nresult = len(x)"
+)
+"""Writes to every page it allocated: the memory is resident, not merely reserved (``bytearray``
+asks for zeroed memory, which an operating system may map without making it resident)."""
+NUMPY_ONES = "import numpy as np\nx = np.ones(1500 * 1024 * 1024, dtype=np.uint8)\nresult = 1"
+"""One native call that fills 1.5 GB: the interpreter cannot run another thread while it works, so
+the runner's own check cannot stop it; only the watchdog (or the Job Object) can."""
+
+
+@pytest.mark.parametrize(
+    "program",
+    [ONE_CALL, CHUNKS, TOUCHED, NUMPY_ONES],
+    ids=["one-call", "chunks", "touched-pages", "numpy-native-call"],
+)
 def test_a_memory_limit_stops_a_program_that_allocates_too_much(
     world: tuple[Any, Any], program: str
 ) -> None:
@@ -153,6 +168,62 @@ def test_a_program_under_the_memory_limit_is_left_alone(world: tuple[Any, Any]) 
     try:
         run = host.run("x = bytearray(100 * 1024 * 1024)\nresult = len(x)", world[1])
         assert run.status == "ok" and run.answer()[0] == 100 * 1024 * 1024
+    finally:
+        host.close()
+
+
+def test_pages_that_are_written_under_the_limit_are_left_alone(world: tuple[Any, Any]) -> None:
+    """The counterpart of the touched-pages program: 150 MB written page by page is resident and
+    well under a 400 MB limit."""
+    host = make_host(world, memory_mb=400)
+    try:
+        run = host.run(
+            "n = 150 * 1024 * 1024\nx = bytearray(n)\n"
+            "for i in range(0, n, 4096):\n    x[i] = 1\nresult = len(x)",
+            world[1],
+        )
+        assert run.status == "ok" and run.answer()[0] == 150 * 1024 * 1024
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("how", ["os._exit(0)", "raise SystemExit(0)"])
+def test_a_program_that_ends_the_runner_right_after_exceeding_the_limit(
+    world: tuple[Any, Any], how: str
+) -> None:
+    """No answer was produced whichever way the runner went: stopped for memory, or gone without a
+    reply. Which of the two is a race between the watchdog and the exit; the host is left usable."""
+    host = make_host(world, memory_mb=300)
+    try:
+        run = host.run(
+            "n = 600 * 1024 * 1024\nx = bytearray(n)\n"
+            f"for i in range(0, n, 4096):\n    x[i] = 1\nimport os\n{how}",
+            world[1],
+        )
+        assert run.status in {"memory", "error"}, (run.status, run.error)
+        assert run.answer()[0] is None
+        follow = host.run("result = 7", world[1])
+        assert follow.status == "ok" and follow.answer()[0] == 7
+    finally:
+        host.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the watchdog runs on Linux and macOS")
+def test_a_watchdog_that_fails_ends_the_run_as_unsupported_not_as_a_pass(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isitright.packs.data import host as host_module
+
+    def broken(self: Any, children: bool = True) -> Any:
+        raise RuntimeError("no process statistics")
+
+    monkeypatch.setattr(host_module._Watchdog, "resident", broken)
+    host = make_host(world, memory_mb=300)
+    try:
+        run = host.run("import time\ntime.sleep(5)\nresult = 1", world[1])
+        assert run.status == "unsupported", (run.status, run.error)
+        assert "could not be enforced" in run.error and "no process statistics" in run.error
+        assert run.answer()[0] is None
     finally:
         host.close()
 
@@ -198,12 +269,27 @@ def test_without_a_limit_nothing_is_enforced(world: tuple[Any, Any]) -> None:
 
 
 class _GoneWorker:
-    def __init__(self, stderr: str, exceeded: int | None) -> None:
+    def __init__(self, stderr: str, exceeded: int | None, failure: str | None = None) -> None:
         self._stderr = stderr
-        self.watchdog = SimpleNamespace(exceeded=exceeded) if exceeded is not None else None
+        self.watchdog = (
+            SimpleNamespace(exceeded=exceeded, failure=failure)
+            if exceeded is not None or failure is not None
+            else None
+        )
 
     def stderr_tail(self) -> str:
         return self._stderr
+
+
+def test_a_lost_process_whose_limit_could_not_be_enforced_is_unsupported(
+    world: tuple[Any, Any],
+) -> None:
+    host = make_host(world, memory_mb=300)
+    gone = _GoneWorker("", None, "the watchdog failed: RuntimeError: boom")
+    run = host._lost(gone, seconds=1.0)  # type: ignore[arg-type]
+    assert run.status == "unsupported"
+    assert "could not be enforced (the watchdog failed: RuntimeError: boom)" in run.error
+    assert "says nothing about the program" in run.error
 
 
 @pytest.mark.parametrize(

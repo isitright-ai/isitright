@@ -1,0 +1,1774 @@
+{
+ "basis": "observed: the output of the CI step 'Measure the memory-limit overshoot' (tools/measure_memory.py --repeat 5) in GitHub Actions logs of .github/workflows/ci.yml, read with `gh run view <ci_run> --log` on 2026-12-04, jobs 'test (<os>, 3.12)'",
+ "limit_mb": 300,
+ "periods": {
+  "before": "watchdog read the runner and its descendants every 50 ms (commits up to 95b0b15)",
+  "after": "watchdog reads the runner every 10 ms, its descendants every tenth reading (commits from 60b5ed8; unchanged on develop at d088dde)"
+ },
+ "observations": [
+  {
+   "ci_run": 43480282209,
+   "commit": "9eacbf0",
+   "date": "2026-11-13T18:12:03Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 108.3,
+     "overshoot_mb_median": 111.7,
+     "overshoot_mb_max": 119.9
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 102.3,
+     "overshoot_mb_median": 105.7,
+     "overshoot_mb_max": 112.4
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 124.1,
+     "overshoot_mb_median": 178.2,
+     "overshoot_mb_max": 222.2
+    }
+   ]
+  },
+  {
+   "ci_run": 43480900880,
+   "commit": "8fac1c3",
+   "date": "2026-11-13T18:15:44Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 0.8,
+     "overshoot_mb_median": 55.1,
+     "overshoot_mb_max": 67.0
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 52.8,
+     "overshoot_mb_median": 62.1,
+     "overshoot_mb_max": 68.9
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 31.8,
+     "overshoot_mb_median": 71.7,
+     "overshoot_mb_max": 81.7
+    }
+   ]
+  },
+  {
+   "ci_run": 43528543475,
+   "commit": "2bd9f9a",
+   "date": "2026-11-13T23:37:56Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 37.2,
+     "overshoot_mb_median": 39.9,
+     "overshoot_mb_max": 48.1
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 20.6,
+     "overshoot_mb_median": 36.7,
+     "overshoot_mb_max": 42.0
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 3.0,
+     "overshoot_mb_median": 31.2,
+     "overshoot_mb_max": 525.2
+    }
+   ]
+  },
+  {
+   "ci_run": 43528543475,
+   "commit": "2bd9f9a",
+   "date": "2026-11-13T23:37:56Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 23.7,
+     "overshoot_mb_median": 703.9,
+     "overshoot_mb_max": 815.2
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 438.7,
+     "overshoot_mb_median": 868.3,
+     "overshoot_mb_max": 996.4
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 60.8,
+     "overshoot_mb_median": 663.9,
+     "overshoot_mb_max": 697.4
+    }
+   ]
+  },
+  {
+   "ci_run": 43528831492,
+   "commit": "9441075",
+   "date": "2026-11-13T23:40:18Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 32.7,
+     "overshoot_mb_median": 145.9,
+     "overshoot_mb_max": 385.0
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 75.2,
+     "overshoot_mb_median": 268.5,
+     "overshoot_mb_max": 549.9
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 7.7,
+     "overshoot_mb_median": 231.4,
+     "overshoot_mb_max": 340.7
+    }
+   ]
+  },
+  {
+   "ci_run": 43528831492,
+   "commit": "9441075",
+   "date": "2026-11-13T23:40:18Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 24.1,
+     "overshoot_mb_median": 46.9,
+     "overshoot_mb_max": 52.8
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 20.6,
+     "overshoot_mb_median": 20.9,
+     "overshoot_mb_max": 36.5
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 6.2,
+     "overshoot_mb_median": 22.1,
+     "overshoot_mb_max": 330.4
+    }
+   ]
+  },
+  {
+   "ci_run": 43529321020,
+   "commit": "5f5ac30",
+   "date": "2026-11-13T23:44:16Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 534.6,
+     "overshoot_mb_median": 676.3,
+     "overshoot_mb_max": 753.2
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 606.1,
+     "overshoot_mb_median": 810.0,
+     "overshoot_mb_max": 913.5
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 414.6,
+     "overshoot_mb_median": 770.6,
+     "overshoot_mb_max": 951.3
+    }
+   ]
+  },
+  {
+   "ci_run": 43529321020,
+   "commit": "5f5ac30",
+   "date": "2026-11-13T23:44:16Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 66.2,
+     "overshoot_mb_median": 85.1,
+     "overshoot_mb_max": 101.7
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 52.7,
+     "overshoot_mb_median": 52.8,
+     "overshoot_mb_max": 68.8
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 71.6,
+     "overshoot_mb_median": 119.4,
+     "overshoot_mb_max": 143.6
+    }
+   ]
+  },
+  {
+   "ci_run": 43530351062,
+   "commit": "95b0b15",
+   "date": "2026-11-13T23:52:59Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "before",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 33.0,
+     "overshoot_mb_median": 45.8,
+     "overshoot_mb_max": 55.2
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 8.5,
+     "overshoot_mb_median": 20.8,
+     "overshoot_mb_max": 39.7
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 25.6,
+     "overshoot_mb_median": 35.6,
+     "overshoot_mb_max": 219.7
+    }
+   ]
+  },
+  {
+   "ci_run": 43532702089,
+   "commit": "60b5ed8",
+   "date": "2026-11-14T00:13:23Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 1.7,
+     "overshoot_mb_median": 10.3,
+     "overshoot_mb_max": 46.4
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 45.1,
+     "overshoot_mb_median": 65.4,
+     "overshoot_mb_max": 96.0
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 11.7,
+     "overshoot_mb_median": 29.0,
+     "overshoot_mb_max": 51.2
+    }
+   ]
+  },
+  {
+   "ci_run": 43532702089,
+   "commit": "60b5ed8",
+   "date": "2026-11-14T00:13:23Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 1.4,
+     "overshoot_mb_median": 7.8,
+     "overshoot_mb_max": 13.4
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 1.6,
+     "overshoot_mb_median": 35.4,
+     "overshoot_mb_max": 36.8
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 130.1,
+     "overshoot_mb_median": 136.1,
+     "overshoot_mb_max": 146.1
+    }
+   ]
+  },
+  {
+   "ci_run": 43532720437,
+   "commit": "e59482e",
+   "date": "2026-11-14T00:13:33Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 4.2,
+     "overshoot_mb_median": 8.0,
+     "overshoot_mb_max": 12.7
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 4.2,
+     "overshoot_mb_median": 20.8,
+     "overshoot_mb_max": 38.2
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 122.2,
+     "overshoot_mb_median": 136.2,
+     "overshoot_mb_max": 140.2
+    }
+   ]
+  },
+  {
+   "ci_run": 43532757523,
+   "commit": "880009c",
+   "date": "2026-11-14T00:13:52Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 7.7,
+     "overshoot_mb_median": 15.6,
+     "overshoot_mb_max": 24.8
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 8.1,
+     "overshoot_mb_median": 21.3,
+     "overshoot_mb_max": 27.0
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 63.3,
+     "overshoot_mb_median": 91.3,
+     "overshoot_mb_max": 159.2
+    }
+   ]
+  },
+  {
+   "ci_run": 43532757523,
+   "commit": "880009c",
+   "date": "2026-11-14T00:13:52Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 292.6,
+     "overshoot_mb_median": 347.2,
+     "overshoot_mb_max": 514.2
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 25.7,
+     "overshoot_mb_median": 129.0,
+     "overshoot_mb_max": 446.0
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 6.3,
+     "overshoot_mb_median": 57.3,
+     "overshoot_mb_max": 193.0
+    }
+   ]
+  },
+  {
+   "ci_run": 43538940533,
+   "commit": "d776073",
+   "date": "2026-11-14T01:10:25Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 154.9,
+     "overshoot_mb_median": 172.2,
+     "overshoot_mb_max": 714.4
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 136.4,
+     "overshoot_mb_median": 472.1,
+     "overshoot_mb_max": 882.7
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 238.9,
+     "overshoot_mb_median": 518.4,
+     "overshoot_mb_max": 530.6
+    }
+   ]
+  },
+  {
+   "ci_run": 43538940533,
+   "commit": "d776073",
+   "date": "2026-11-14T01:10:25Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 0.1,
+     "overshoot_mb_median": 30.0,
+     "overshoot_mb_max": 38.1
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 1.7,
+     "overshoot_mb_median": 25.4,
+     "overshoot_mb_max": 34.3
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 129.7,
+     "overshoot_mb_median": 143.6,
+     "overshoot_mb_max": 147.7
+    }
+   ]
+  },
+  {
+   "ci_run": 43538964050,
+   "commit": "c3c1ebb",
+   "date": "2026-11-14T01:10:38Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 0.7,
+     "overshoot_mb_median": 7.6,
+     "overshoot_mb_max": 17.7
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 18.8,
+     "overshoot_mb_median": 21.4,
+     "overshoot_mb_max": 23.5
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 61.6,
+     "overshoot_mb_median": 61.6,
+     "overshoot_mb_max": 67.7
+    }
+   ]
+  },
+  {
+   "ci_run": 43538964050,
+   "commit": "c3c1ebb",
+   "date": "2026-11-14T01:10:38Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 44.3,
+     "overshoot_mb_median": 505.8,
+     "overshoot_mb_max": 600.0
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 253.8,
+     "overshoot_mb_median": 504.2,
+     "overshoot_mb_max": 631.4
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 88.5,
+     "overshoot_mb_median": 254.3,
+     "overshoot_mb_max": 784.1
+    }
+   ]
+  },
+  {
+   "ci_run": 43551664466,
+   "commit": "c170278",
+   "date": "2026-11-14T03:26:41Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 2.9,
+     "overshoot_mb_median": 9.6,
+     "overshoot_mb_max": 12.0
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 10.3,
+     "overshoot_mb_median": 10.6,
+     "overshoot_mb_max": 16.3
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 30.2,
+     "overshoot_mb_median": 38.4,
+     "overshoot_mb_max": 46.2
+    }
+   ]
+  },
+  {
+   "ci_run": 43551664466,
+   "commit": "c170278",
+   "date": "2026-11-14T03:26:41Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 161.3,
+     "overshoot_mb_median": 715.8,
+     "overshoot_mb_max": 785.8
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 101.0,
+     "overshoot_mb_median": 673.0,
+     "overshoot_mb_max": 839.9
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 20.3,
+     "overshoot_mb_median": 228.3,
+     "overshoot_mb_max": 337.4
+    }
+   ]
+  },
+  {
+   "ci_run": 43553563807,
+   "commit": "249f18e",
+   "date": "2026-11-14T03:49:14Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 2.6,
+     "overshoot_mb_median": 4.4,
+     "overshoot_mb_max": 18.8
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": -0.1,
+     "overshoot_mb_median": 13.0,
+     "overshoot_mb_max": 22.9
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 2.0,
+     "overshoot_mb_median": 23.9,
+     "overshoot_mb_max": 127.9
+    }
+   ]
+  },
+  {
+   "ci_run": 43553563807,
+   "commit": "249f18e",
+   "date": "2026-11-14T03:49:14Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 89.0,
+     "overshoot_mb_median": 718.2,
+     "overshoot_mb_max": 831.5
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 189.2,
+     "overshoot_mb_median": 937.9,
+     "overshoot_mb_max": 1077.0
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 50.3,
+     "overshoot_mb_median": 276.7,
+     "overshoot_mb_max": 1113.0
+    }
+   ]
+  },
+  {
+   "ci_run": 43597460463,
+   "commit": "6157fd0",
+   "date": "2026-11-14T12:59:15Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 1.3,
+     "overshoot_mb_median": 4.5,
+     "overshoot_mb_max": 22.2
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 0.2,
+     "overshoot_mb_median": 2.5,
+     "overshoot_mb_max": 22.8
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 5.9,
+     "overshoot_mb_median": 89.9,
+     "overshoot_mb_max": 111.9
+    }
+   ]
+  },
+  {
+   "ci_run": 43597460463,
+   "commit": "6157fd0",
+   "date": "2026-11-14T12:59:15Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 14.6,
+     "overshoot_mb_median": 214.6,
+     "overshoot_mb_max": 563.1
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 358.2,
+     "overshoot_mb_median": 615.4,
+     "overshoot_mb_max": 666.5
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 157.3,
+     "overshoot_mb_median": 457.4,
+     "overshoot_mb_max": 702.4
+    }
+   ]
+  },
+  {
+   "ci_run": 43599555508,
+   "commit": "bc07124",
+   "date": "2026-11-14T13:23:53Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 26.7,
+     "overshoot_mb_median": 193.9,
+     "overshoot_mb_max": 538.5
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 144.8,
+     "overshoot_mb_median": 558.3,
+     "overshoot_mb_max": 619.2
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 189.4,
+     "overshoot_mb_median": 229.1,
+     "overshoot_mb_max": 451.0
+    }
+   ]
+  },
+  {
+   "ci_run": 43599555508,
+   "commit": "bc07124",
+   "date": "2026-11-14T13:23:53Z",
+   "branch": "feature/hardening-0.9",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 5.1,
+     "overshoot_mb_median": 26.4,
+     "overshoot_mb_max": 30.5
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 1.3,
+     "overshoot_mb_median": 19.4,
+     "overshoot_mb_max": 23.7
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 3.6,
+     "overshoot_mb_median": 37.6,
+     "overshoot_mb_max": 165.7
+    }
+   ]
+  },
+  {
+   "ci_run": 46286914595,
+   "commit": "26b824e",
+   "date": "2026-11-29T16:57:58Z",
+   "branch": "develop",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 26.3,
+     "overshoot_mb_median": 327.8,
+     "overshoot_mb_max": 878.6
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 150.2,
+     "overshoot_mb_median": 526.3,
+     "overshoot_mb_max": 909.8
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 48.6,
+     "overshoot_mb_median": 194.0,
+     "overshoot_mb_max": 501.5
+    }
+   ]
+  },
+  {
+   "ci_run": 46286914595,
+   "commit": "26b824e",
+   "date": "2026-11-29T16:57:58Z",
+   "branch": "develop",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 9.6,
+     "overshoot_mb_median": 16.8,
+     "overshoot_mb_max": 22.1
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 9.1,
+     "overshoot_mb_median": 15.2,
+     "overshoot_mb_max": 18.8
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 51.4,
+     "overshoot_mb_median": 63.3,
+     "overshoot_mb_max": 71.4
+    }
+   ]
+  },
+  {
+   "ci_run": 46344345947,
+   "commit": "6b21567",
+   "date": "2026-11-30T03:00:42Z",
+   "branch": "develop",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 19.2,
+     "overshoot_mb_median": 221.7,
+     "overshoot_mb_max": 726.3
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 9.6,
+     "overshoot_mb_median": 373.7,
+     "overshoot_mb_max": 488.2
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 216.0,
+     "overshoot_mb_median": 322.0,
+     "overshoot_mb_max": 829.4
+    }
+   ]
+  },
+  {
+   "ci_run": 46344345947,
+   "commit": "6b21567",
+   "date": "2026-11-30T03:00:42Z",
+   "branch": "develop",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 1.5,
+     "overshoot_mb_median": 6.6,
+     "overshoot_mb_max": 7.6
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 10.0,
+     "overshoot_mb_median": 10.9,
+     "overshoot_mb_max": 16.0
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 30.0,
+     "overshoot_mb_median": 32.1,
+     "overshoot_mb_max": 38.0
+    }
+   ]
+  },
+  {
+   "ci_run": 47025192711,
+   "commit": "b52143c",
+   "date": "2026-12-03T03:07:29Z",
+   "branch": "develop",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 1.5,
+     "overshoot_mb_median": 157.7,
+     "overshoot_mb_max": 649.6
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 151.3,
+     "overshoot_mb_median": 362.7,
+     "overshoot_mb_max": 436.8
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 41.3,
+     "overshoot_mb_median": 183.0,
+     "overshoot_mb_max": 579.9
+    }
+   ]
+  },
+  {
+   "ci_run": 47025192711,
+   "commit": "b52143c",
+   "date": "2026-12-03T03:07:29Z",
+   "branch": "develop",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 2.5,
+     "overshoot_mb_median": 5.4,
+     "overshoot_mb_max": 28.2
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 0.6,
+     "overshoot_mb_median": 9.9,
+     "overshoot_mb_max": 28.6
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 9.8,
+     "overshoot_mb_median": 17.8,
+     "overshoot_mb_max": 35.8
+    }
+   ]
+  },
+  {
+   "ci_run": 47108748522,
+   "commit": "602d541",
+   "date": "2026-12-03T12:45:27Z",
+   "branch": "develop",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 27.4,
+     "overshoot_mb_median": 100.4,
+     "overshoot_mb_max": 183.5
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 5.2,
+     "overshoot_mb_median": 39.8,
+     "overshoot_mb_max": 215.7
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 25.9,
+     "overshoot_mb_median": 122.3,
+     "overshoot_mb_max": 252.3
+    }
+   ]
+  },
+  {
+   "ci_run": 47108748522,
+   "commit": "602d541",
+   "date": "2026-12-03T12:45:27Z",
+   "branch": "develop",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 10.5,
+     "overshoot_mb_median": 14.0,
+     "overshoot_mb_max": 16.5
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 9.8,
+     "overshoot_mb_median": 12.2,
+     "overshoot_mb_max": 19.7
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 34.0,
+     "overshoot_mb_median": 146.0,
+     "overshoot_mb_max": 206.0
+    }
+   ]
+  },
+  {
+   "ci_run": 47224915305,
+   "commit": "d088dde",
+   "date": "2026-12-03T23:11:06Z",
+   "branch": "develop",
+   "platform": "linux",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 5.0,
+     "overshoot_mb_median": 9.0,
+     "overshoot_mb_max": 13.5
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 4.7,
+     "overshoot_mb_median": 10.4,
+     "overshoot_mb_max": 13.8
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 3.9,
+     "overshoot_mb_median": 35.9,
+     "overshoot_mb_max": 39.9
+    }
+   ]
+  },
+  {
+   "ci_run": 47224915305,
+   "commit": "d088dde",
+   "date": "2026-12-03T23:11:06Z",
+   "branch": "develop",
+   "platform": "macos",
+   "period": "after",
+   "rows": [
+    {
+     "program": "one call (bytearray 1.5 GB)",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 183.0,
+     "overshoot_mb_median": 226.9,
+     "overshoot_mb_max": 954.6
+    },
+    {
+     "program": "16 MB chunks",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 277.7,
+     "overshoot_mb_median": 704.8,
+     "overshoot_mb_max": 994.3
+    },
+    {
+     "program": "numpy ones 1.5 GB",
+     "runs": 5,
+     "statuses": [
+      "memory"
+     ],
+     "enforcement": [
+      "rss_watchdog"
+     ],
+     "overshoot_mb_min": 303.9,
+     "overshoot_mb_median": 741.7,
+     "overshoot_mb_max": 1003.9
+    }
+   ]
+  }
+ ]
+}

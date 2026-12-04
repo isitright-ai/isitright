@@ -123,8 +123,12 @@ native engine showed (the confirmation attempts, its outputs, the world's rows a
 disagreement reaches the finding stage with an error as the reference's result: there was nothing
 trustworthy to confirm. It does not cover a query that raises while it is executed. Those keep their
 own routes: on the original data the case is `INCONCLUSIVE` with `QUERY_ERROR`, `QUERY_TIMEOUT` or
-`QUERY_RESOURCE_LIMIT`, and during the search a world on which a query raises a query error is skipped
-and counted in the search record. An agents finding shows the minimal mutation path only when that path, run
+`QUERY_RESOURCE_LIMIT`, and during the search a world on which a query raises a query error, or on which a query times
+out, is skipped and counted in the search record (`search.rejected`: `query_error`,
+`query_timeout`). A skipped world is not an evaluated one: a search in which no world could be
+evaluated, or in which the skipped worlds outnumber the evaluated ones, is `INCONCLUSIVE` (error
+code `NO_EVALUATED_WORLD` or `FEW_EVALUATED_WORLDS`), and a search that skipped some says so in its
+headline. An agents finding shows the minimal mutation path only when that path, run
 as a world of its own, fails at least as strongly as the searched world; the research pack applies
 the same rule, and records a minimized world that is not shown under `minimization.not_adopted`.
 

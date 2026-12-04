@@ -24,7 +24,11 @@ from isitright.packs.sql.errors import StateRejected
 from isitright.packs.sql.models import CanonicalValue, CanonicalValueKind, QueryResult, ResultColumn
 from isitright.packs.sql.postgres_ddl import Schema, _ordered_schema_tables
 from isitright.packs.sql.results import empty_array, error_result, nested_value
-from isitright.packs.sql.sqlite_sandbox import QueryDataError, canonicalize_sqlite_value
+from isitright.packs.sql.sqlite_sandbox import (
+    QueryDataError,
+    QueryTimeoutError,
+    canonicalize_sqlite_value,
+)
 from isitright.packs.sql.state import DatabaseState
 from isitright.packs.sql.state_loader import load_state
 
@@ -149,6 +153,10 @@ def _execute_postgres(
                 left = _result(connection.execute(reference), max_rows)
                 right = _result(connection.execute(candidate), max_rows)
         except psycopg.Error as error:  # the transaction is rolled back by now
+            if is_postgres_statement_timeout(error):  # skip the world, as SQLite does
+                raise QueryTimeoutError(
+                    f"query exceeded the {timeout_seconds:g}-second budget"
+                ) from error
             if not is_postgres_data_error(error):
                 raise
             data_error = QueryDataError(f"{type(error).__name__}: {error}")
@@ -164,3 +172,16 @@ def is_postgres_data_error(error: Exception) -> bool:
     the query text, the connection or a timeout."""
     sqlstate = getattr(error, "sqlstate", None)
     return isinstance(sqlstate, str) and sqlstate.startswith(("21", "22"))
+
+
+def is_postgres_statement_timeout(error: Exception) -> bool:
+    """A query cancelled by the ``statement_timeout`` the library sets for each query.
+
+    SQLSTATE 57014 means query cancellation in general: a user request, ``pg_cancel_backend``, a
+    lock timeout and the statement timeout all carry it. The server's primary message names the
+    cause, so the message is checked as well; any other 57014 is not a timeout."""
+    if getattr(error, "sqlstate", None) != "57014":
+        return False
+    diag = getattr(error, "diag", None)
+    message = getattr(diag, "message_primary", None) or str(error)
+    return "statement timeout" in message

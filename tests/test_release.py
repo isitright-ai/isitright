@@ -198,6 +198,77 @@ def test_a_missing_version_line_is_a_refusal_not_a_crash(tmp_path: Path, capsys:
     assert code == 2 and 'has no line __version__ = "..."' in err
 
 
+def _fail_on_call(monkeypatch: pytest.MonkeyPatch, name: str, number: int) -> None:
+    """Make the ``number``-th call of ``release.<name>`` raise OSError, as a full disk would."""
+    original = getattr(release, name)
+    calls = []
+
+    def flaky(*args: Any) -> Any:
+        calls.append(args)
+        if len(calls) == number:
+            raise OSError(28, "No space left on device")
+        return original(*args)
+
+    monkeypatch.setattr(release, name, flaky)
+
+
+def _leftovers(root: Path) -> list[str]:
+    return sorted(path.name for path in root.rglob("*.tmp"))
+
+
+def test_a_failure_writing_the_second_file_leaves_both_unchanged(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before 0.9 the version file was rewritten first and a failure on the changelog left a new
+    version over an old heading."""
+    root = make_repo(tmp_path, "0.9.0.dev0", "0.9.0.dev0 - Hardening")
+    before = snapshot(root)
+    _fail_on_call(monkeypatch, "_stage", 2)
+    code, _, err = run(root, "0.9.0", capsys=capsys)
+    assert code == 1 and "release.py: failed: cannot write CHANGELOG.md" in err, err
+    assert "nothing was changed" in err and "No space left on device" in err
+    assert snapshot(root) == before
+    assert _leftovers(root) == []
+    assert _git(root, "status", "--porcelain", "--untracked-files=no") == ""
+
+
+def test_a_failure_putting_the_second_file_in_place_puts_the_first_back(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = make_repo(tmp_path, "0.9.0.dev0", "0.9.0.dev0 - Hardening", crlf=True)
+    before = snapshot(root)
+    _fail_on_call(monkeypatch, "_replace", 2)
+    code, _, err = run(root, "0.9.0", capsys=capsys)
+    assert code == 1 and "cannot write CHANGELOG.md" in err
+    assert "the files already written were put back, nothing was changed" in err
+    assert snapshot(root) == before  # byte for byte, line endings included
+    assert _leftovers(root) == []
+
+
+def test_a_first_file_that_cannot_be_put_back_is_named(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = make_repo(tmp_path, "0.9.0.dev0", "0.9.0.dev0 - Hardening")
+    _fail_on_call(monkeypatch, "_replace", 2)
+    _fail_on_call(monkeypatch, "_restore", 1)
+    code, _, err = run(root, "0.9.0", capsys=capsys)
+    assert code == 1
+    assert "src/isitright/__about__.py was changed and could not be put back" in err
+    assert "git checkout -- src/isitright/__about__.py" in err
+    assert '__version__ = "0.9.0"' in (root / "src/isitright/__about__.py").read_text()
+    assert (root / "CHANGELOG.md").read_text() == CHANGELOG.format(top="0.9.0.dev0 - Hardening")
+
+
+def test_a_successful_release_keeps_the_file_modes_and_leaves_no_temporary_file(
+    tmp_path: Path, capsys: Any
+) -> None:
+    root = make_repo(tmp_path, "0.9.0.dev0", "0.9.0.dev0 - Hardening")
+    modes = {n: (root / n).stat().st_mode for n in ("CHANGELOG.md", "src/isitright/__about__.py")}
+    assert run(root, "0.9.0", capsys=capsys)[0] == 0
+    assert {n: (root / n).stat().st_mode for n in modes} == modes
+    assert _leftovers(root) == []
+
+
 def test_the_command_line_exits_two_on_a_refusal(tmp_path: Path) -> None:
     root = make_repo(tmp_path, "0.9.0", "0.9.0 - H")
     completed = subprocess.run(

@@ -75,6 +75,10 @@ The supported subset for the warehouse dialects is described on
 - **Complex rules may be skipped.** Complex `CHECK` expressions, regular expressions,
   trigger-dependent invariants, virtual tables, views and cyclic generation dependencies may be
   skipped or reported `INCONCLUSIVE`.
+- **Skipped worlds are not agreement.** A world on which a query times out or raises an error
+  (for example the reference failing on that data) is skipped. A search in which no world could
+  be evaluated, or the skipped worlds outnumber the evaluated ones, is reported `INCONCLUSIVE`,
+  and a search that skipped some names the number in its headline.
 - **Ordering.** `--ordering auto` treats a top-level `ORDER BY` on the *reference* query as ordered;
   candidate-only ordering is ignored. Ties without a complete key may still have engine-dependent
   order.

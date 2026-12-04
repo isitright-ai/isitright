@@ -81,21 +81,35 @@ The Windows limit caps the memory one process may commit. The runner puts itself
 | Platform | `memory_enforcement` | How | Exact? |
 |---|---|---|---|
 | Windows | `job_object` | A Job Object caps the memory the runner may commit; an allocation over the limit raises `MemoryError` | Yes |
-| Linux, macOS, with `psutil` | `rss_watchdog` | The audit process reads the resident memory of the runner and its children every 10 ms (its children every tenth time) and kills the runner's process group above the limit; the runner also watches its own peak as a second line (new in 0.9) | **Approximate** |
+| Linux, macOS, with `psutil` | `rss_watchdog` | The audit process reads the resident memory of the runner every 10 ms and of its descendants every tenth reading (about every 100 ms) and kills the runner's process group above the limit; the runner also watches its own peak as a second line (new in 0.9) | **Approximate** |
 | Linux, without `psutil` | `address_space` | `RLIMIT_AS`, which counts reserved address space, so NumPy or pandas can hit it far below their real use | Yes, but it measures the wrong thing |
 | macOS, without `psutil` | `none` | macOS has no `RLIMIT_AS`: a warning says the limit is not enforced; the timeout still is | No limit |
 
 `psutil` is part of the `data` extra, so a normal install of the data pack gets the watchdog. The watchdog's limit is **approximate**: a program can pass the limit between two readings, so the runner can use more than the limit before it is stopped. The run is reported with the status `memory` and the resident size that was read. A program stuck in one long C call is stopped by the watchdog, not by the runner's own check. Do not rely on the limit as a security boundary; for untrusted code use a container with a memory cap (`docker run --memory`), which isitright does not set up.
 
-**Measured overshoot** (`tools/measure_memory.py`, run by CI on GitHub-hosted runners, Python 3.12, limit 300 MB, 5 runs per program, the watchdog reading the runner every 10 ms; the figure is the runner's largest resident size after it was stopped, minus the limit):
+**Observed overshoot.** `tools/measure_memory.py` stops three programs under a 300 MB limit and reports how far the runner's largest resident size went past it (the largest resident size of the reaped runner, minus the limit). CI runs it on GitHub-hosted runners (Python 3.12, `ubuntu-latest` and `macos-latest` on Apple Silicon), with 5 runs of each program per CI run. The table lists every CI run that finished the step between 2026-11-13 and 2026-12-03; the data is `tests/fixtures/observations/memory_overshoot_ci.json`. Each cell is the median over CI runs of the per-run median, the lowest and highest per-run median in brackets, and the largest single run, in MB: `median (lowest to highest) / largest`.
 
-| Program | Linux (ubuntu-latest) median / max | macOS (macos-latest, Apple Silicon) median / max |
-|---|---|---|
-| `bytearray(1.5 GB)`, one call | 16 / 25 MB | 347 / 514 MB |
-| 1.5 GB in 16 MB chunks | 21 / 27 MB | 129 / 446 MB |
-| `numpy.ones` of 1.5 GB | 91 / 159 MB | 57 / 193 MB |
+*Before* is the first watchdog, which read the runner and its descendants every 50 ms (6 Linux and 3 macOS CI runs). *After* is the current one, which reads the runner every 10 ms and its descendants every tenth reading, about every 100 ms (14 Linux and 13 macOS CI runs).
 
-All fifteen runs on each platform ended with the status `memory`. These are single measurements on shared runners, one run of the script (CI, 2026-11-13), not a bound: an earlier run with a 50 ms poll that listed child processes on every reading gave medians of 660 to 870 MB on macOS and 31 to 40 MB on Linux, which is why the poll is now 10 ms and children are read every tenth time. **The limit is approximate.** On macOS it is a lower bound: a `RuntimeWarning` says so when the host starts, and the host's description in the report carries a `memory_limit_note`. Leave about 200 MB of headroom on Linux and about 600 MB on macOS above the limit you set if the host has to survive a program that allocates all at once; on Windows the Job Object refuses the allocation itself (`tests/test_data_host.py` runs the one-call and chunked programs there).
+| Program | Linux, before | Linux, after | macOS, before | macOS, after |
+|---|---|---|---|---|
+| `bytearray(1.5 GB)`, one call | 51 (40 to 112) / 120 | 8 (4 to 30) / 38 | 676 (146 to 704) / 815 | 222 (10 to 718) / 955 |
+| 1.5 GB in 16 MB chunks | 45 (21 to 106) / 112 | 14 (2 to 35) / 38 | 810 (268 to 868) / 996 | 504 (40 to 938) / 1077 |
+| `numpy.ones` of 1.5 GB | 54 (22 to 178) / 525 | 62 (18 to 146) / 206 | 664 (231 to 771) / 951 | 229 (29 to 742) / 1113 |
+
+All 540 runs ended with the status `memory`. These are observations on shared runners, not bounds. The spread between CI runs of the same code is as large as the difference between the two settings (the per-run medians on macOS after the change range from 10 to 938 MB), so no improvement factor is claimed. The largest single run on macOS was 1113 MB over the limit. **The memory limit is not a hard cap, and a program that stays under it is not thereby safe.** Windows is not measured: the Job Object refuses an allocation over the limit.
+
+What is measured is memory the runner allocates itself. Memory held by a descendant is read on every tenth reading only, so a descendant can pass the limit by more than the runner can. The data host blocks a program from starting processes, but a native library can; `tests/test_data_watchdog.py` asserts that memory held by several processes adds up and that every descendant is ended, and asserts nothing about how fast or how far past the limit the watchdog acts.
+
+Three levels of enforcement exist, and isitright 0.9 provides the first two:
+
+| Mechanism | What it guarantees |
+|---|---|
+| Resident-memory watchdog (Linux, macOS) | Best effort, after the fact: the program runs until a reading finds the limit passed |
+| Windows Job Object | The operating system refuses the allocation; it counts committed memory per process, not resident memory |
+| Linux cgroup or a container with a memory cap | The kernel enforces it; isitright does not set this up |
+
+If the watchdog cannot read the runner's memory, or fails, it ends the runner and the run's status is `unsupported`, with the reason in the run's error: a limit that was asked for and cannot be enforced does not run silently without one. A runner that is already gone when the watchdog starts is not a failure.
 
 By default every run starts a new process (`--reuse 1`). `--reuse N` keeps a process for N runs. That is several times faster, but modules a program imported stay loaded, so one run can affect the next. The report records which was used.
 

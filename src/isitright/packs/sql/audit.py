@@ -236,6 +236,39 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _skipped_worlds(timed_out: int, errored: int) -> str:
+    parts = []
+    if timed_out:
+        parts.append(f"{timed_out} timed out")
+    if errored:
+        parts.append(f"{errored} raised a query error")
+    return f"{timed_out + errored} generated state(s) were skipped: {', '.join(parts)}"
+
+
+def worlds_too_few(evaluated: int, skipped: int) -> bool:
+    """A search in which the skipped worlds outnumber the evaluated ones (none evaluated
+    included) has not looked at enough worlds to say anything; one that skipped none has
+    nothing to report here."""
+    return skipped > evaluated
+
+
+def _too_few_worlds(
+    evaluated: int, executed: int, timed_out: int, errored: int, messages: list[str]
+) -> str:
+    """The headline of a search in which few or no world could be evaluated: a skipped world
+    (a timeout, or a query error on the reference) says nothing about whether the queries agree."""
+    lead = (
+        "No world could be evaluated"
+        if evaluated == 0
+        else f"Too few worlds could be evaluated ({evaluated} of {executed})"
+    )
+    first = f"; first error: {safe_detail(messages[0])}" if messages else ""
+    return (
+        f"{lead}: {_skipped_worlds(timed_out, errored)}{first}. "
+        "This is not evidence that the queries agree"
+    )
+
+
 class SqlAudit(AbstractContextManager["SqlAudit"]):
     """A prepared world (schema, seed or generated base) and its host; reusable across cases."""
 
@@ -789,7 +822,12 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 )
             except QueryExecutionError as error:
                 search_errors.append(str(error))
-                return Evaluation(Verdict.ERROR, reason="query_error")
+                return Evaluation(
+                    Verdict.ERROR,
+                    reason="query_timeout"
+                    if isinstance(error, QueryTimeoutError)
+                    else "query_error",
+                )
             except ComparisonError as error:
                 search_errors.append(str(error))
                 return Evaluation(Verdict.INCONCLUSIVE, reason="comparison_ambiguous")
@@ -942,6 +980,13 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 checked=list(found.validity.checked_rules),
             )
         admitted = result.valid
+        timed_out = result.rejected.get("query_timeout", 0)
+        errored = result.rejected.get("query_error", 0)
+        evaluated = result.executed - timed_out - errored
+        compared = evaluated + (
+            1 if p.seeded and original.get("outputs_match") is not None else 0
+        )  # the original database, when both queries ran on it, is an evaluated world
+        too_few = worlds_too_few(compared, timed_out + errored)
         if original_diff is not None:
             status = DivergenceStatus.INCONCLUSIVE
             headline = (
@@ -959,10 +1004,22 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         "phase": "search",
                     }
                 )
+        elif too_few:
+            status = DivergenceStatus.INCONCLUSIVE
+            headline = _too_few_worlds(
+                compared, compared + timed_out + errored, timed_out, errored, search_errors
+            )
+            errors.append(
+                {
+                    "code": "NO_EVALUATED_WORLD" if compared == 0 else "FEW_EVALUATED_WORLDS",
+                    "message": headline,
+                    "phase": "search",
+                }
+            )
         else:
             status = DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
             headline = (
-                f"No disagreement found in {result.executed} admitted generated states "
+                f"No disagreement found in {evaluated} admitted generated states "
                 "within the budget; this is not evidence of equivalence"
             )
             if self.emulation_artifacts:
@@ -972,14 +1029,16 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 )
             if result.accounting()["budget"].get("stopped_by") == "seconds":
                 headline = (
-                    f"No disagreement found in {result.executed} admitted generated states; "
+                    f"No disagreement found in {evaluated} admitted generated states; "
                     "the search was stopped by the time cap; this is not evidence of equivalence"
                 )
             if p.seeded and original.get("outputs_match"):
                 headline = (
-                    f"Queries agree on the original database and {admitted} admitted generated "
+                    f"Queries agree on the original database and {evaluated} admitted generated "
                     "states within the budget; this is not evidence of equivalence"
                 )
+            if timed_out or errored:
+                headline += f"; {_skipped_worlds(timed_out, errored)}"
         strongest = result.strongest
         validity = (
             _validity_record(strongest)
