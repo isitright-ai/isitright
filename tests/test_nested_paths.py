@@ -727,6 +727,15 @@ ADVERSARIAL = [
         "SELECT SUM(qty) FROM d.t LEFT JOIN UNNEST(items) AS i ON TRUE",
         {"t.items": [(ELEMENT, "qty")]},
     ),
+    case(  # a table alias in one scope and an UNNEST alias in another, used as a value
+        "table-alias-and-unnest-alias-used-as-a-value",
+        "bigquery",
+        "CREATE TABLE d.t (id INT64, s STRUCT<a INT64>); "
+        "CREATE TABLE d.other (id INT64, items ARRAY<STRUCT<q INT64, r INT64>>)",
+        "SELECT TO_JSON_STRING(s), "
+        "(SELECT TO_JSON_STRING(s) FROM d.other, UNNEST(items) AS s LIMIT 1) FROM d.t AS s",
+        {"t.s": [("a",)], "other.items": [(ELEMENT, "q"), (ELEMENT, "r")]},
+    ),
 ]
 
 
