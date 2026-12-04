@@ -109,7 +109,7 @@ Three levels of enforcement exist, and isitright 0.9 provides the first two:
 | Windows Job Object | The operating system refuses the allocation; it counts committed memory per process, not resident memory |
 | Linux cgroup or a container with a memory cap | The kernel enforces it; isitright does not set this up |
 
-If the watchdog cannot read the runner's memory, or fails, it ends the runner and the run's status is `unsupported`, with the reason in the run's error: a limit that was asked for and cannot be enforced does not run silently without one. A runner that is already gone when the watchdog starts is not a failure.
+If the watchdog cannot read the runner's memory, cannot read the memory of a descendant that is still running, cannot list the descendants, cannot open the process or cannot start, or fails, it ends the runner and the run's status is `unsupported`, with the reason in the run's error: a limit that was asked for and cannot be enforced does not run silently without one, and what the watchdog cannot see is not counted as healthy. This does not turn the watchdog into a hard cap. A runner or a descendant that is already gone when it is read holds nothing, and is not a failure. A run in which the watchdog saw the limit passed is a `memory` run even if the runner's reply was already on its way, and a worker whose limit failed or was passed is not used for another run.
 
 By default every run starts a new process (`--reuse 1`). `--reuse N` keeps a process for N runs. That is several times faster, but modules a program imported stay loaded, so one run can affect the next. The report records which was used.
 

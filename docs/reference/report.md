@@ -125,10 +125,12 @@ trustworthy to confirm. It does not cover a query that raises while it is execut
 own routes: on the original data the case is `INCONCLUSIVE` with `QUERY_ERROR`, `QUERY_TIMEOUT` or
 `QUERY_RESOURCE_LIMIT`, and during the search a world on which a query raises a query error, or on which a query times
 out, is skipped and counted in the search record (`search.rejected`: `query_error`,
-`query_timeout`). A skipped world is not an evaluated one: a search in which no world could be
-evaluated, or in which the skipped worlds outnumber the evaluated ones, is `INCONCLUSIVE` (error
-code `NO_EVALUATED_WORLD` or `FEW_EVALUATED_WORLDS`), and a search that skipped some says so in its
-headline. An agents finding shows the minimal mutation path only when that path, run
+`query_timeout`). A world is evaluated only when both queries ran on it and their results were compared: a world
+that timed out, raised a query error, or whose comparison could not decide (an ambiguous one) is
+not. A search in which no world could be evaluated, or in which the worlds that were not
+outnumber the evaluated ones, is `INCONCLUSIVE` (error code `NO_EVALUATED_WORLD` or
+`FEW_EVALUATED_WORLDS`); so is one whose admitted states the engine all refused. A search that
+skipped some says so in its headline. An agents finding shows the minimal mutation path only when that path, run
 as a world of its own, fails at least as strongly as the searched world; the research pack applies
 the same rule, and records a minimized world that is not shown under `minimization.not_adopted`.
 

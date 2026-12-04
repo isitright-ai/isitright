@@ -84,25 +84,25 @@ def test_a_query_that_is_fast_on_every_world_is_reported_as_before() -> None:
 
 
 def test_the_rule_for_too_few_worlds() -> None:
-    from isitright.packs.sql.audit import worlds_too_few
+    from isitright.packs.sql.audit import _Tally, worlds_too_few
 
-    assert not worlds_too_few(5, 0)  # nothing skipped: nothing to report
-    assert not worlds_too_few(0, 0)  # nothing was run at all: another rule reports that
-    assert worlds_too_few(0, 1)  # one skipped, none evaluated
-    assert worlds_too_few(2, 3)  # the skipped outnumber the evaluated
-    assert not worlds_too_few(3, 3)  # as many evaluated as skipped
-    assert not worlds_too_few(7, 2)
+    assert not worlds_too_few(_Tally(compared=5))  # nothing skipped: nothing to report
+    assert not worlds_too_few(_Tally())  # nothing was run at all: another rule reports that
+    assert worlds_too_few(_Tally(timed_out=1))  # one skipped, none evaluated
+    assert worlds_too_few(_Tally(compared=2, errored=3))  # the skipped outnumber the evaluated
+    assert not worlds_too_few(_Tally(compared=3, timed_out=3))  # as many evaluated as skipped
+    assert not worlds_too_few(_Tally(compared=7, timed_out=2))
 
 
 def test_the_headline_counts_what_was_evaluated_and_what_was_skipped() -> None:
-    from isitright.packs.sql.audit import _too_few_worlds
+    from isitright.packs.sql.audit import _Tally, _too_few_worlds
 
-    none = _too_few_worlds(0, 4, 3, 1, ["boom"])
+    none = _too_few_worlds(_Tally(timed_out=3, errored=1), ["boom"])
     assert none.startswith(
         "No generated world could be evaluated: 4 generated state(s) were skipped"
     )
     assert "3 timed out, 1 raised a query error" in none and "first error: boom" in none
-    few = _too_few_worlds(1, 5, 4, 0, [])
+    few = _too_few_worlds(_Tally(compared=1, timed_out=4), [])
     assert few.startswith(
         "Too few generated worlds could be evaluated (1 of 5): 4 generated state(s)"
     )

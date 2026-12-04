@@ -106,10 +106,19 @@ def _kill_group(pid: int) -> None:
         os.killpg(pid, signal.SIGKILL)
 
 
+class _Unreadable(RuntimeError):
+    """Memory that the watchdog is meant to count could not be read."""
+
+
 class _Watchdog:
-    """Kills the runner's process group when the resident memory of the runner and its children
+    """Kills the runner's process group when the resident memory of the runner and its descendants
     passes the limit. Reads it every ``interval`` seconds, so a fast allocation can pass the limit
-    by what it allocates between two readings. Needs ``psutil``; POSIX only."""
+    by what it allocates between two readings. Needs ``psutil``; POSIX only.
+
+    It fails closed: memory it cannot see is memory it does not limit. A runner or a live
+    descendant that cannot be read, a descendant list that cannot be had, a process that cannot be
+    opened and a thread that cannot start all end the runner and set ``failure``. Only a process
+    that is gone when it is read is left out, because it holds nothing."""
 
     def __init__(self, pid: int, limit: int, interval: float = WATCH_INTERVAL) -> None:
         import psutil
@@ -124,20 +133,24 @@ class _Watchdog:
         self._pid = pid
         self._process: Any = None
         self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._watch, name="isitright-watchdog", daemon=True)
         try:
             self._process = psutil.Process(pid)
         except psutil.NoSuchProcess:
             pass  # the runner is gone already: nothing to watch
-        except psutil.Error as error:
-            self._fail(f"the runner's process cannot be read: {error}")
-        self._thread = threading.Thread(target=self._watch, name="isitright-watchdog", daemon=True)
+        except Exception as error:  # psutil's or not: nothing would be limited
+            self._fail(f"the runner's process cannot be read: {type(error).__name__}: {error}")
         if self._process is not None:
-            self._thread.start()
+            try:
+                self._thread.start()
+            except Exception as error:
+                self._fail(f"the watchdog could not start: {type(error).__name__}: {error}")
 
     def resident(self, children: bool = True) -> int | None:
         """Bytes resident in the runner (and, with ``children``, its descendants), or None once the
-        runner is gone. A descendant that cannot be read is skipped; the runner that cannot be read
-        raises, because then nothing is being limited."""
+        runner is gone. A descendant that is gone when it is read holds nothing and is left out. A
+        runner, a live descendant or a descendant list that cannot be read raises ``_Unreadable``:
+        what is not seen is not limited."""
         if self._process is None:
             return None
         processes = [self._process]
@@ -146,8 +159,11 @@ class _Watchdog:
                 processes += self._process.children(recursive=True)
             except self._psutil.NoSuchProcess:
                 return None
-            except self._psutil.Error:
-                pass  # the runner is still read; its descendants are not
+            except self._psutil.Error as error:
+                raise _Unreadable(
+                    "the descendants of the runner cannot be listed: "
+                    f"{type(error).__name__}: {error}"
+                ) from error
         total = 0
         for process in processes:
             try:
@@ -155,9 +171,15 @@ class _Watchdog:
             except self._psutil.NoSuchProcess:
                 if process is self._process:
                     return None
-            except self._psutil.Error:
-                if process is self._process:
-                    raise
+            except self._psutil.Error as error:
+                who = (
+                    "the runner's memory"
+                    if process is self._process
+                    else f"the memory of a descendant of the runner (pid {process.pid})"
+                )
+                raise _Unreadable(
+                    f"{who} cannot be read: {type(error).__name__}: {error}"
+                ) from error
         return total
 
     def _fail(self, reason: str) -> None:
@@ -177,6 +199,8 @@ class _Watchdog:
                     _kill_group(self._pid)
                     return
                 self._stop.wait(self.interval)
+        except _Unreadable as error:
+            self._fail(str(error))
         except Exception as error:  # a watchdog that stops watching must not fail silently
             self._fail(f"the watchdog failed: {type(error).__name__}: {error}")
 
@@ -329,6 +353,15 @@ class _Worker:
     def alive(self) -> bool:
         return self.process.poll() is None
 
+    @property
+    def usable(self) -> bool:
+        """Alive, and its memory limit neither failed nor was seen passed: a worker whose limit
+        did either is not given another run."""
+        watchdog = self.watchdog
+        return self.alive and not (
+            watchdog is not None and (watchdog.failure or watchdog.exceeded is not None)
+        )
+
     def request(self, payload: Mapping[str, Any], timeout: float) -> dict[str, Any] | None:
         """The reply, or None if the process timed out or died (it is closed in both cases)."""
         assert self.process.stdin is not None
@@ -429,7 +462,7 @@ class DataHost:
 
     def _worker(self) -> _Worker:
         worker: _Worker | None = getattr(self._local, "worker", None)
-        if worker is not None and worker.alive and worker.runs < self.reuse:
+        if worker is not None and worker.usable and worker.runs < self.reuse:
             return worker
         if worker is not None:
             with self._lock:
@@ -478,9 +511,37 @@ class DataHost:
         seconds = time.monotonic() - started
         if reply is None:
             return self._lost(worker, seconds)
-        if worker.watchdog is not None and worker.watchdog.failure:
-            return self._unenforced(worker, seconds)  # part of the run was not limited
-        return self._result(reply, seconds)
+        watchdog = worker.watchdog
+        if watchdog is not None and watchdog.failure:
+            result = self._unenforced(worker, seconds)  # part of the run was not limited
+        elif watchdog is not None and watchdog.exceeded is not None and self.memory_bytes:
+            # the reply raced the watchdog, which had read the limit passed and ended the group
+            result = RunResult(
+                "memory",
+                stderr=worker.stderr_tail(),
+                error=(
+                    f"the run exceeded the memory limit ({self._passed(watchdog.exceeded)}); "
+                    "a reply that raced the watchdog is not accepted"
+                ),
+                seconds=seconds,
+            )
+        else:
+            return self._result(reply, seconds)
+        self._retire(worker)  # a worker whose limit failed or was passed is not used again
+        return result
+
+    def _retire(self, worker: _Worker) -> None:
+        with self._lock:
+            if worker in self._workers:
+                self._workers.remove(worker)
+        worker.dispose()
+
+    def _passed(self, resident: int) -> str:
+        assert self.memory_bytes is not None
+        return (
+            f"memory limit: {resident // MB} MB resident, over the {self.memory_bytes // MB} MB "
+            "limit; stopped by the watchdog"
+        )
 
     def _unenforced(self, worker: _Worker, seconds: float) -> RunResult:
         assert worker.watchdog is not None
@@ -496,22 +557,21 @@ class DataHost:
 
     def _lost(self, worker: _Worker, seconds: float) -> RunResult:
         stderr = worker.stderr_tail()
-        if seconds >= self.timeout_seconds:
-            return RunResult(
-                "timeout", stderr=stderr, error=f"over {self.timeout_seconds:g} s", seconds=seconds
-            )
+        # What the watchdog recorded comes before the clock: a failed or passed limit is a fact
+        # about the run however long the run, or the cleanup after it, took.
         if worker.watchdog is not None and worker.watchdog.failure:
             return self._unenforced(worker, seconds)
         watched = worker.watchdog.exceeded if worker.watchdog is not None else None
+        if seconds >= self.timeout_seconds and watched is None:
+            return RunResult(
+                "timeout", stderr=stderr, error=f"over {self.timeout_seconds:g} s", seconds=seconds
+            )
         memory = self.memory_bytes is not None and (
             watched is not None or "MemoryError" in stderr or MEMORY_MARK in stderr
         )
         error = "the process ended without a reply"
         if watched is not None and self.memory_bytes:
-            error += (
-                f" (memory limit: {watched // MB} MB resident, over the "
-                f"{self.memory_bytes // MB} MB limit; stopped by the watchdog)"
-            )
+            error += f" ({self._passed(watched)})"
         elif memory:
             error += " (memory limit)"
         return RunResult(

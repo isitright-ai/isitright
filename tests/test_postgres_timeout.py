@@ -58,7 +58,7 @@ def test_only_the_statement_timeout_is_a_timeout() -> None:
     assert is_postgres_statement_timeout(_fake("57014", timeout))
     for sqlstate, message in (
         ("57014", "canceling statement due to user request"),
-        ("57014", "canceling statement due to lock timeout"),
+        ("55P03", "canceling statement due to lock timeout"),  # a lock timeout is 55P03
         ("57014", "canceling autovacuum task"),
         ("55P03", "could not obtain lock on row in relation"),
         ("08006", "server closed the connection unexpectedly"),

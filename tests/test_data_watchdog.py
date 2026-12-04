@@ -249,9 +249,10 @@ def test_a_watchdog_that_fails_ends_the_runner_and_says_why(
     assert _wait_for(lambda: _gone(runner.pid), 20)
 
 
-def test_descendants_that_cannot_be_read_do_not_stop_the_watchdog_reading_the_runner(
+def test_descendants_that_cannot_be_enumerated_fail_closed(
     started: Callable[..., subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A watchdog that cannot see the process tree is not limiting it: the run must not go on."""
     runner = started(HOLD, "500")
 
     def denied(self: Any, recursive: bool = False) -> Any:
@@ -259,14 +260,17 @@ def test_descendants_that_cannot_be_read_do_not_stop_the_watchdog_reading_the_ru
 
     monkeypatch.setattr(psutil.Process, "children", denied)
     watchdog = _Watchdog(runner.pid, LIMIT)
-    assert _wait_for(lambda: watchdog.exceeded is not None or watchdog.failure is not None)
-    assert watchdog.failure is None
-    assert watchdog.exceeded is not None and watchdog.exceeded > LIMIT
+    assert _wait_for(lambda: watchdog.failure is not None or watchdog.exceeded is not None, 30)
+    assert watchdog.failure is not None and "AccessDenied" in watchdog.failure
+    assert "descendants" in watchdog.failure
+    assert _wait_for(lambda: _gone(runner.pid), 20)
 
 
-def test_a_descendant_whose_memory_cannot_be_read_is_skipped(
+def test_a_live_descendant_whose_memory_cannot_be_read_fails_closed(
     started: Callable[..., subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Three children hold 360 MB together and none can be read: the watchdog is blind to them,
+    which is not the same as seeing nothing wrong."""
     parent = started(PARENT, "120", "3")
     _ready(parent)
     original = psutil.Process.memory_info
@@ -278,10 +282,82 @@ def test_a_descendant_whose_memory_cannot_be_read_is_skipped(
 
     monkeypatch.setattr(psutil.Process, "memory_info", only_the_runner)
     watchdog = _Watchdog(parent.pid, LIMIT)
+    assert _wait_for(lambda: watchdog.failure is not None or watchdog.exceeded is not None, 30)
+    assert watchdog.exceeded is None
+    assert watchdog.failure is not None and "AccessDenied" in watchdog.failure
+    assert "descendant" in watchdog.failure
+    assert _wait_for(lambda: _gone(parent.pid), 20)
+
+
+def test_a_descendant_that_exits_before_it_is_read_is_ignored(
+    started: Callable[..., subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A descendant that is gone when its memory is read has no memory to count: no failure."""
+    parent = started(PARENT, "120", "3")
+    _ready(parent)
+    original = psutil.Process.memory_info
+
+    def children_vanish(self: Any) -> Any:
+        if self.pid != parent.pid:
+            raise psutil.NoSuchProcess(self.pid)
+        return original(self)
+
+    monkeypatch.setattr(psutil.Process, "memory_info", children_vanish)
+    watchdog = _Watchdog(parent.pid, LIMIT)
     try:
-        time.sleep(1.5)
-        assert watchdog.failure is None  # the runner itself was readable
-        assert watchdog.exceeded is None  # the descendants' memory could not be added in
         assert watchdog.resident() is not None
+        time.sleep(1.5)
+        assert watchdog.failure is None and watchdog.exceeded is None
+        assert parent.poll() is None
     finally:
         watchdog.stop()
+
+
+def test_a_runner_that_vanishes_while_its_descendants_are_listed_ends_the_watchdog_quietly(
+    started: Callable[..., subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = started(SLEEPER)
+
+    def gone(self: Any, recursive: bool = False) -> Any:
+        raise psutil.NoSuchProcess(self.pid)
+
+    monkeypatch.setattr(psutil.Process, "children", gone)
+    watchdog = _Watchdog(runner.pid, LIMIT)
+    assert _wait_for(lambda: not watchdog._thread.is_alive(), 20)
+    assert watchdog.failure is None and watchdog.exceeded is None
+
+
+def test_a_process_that_cannot_be_opened_for_an_unexpected_reason_is_a_recorded_failure(
+    started: Callable[..., subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Any error while the watchdog starts, not only psutil's, ends the runner and is recorded;
+    nothing escapes into the code that is starting the worker."""
+    runner = started(SLEEPER)
+    original = psutil.Process._init
+    calls: list[int] = []
+
+    def broken_once(self: Any, pid: int, _ignore_nsp: bool = False) -> None:
+        calls.append(pid)
+        if len(calls) == 1:
+            raise RuntimeError("psutil is broken")
+        original(self, pid, _ignore_nsp)
+
+    monkeypatch.setattr(psutil.Process, "_init", broken_once)
+    watchdog = _Watchdog(runner.pid, LIMIT)
+    assert watchdog.failure is not None and "RuntimeError: psutil is broken" in watchdog.failure
+    assert _wait_for(lambda: _gone(runner.pid), 20)
+
+
+def test_a_thread_that_cannot_be_started_is_a_recorded_failure(
+    started: Callable[..., subprocess.Popen[bytes]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = started(SLEEPER)
+
+    class NoThreads(host_module.threading.Thread):
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(host_module.threading, "Thread", NoThreads)
+    watchdog = _Watchdog(runner.pid, LIMIT)
+    assert watchdog.failure is not None and "can't start new thread" in watchdog.failure
+    assert _wait_for(lambda: _gone(runner.pid), 20)

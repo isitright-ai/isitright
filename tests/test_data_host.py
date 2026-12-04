@@ -11,6 +11,7 @@ import pytest
 
 pytest.importorskip("pandas")
 
+from isitright.packs.data import host as host_module
 from isitright.packs.data.host import (
     MEMORY_MARK,
     DataHost,
@@ -212,8 +213,6 @@ def test_a_program_that_ends_the_runner_right_after_exceeding_the_limit(
 def test_a_watchdog_that_fails_ends_the_run_as_unsupported_not_as_a_pass(
     world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from isitright.packs.data import host as host_module
-
     def broken(self: Any, children: bool = True) -> Any:
         raise RuntimeError("no process statistics")
 
@@ -268,21 +267,44 @@ def test_without_a_limit_nothing_is_enforced(world: tuple[Any, Any]) -> None:
     assert host.describe()["memory_enforcement"] == "none"
 
 
+_USABLE = host_module._Worker.usable  # the real rule, kept when a test replaces _Worker
+
+
 class _GoneWorker:
-    def __init__(self, stderr: str, exceeded: int | None, failure: str | None = None) -> None:
+    """A worker as the host sees it after a run. ``exceeded`` and ``failure`` are what its
+    watchdog recorded; with neither given and ``watched`` false there is no watchdog."""
+
+    def __init__(
+        self,
+        stderr: str,
+        exceeded: int | None,
+        failure: str | None = None,
+        *,
+        watched: bool = False,
+    ) -> None:
         self._stderr = stderr
         self.watchdog = (
             SimpleNamespace(exceeded=exceeded, failure=failure)
-            if exceeded is not None or failure is not None
+            if exceeded is not None or failure is not None or watched
             else None
         )
+        self.alive = True
+        self.disposed = False
+
+    @property
+    def usable(self) -> bool:
+        return _USABLE.fget(self)  # type: ignore[misc, arg-type]
 
     def stderr_tail(self) -> str:
         return self._stderr
 
+    def dispose(self) -> None:
+        self.disposed = True
+        self.alive = False
+
 
 class _RepliedWorker(_GoneWorker):
-    """A worker that answers although its watchdog failed during the run."""
+    """A worker that answers although its watchdog failed or saw the limit passed during the run."""
 
     def request(self, payload: Any, timeout: float) -> dict[str, Any]:
         return {"status": "ok", "stdout": "", "stderr": "", "error": "", "has_final_answer": False}
@@ -296,9 +318,35 @@ def test_a_run_that_answered_while_its_limit_was_not_enforced_is_unsupported(
     monkeypatch.setattr(host, "_worker", lambda: worker)
     run = host._run_in("result = 1", Path("."))
     assert run.status == "unsupported" and "could not be enforced" in run.error
-    healthy = _RepliedWorker("", 0, None)  # a watchdog that read the runner and found no failure
+    assert worker.disposed  # a worker whose limit failed is not used again
+    healthy = _RepliedWorker("", None, None, watched=True)  # a watchdog that saw nothing wrong
     monkeypatch.setattr(host, "_worker", lambda: healthy)
     assert host._run_in("result = 1", Path(".")).status == "ok"
+    assert not healthy.disposed
+
+
+def test_a_reply_that_raced_an_observed_limit_violation_is_not_accepted(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watchdog read 412 MB resident and ended the process group; the reply was already on
+    its way. The run exceeded the limit, whatever it answered."""
+    host = make_host(world, memory_mb=300)
+    worker = _RepliedWorker("", 412 * 1024 * 1024)
+    monkeypatch.setattr(host, "_worker", lambda: worker)
+    run = host._run_in("result = 1", Path("."))
+    assert run.status == "memory", (run.status, run.error)
+    assert "412 MB resident, over the 300 MB limit" in run.error
+    assert run.answer()[0] is None
+    assert worker.disposed
+
+
+def test_an_enforcement_failure_wins_over_an_observed_violation(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = make_host(world, memory_mb=300)
+    worker = _RepliedWorker("", 412 * 1024 * 1024, "the watchdog failed: RuntimeError: boom")
+    monkeypatch.setattr(host, "_worker", lambda: worker)
+    assert host._run_in("result = 1", Path(".")).status == "unsupported"
 
 
 def test_a_lost_process_whose_limit_could_not_be_enforced_is_unsupported(
@@ -310,6 +358,101 @@ def test_a_lost_process_whose_limit_could_not_be_enforced_is_unsupported(
     assert run.status == "unsupported"
     assert "could not be enforced (the watchdog failed: RuntimeError: boom)" in run.error
     assert "says nothing about the program" in run.error
+
+
+def test_an_enforcement_failure_is_not_hidden_by_the_elapsed_time(world: tuple[Any, Any]) -> None:
+    """The watchdog failed and the run took as long as the timeout: that is an unenforced limit,
+    not a timeout (cleanup after the failure can itself take the rest of the time)."""
+    host = make_host(world, memory_mb=300)
+    gone = _GoneWorker("", None, "the watchdog failed: RuntimeError: boom")
+    run = host._lost(gone, seconds=host.timeout_seconds + 1)  # type: ignore[arg-type]
+    assert run.status == "unsupported", (run.status, run.error)
+
+
+def test_an_observed_limit_violation_is_not_hidden_by_the_elapsed_time(
+    world: tuple[Any, Any],
+) -> None:
+    host = make_host(world, memory_mb=300)
+    gone = _GoneWorker("", 412 * 1024 * 1024)
+    run = host._lost(gone, seconds=host.timeout_seconds + 1)  # type: ignore[arg-type]
+    assert run.status == "memory", (run.status, run.error)
+
+
+def test_a_run_that_only_timed_out_is_still_a_timeout(world: tuple[Any, Any]) -> None:
+    host = make_host(world, memory_mb=300)
+    gone = _GoneWorker("", None, watched=True)
+    run = host._lost(gone, seconds=host.timeout_seconds + 1)  # type: ignore[arg-type]
+    assert run.status == "timeout"
+
+
+@pytest.mark.parametrize(
+    ("exceeded", "failure"), [(412 * 1024 * 1024, None), (None, "the watchdog failed: boom")]
+)
+def test_a_worker_whose_limit_failed_or_was_passed_is_not_reused(
+    world: tuple[Any, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    exceeded: int | None,
+    failure: str | None,
+) -> None:
+    host = make_host(world, memory_mb=300, reuse=10)
+    stale = _GoneWorker("", exceeded, failure)
+    stale.runs = 1  # type: ignore[attr-defined]
+    fresh = _GoneWorker("", None, watched=True)
+    fresh.runs = 0  # type: ignore[attr-defined]
+    monkeypatch.setattr(host_module, "_Worker", lambda *args: fresh)
+    host._local.worker = stale
+    assert host._worker() is fresh
+    assert stale.disposed
+
+
+def test_a_watchdog_that_cannot_start_ends_the_run_as_unsupported_and_the_worker_is_not_reused(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watchdog fails while the worker is being created: nothing escapes, the runner is ended,
+    the run says its limit was not enforced, and the next run gets a new worker."""
+    psutil = pytest.importorskip("psutil")
+
+    def end_tree(pid: int) -> None:  # the process-group kill, which Windows does not have
+        try:
+            root = psutil.Process(pid)
+            for process in [*root.children(recursive=True), root]:
+                process.kill()
+        except psutil.Error:
+            pass
+
+    original = psutil.Process._init
+    calls: list[int] = []
+
+    def broken_once(self: Any, pid: int, _ignore_nsp: bool = False) -> None:
+        calls.append(pid)
+        if len(calls) == 1:  # the watchdog's own attempt to open the runner
+            raise RuntimeError("psutil is broken")
+        original(self, pid, _ignore_nsp)
+
+    monkeypatch.setattr(host_module, "memory_enforcement", lambda *a, **k: "rss_watchdog")
+    monkeypatch.setattr(host_module, "_kill_group", end_tree)
+    host = make_host(world, memory_mb=300, reuse=10)
+    monkeypatch.setattr(psutil.Process, "_init", broken_once)
+    try:
+        run = host.run("import time\ntime.sleep(5)\nresult = 1", world[1])
+        assert run.status == "unsupported", (run.status, run.error)
+        assert "could not be enforced" in run.error and "psutil is broken" in run.error
+        first = host._local.worker
+        monkeypatch.setattr(psutil.Process, "_init", original)
+        second = host._worker()
+        assert second is not first and not first.alive
+    finally:
+        host.close()
+
+
+def test_a_worker_with_no_watchdog_problem_is_reused(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = make_host(world, memory_mb=300, reuse=10)
+    ok = _GoneWorker("", None, watched=True)
+    ok.runs = 1  # type: ignore[attr-defined]
+    host._local.worker = ok
+    assert host._worker() is ok
 
 
 @pytest.mark.parametrize(
@@ -474,8 +617,6 @@ def test_a_blocked_operation_that_the_program_survives_is_recorded_not_rejected(
 def test_on_macos_the_limit_is_reported_and_warned_about_as_a_lower_bound(
     world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from isitright.packs.data import host as host_module
-
     monkeypatch.setattr(host_module.sys, "platform", "darwin")
     monkeypatch.setattr(host_module, "memory_enforcement", lambda *a, **k: "rss_watchdog")
     with pytest.warns(RuntimeWarning, match="lower bound"):

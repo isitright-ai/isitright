@@ -177,9 +177,10 @@ def is_postgres_data_error(error: Exception) -> bool:
 def is_postgres_statement_timeout(error: Exception) -> bool:
     """A query cancelled by the ``statement_timeout`` the library sets for each query.
 
-    SQLSTATE 57014 means query cancellation in general: a user request, ``pg_cancel_backend``, a
-    lock timeout and the statement timeout all carry it. The server's primary message names the
-    cause, so the message is checked as well; any other 57014 is not a timeout."""
+    SQLSTATE 57014 means query cancellation in general: a user request, ``pg_cancel_backend`` and
+    the statement timeout all carry it. The server's primary message names the cause, so the
+    message is checked as well; any other 57014 is not a timeout. A lock timeout is reported as
+    55P03 (``lock_not_available``), not 57014, and is no more a statement timeout than the rest."""
     if getattr(error, "sqlstate", None) != "57014":
         return False
     diag = getattr(error, "diag", None)

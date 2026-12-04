@@ -334,7 +334,7 @@ and the difference say so). Example: the reference uses `SAFE_CAST(s AS INT64)` 
   reference skips that world. Every other error is as before: a query error on SQLite skips the
   world, and on PostgreSQL it stops the audit as `INCONCLUSIVE`, except a query cancelled by the
   per-query timeout (`--timeout`), which skips the world as on SQLite. SQLSTATE 57014 also covers a
-  user request, `pg_cancel_backend` and a lock timeout; only a cancellation that names the
+  user request and `pg_cancel_backend`; only a cancellation that names the
   statement timeout counts as a timeout, and any other still stops the audit. A finding found on DuckDB is
   re-run on PostgreSQL like any other.
 - **Only a recognized data error confirms.** Natively, an error of the candidate is sorted into
