@@ -390,7 +390,7 @@ def test_postgres_candidate_errors_are_a_finding_and_reference_errors_skip_the_w
         )
         assert reversed_pair.findings == []
         assert reversed_pair.divergence_status is DivergenceStatus.INCONCLUSIVE
-        assert reversed_pair.headline.startswith("No world could be evaluated")
+        assert reversed_pair.headline.startswith("No generated world could be evaluated")
         assert [e["code"] for e in reversed_pair.errors] == ["NO_EVALUATED_WORLD"]
         assert reversed_pair.search is not None
         assert reversed_pair.search.rejected.get("query_error", 0) > 0

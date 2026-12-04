@@ -258,9 +258,9 @@ def _too_few_worlds(
     """The headline of a search in which few or no world could be evaluated: a skipped world
     (a timeout, or a query error on the reference) says nothing about whether the queries agree."""
     lead = (
-        "No world could be evaluated"
+        "No generated world could be evaluated"
         if evaluated == 0
-        else f"Too few worlds could be evaluated ({evaluated} of {executed})"
+        else f"Too few generated worlds could be evaluated ({evaluated} of {executed})"
     )
     first = f"; first error: {safe_detail(messages[0])}" if messages else ""
     return (
@@ -983,10 +983,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         timed_out = result.rejected.get("query_timeout", 0)
         errored = result.rejected.get("query_error", 0)
         evaluated = result.executed - timed_out - errored
-        compared = evaluated + (
-            1 if p.seeded and original.get("outputs_match") is not None else 0
-        )  # the original database, when both queries ran on it, is an evaluated world
-        too_few = worlds_too_few(compared, timed_out + errored)
+        too_few = worlds_too_few(evaluated, timed_out + errored)
         if original_diff is not None:
             status = DivergenceStatus.INCONCLUSIVE
             headline = (
@@ -1007,11 +1004,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         elif too_few:
             status = DivergenceStatus.INCONCLUSIVE
             headline = _too_few_worlds(
-                compared, compared + timed_out + errored, timed_out, errored, search_errors
+                evaluated, result.executed, timed_out, errored, search_errors
             )
             errors.append(
                 {
-                    "code": "NO_EVALUATED_WORLD" if compared == 0 else "FEW_EVALUATED_WORLDS",
+                    "code": "NO_EVALUATED_WORLD" if evaluated == 0 else "FEW_EVALUATED_WORLDS",
                     "message": headline,
                     "phase": "search",
                 }

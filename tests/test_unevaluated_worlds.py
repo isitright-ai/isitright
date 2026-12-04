@@ -9,9 +9,15 @@ Proposed fixture: pending owner review (constructed schema and queries)."""
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
 from isitright.core.evidence import DivergenceStatus
 from isitright.packs.sql import check
+from isitright.packs.sql.hosts import SqliteHost
 from isitright.packs.sql.models import CheckConfig
+from isitright.packs.sql.sqlite_sandbox import QueryExecutionError, QueryTimeoutError
 
 DDL = "CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER)"
 FAST = "SELECT count(*) FROM t"
@@ -29,7 +35,7 @@ CONFIG = CheckConfig(timeout_seconds=0.2, max_attempts=24)
 def test_a_search_in_which_every_world_timed_out_is_inconclusive() -> None:
     report = check(engine="sqlite", ddl=DDL, reference_sql=FAST, candidate_sql=SLOW, config=CONFIG)
     assert report.divergence_status is DivergenceStatus.INCONCLUSIVE, report.headline
-    assert report.headline.startswith("No world could be evaluated")
+    assert report.headline.startswith("No generated world could be evaluated")
     assert (
         "timed out" in report.headline and "not evidence that the queries agree" in report.headline
     )
@@ -51,7 +57,7 @@ def test_a_search_in_which_the_reference_errors_on_every_world_is_inconclusive()
         config=CONFIG,
     )
     assert report.divergence_status is DivergenceStatus.INCONCLUSIVE, report.headline
-    assert report.headline.startswith("No world could be evaluated")
+    assert report.headline.startswith("No generated world could be evaluated")
     assert "query error" in report.headline and "malformed JSON" in report.headline
     assert report.search is not None and report.search.rejected.get("query_error", 0) > 0
 
@@ -92,8 +98,46 @@ def test_the_headline_counts_what_was_evaluated_and_what_was_skipped() -> None:
     from isitright.packs.sql.audit import _too_few_worlds
 
     none = _too_few_worlds(0, 4, 3, 1, ["boom"])
-    assert none.startswith("No world could be evaluated: 4 generated state(s) were skipped")
+    assert none.startswith(
+        "No generated world could be evaluated: 4 generated state(s) were skipped"
+    )
     assert "3 timed out, 1 raised a query error" in none and "first error: boom" in none
     few = _too_few_worlds(1, 5, 4, 0, [])
-    assert few.startswith("Too few worlds could be evaluated (1 of 5): 4 generated state(s)")
+    assert few.startswith(
+        "Too few generated worlds could be evaluated (1 of 5): 4 generated state(s)"
+    )
     assert "first error" not in few and "4 timed out" in few
+
+
+def _skip_first_world(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Make the first generated world fail with ``error`` and run the others as usual."""
+    original = SqliteHost.run_pair
+    calls: list[int] = []
+
+    def failing_first(self: SqliteHost, *args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise error
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(SqliteHost, "run_pair", failing_first)
+
+
+def test_a_search_that_skipped_one_world_and_evaluated_the_rest_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _skip_first_world(monkeypatch, QueryTimeoutError("query exceeded the 0.2-second budget"))
+    report = check(engine="sqlite", ddl=DDL, reference_sql=FAST, candidate_sql=FAST, config=CONFIG)
+    assert report.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET, report.headline
+    assert report.headline.endswith("; 1 generated state(s) were skipped: 1 timed out")
+    assert report.search is not None and report.search.rejected.get("query_timeout") == 1
+    assert report.errors == []
+
+
+def test_a_world_skipped_for_a_query_error_is_counted_apart_from_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _skip_first_world(monkeypatch, QueryExecutionError("no such column: x"))
+    report = check(engine="sqlite", ddl=DDL, reference_sql=FAST, candidate_sql=FAST, config=CONFIG)
+    assert report.headline.endswith("; 1 generated state(s) were skipped: 1 raised a query error")
+    assert report.search is not None and report.search.rejected.get("query_error") == 1

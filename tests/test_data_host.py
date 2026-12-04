@@ -281,6 +281,26 @@ class _GoneWorker:
         return self._stderr
 
 
+class _RepliedWorker(_GoneWorker):
+    """A worker that answers although its watchdog failed during the run."""
+
+    def request(self, payload: Any, timeout: float) -> dict[str, Any]:
+        return {"status": "ok", "stdout": "", "stderr": "", "error": "", "has_final_answer": False}
+
+
+def test_a_run_that_answered_while_its_limit_was_not_enforced_is_unsupported(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = make_host(world, memory_mb=300)
+    worker = _RepliedWorker("", None, "the watchdog failed: RuntimeError: boom")
+    monkeypatch.setattr(host, "_worker", lambda: worker)
+    run = host._run_in("result = 1", Path("."))
+    assert run.status == "unsupported" and "could not be enforced" in run.error
+    healthy = _RepliedWorker("", 0, None)  # a watchdog that read the runner and found no failure
+    monkeypatch.setattr(host, "_worker", lambda: healthy)
+    assert host._run_in("result = 1", Path(".")).status == "ok"
+
+
 def test_a_lost_process_whose_limit_could_not_be_enforced_is_unsupported(
     world: tuple[Any, Any],
 ) -> None:

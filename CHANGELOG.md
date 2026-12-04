@@ -352,8 +352,8 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   query timed out, or because a query raised an error (the reference failing on that data, both
   queries failing, a static error), now counts as skipped in the headline. A search in which no
   world could be evaluated, or in which the skipped worlds outnumber the evaluated ones, is
-  `INCONCLUSIVE` with the headline "No world could be evaluated" (or "Too few worlds could be
-  evaluated"), the skipped counts, and the first error. Before, it read "No disagreement found in N
+  `INCONCLUSIVE` with the headline "No generated world could be evaluated" (or "Too few generated
+  worlds could be evaluated"), the skipped counts, and the first error. Before, it read "No disagreement found in N
   admitted generated states" with N counting the skipped worlds. A search that skipped some worlds
   and still evaluated most says so after its result. The report's `search.rejected` counts a
   timeout under `query_timeout`, separately from `query_error`; the report schema is unchanged.
