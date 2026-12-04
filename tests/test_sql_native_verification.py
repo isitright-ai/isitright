@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+from typing import Any
 
 import pytest
 
@@ -214,3 +215,25 @@ def test_check_constraints_are_accepted_and_the_engine_enforces_them(engine: str
     )
     state = both.findings[0].divergence["candidate_state"]["item"]
     assert all(r["a"] is None or r["b"] is None or r["a"] <= r["b"] for r in state)
+
+
+@needs_both
+def test_the_artifact_count_survives_the_time_cap(
+    untranslated: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A search stopped by its time budget still says how many divergences were emulation
+    artifacts: the headline that names the time cap does not replace that sentence."""
+    from isitright.core.search import SearchResult
+
+    original = SearchResult.accounting
+
+    def capped(self: SearchResult) -> dict[str, Any]:
+        accounting = original(self)
+        accounting["budget"] = {**accounting["budget"], "stopped_by": "seconds"}
+        return accounting
+
+    monkeypatch.setattr(SearchResult, "accounting", capped)
+    report = duck(INTEGER_DIVISION)
+    assert report.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
+    assert "stopped by the time cap" in report.headline
+    assert "excluded as emulation artifacts" in report.headline, report.headline

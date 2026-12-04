@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -289,6 +290,7 @@ class _GoneWorker:
             else None
         )
         self.alive = True
+        self.failure: str | None = None  # the worker's own start failure
         self.disposed = False
 
     @property
@@ -307,14 +309,19 @@ class _RepliedWorker(_GoneWorker):
     """A worker that answers although its watchdog failed or saw the limit passed during the run."""
 
     def request(self, payload: Any, timeout: float) -> dict[str, Any]:
+        if self.watchdog is not None and self.watchdog.failure is None:
+            self.watchdog.failure = self.fails_during_run  # it fails while the program runs
         return {"status": "ok", "stdout": "", "stderr": "", "error": "", "has_final_answer": False}
+
+    fails_during_run: str | None = None
 
 
 def test_a_run_that_answered_while_its_limit_was_not_enforced_is_unsupported(
     world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     host = make_host(world, memory_mb=300)
-    worker = _RepliedWorker("", None, "the watchdog failed: RuntimeError: boom")
+    worker = _RepliedWorker("", None, watched=True)
+    worker.fails_during_run = "the watchdog failed: RuntimeError: boom"
     monkeypatch.setattr(host, "_worker", lambda: worker)
     run = host._run_in("result = 1", Path("."))
     assert run.status == "unsupported" and "could not be enforced" in run.error
@@ -648,3 +655,81 @@ def test_only_the_macos_watchdog_is_called_a_lower_bound(
     from isitright.packs.data.host import memory_limit_note
 
     assert (memory_limit_note(enforcement, platform) is not None) is noted
+
+
+class _NoThreads(host_module.threading.Thread):
+    """Thread creation fails every time, as on a system out of threads."""
+
+    started: ClassVar[list[str | None]] = []
+
+    def start(self) -> None:
+        type(self).started.append(self.name)
+        raise RuntimeError("can't start new thread")
+
+
+def test_when_no_thread_can_be_created_the_worker_is_not_used_and_the_run_is_unsupported(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The watchdog's thread fails, and the reader's would too: no reader is started, no program
+    is sent to the worker, the runner is ended, and the run is a structured ``unsupported``."""
+    psutil = pytest.importorskip("psutil")
+
+    def end_tree(pid: int) -> None:  # the process-group kill, which Windows does not have
+        try:
+            root = psutil.Process(pid)
+            for process in [*root.children(recursive=True), root]:
+                process.kill()
+        except psutil.Error:
+            pass
+
+    sent: list[Any] = []
+    monkeypatch.setattr(host_module, "memory_enforcement", lambda *a, **k: "rss_watchdog")
+    monkeypatch.setattr(host_module, "_kill_group", end_tree)
+    monkeypatch.setattr(
+        host_module._Worker, "request", lambda self, *a, **k: sent.append(a) or None
+    )
+    host = make_host(world, memory_mb=300, reuse=10)
+    _NoThreads.started = []
+    monkeypatch.setattr(host_module.threading, "Thread", _NoThreads)
+    try:
+        run = host.run("result = 1", world[1])
+        first = host._local.worker
+        monkeypatch.undo()
+        assert run.status == "unsupported", (run.status, run.error)
+        assert "could not be enforced" in run.error and "can't start new thread" in run.error
+        assert sent == []  # no program was submitted to the worker
+        assert _NoThreads.started == ["isitright-watchdog"]  # the reader was never attempted
+        assert not first.alive and not first.usable
+    finally:
+        host.close()
+
+
+def test_a_reader_thread_that_cannot_start_ends_the_runner_and_is_unsupported(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No watchdog is involved: the reader thread alone cannot be created."""
+    sent: list[Any] = []
+    monkeypatch.setattr(host_module, "memory_enforcement", lambda *a, **k: "none")
+    monkeypatch.setattr(host_module, "_kill_group", lambda pid: _kill_runner(pid))
+    monkeypatch.setattr(
+        host_module._Worker, "request", lambda self, *a, **k: sent.append(a) or None
+    )
+    host = make_host(world, reuse=10)
+    _NoThreads.started = []
+    monkeypatch.setattr(host_module.threading, "Thread", _NoThreads)
+    try:
+        run = host.run("result = 1", world[1])
+        first = host._local.worker
+        monkeypatch.undo()
+        assert run.status == "unsupported", (run.status, run.error)
+        assert "could not start" in run.error and "can't start new thread" in run.error
+        assert sent == []
+        assert not first.alive and not first.usable
+    finally:
+        host.close()
+
+
+def _kill_runner(pid: int) -> None:
+    psutil = pytest.importorskip("psutil")
+    with contextlib.suppress(psutil.Error):
+        psutil.Process(pid).kill()

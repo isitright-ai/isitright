@@ -142,10 +142,16 @@ def test_the_counts_name_each_kind_of_world_that_was_not_evaluated() -> None:
         "2 timed out",
         "1 raised a query error",
         "3 comparisons were ambiguous",
-        "4 were refused by the engine",
+        "6 generated state(s) were skipped",  # the denominator: 3 evaluated + 6 = 9
+        "4 other admitted state(s) were refused by the engine",  # kept apart, not in the 6
         "2 divergence(s) seen only on DuckDB were excluded as emulation artifacts",
     ):
         assert part in headline, (part, headline)
+    assert "10 generated state(s)" not in headline
+    only_refused = _too_few_worlds(_Tally(refused=3), [])
+    assert only_refused.startswith(
+        "No generated world could be evaluated: 3 admitted state(s) were refused by the engine"
+    ), only_refused
     assert "first error: boom" in headline and "not evidence that the queries agree" in headline
     assert not worlds_too_few(_Tally(compared=4, timed_out=2, ambiguous=2))
     assert worlds_too_few(_Tally(compared=4, timed_out=2, ambiguous=3))

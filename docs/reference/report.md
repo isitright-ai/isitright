@@ -130,7 +130,16 @@ that timed out, raised a query error, or whose comparison could not decide (an a
 not. A search in which no world could be evaluated, or in which the worlds that were not
 outnumber the evaluated ones, is `INCONCLUSIVE` (error code `NO_EVALUATED_WORLD` or
 `FEW_EVALUATED_WORLDS`); so is one whose admitted states the engine all refused. A search that
-skipped some says so in its headline. An agents finding shows the minimal mutation path only when that path, run
+skipped some says so in its headline.
+
+Refused and undecided worlds are different. A state the engine refuses to execute (a duplicate
+key, say) is routine: it is reported apart from the skipped worlds, and it never enters the
+majority comparison. It matters only when no world was evaluated at all. A world that was
+executed and established nothing (timed out, query error, ambiguous) is undecided, and those are
+the worlds the headline counts as skipped, out of the worlds visited (evaluated plus undecided).
+A divergence seen only on DuckDB that the native PostgreSQL engine did not reproduce (an
+emulation artifact) counts as an evaluated world, because the native engine compared the queries
+on it; it is named separately in the headline, including when the time budget ended the search. An agents finding shows the minimal mutation path only when that path, run
 as a world of its own, fails at least as strongly as the searched world; the research pack applies
 the same rule, and records a minimized world that is not shown under `minimization.not_adopted`.
 

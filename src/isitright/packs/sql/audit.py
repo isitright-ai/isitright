@@ -301,10 +301,10 @@ class _Tally:
 
 
 def _skipped_worlds(tally: _Tally, *, refused: bool = True) -> str:
-    """The skipped worlds by kind. A search that goes on to report a result leaves out the kind
-    that is routine (``refused``: a duplicate key, say)."""
+    """The worlds that established nothing, by kind: they are the skipped ones, and the count
+    matches the denominator of the headline. States the engine refused are routine and are named
+    apart, after them (and only when asked for, or when nothing else was skipped)."""
     parts = []
-    skipped = tally.undecided
     if tally.timed_out:
         parts.append(f"{tally.timed_out} timed out")
     if tally.errored:
@@ -315,11 +315,16 @@ def _skipped_worlds(tally: _Tally, *, refused: bool = True) -> str:
             if tally.ambiguous == 1
             else f"{tally.ambiguous} comparisons were ambiguous"
         )
+    text = f"{tally.undecided} generated state(s) were skipped: {', '.join(parts)}" if parts else ""
     if refused and tally.refused:
         verb = "was" if tally.refused == 1 else "were"
-        parts.append(f"{tally.refused} {verb} refused by the engine")
-        skipped += tally.refused
-    return f"{skipped} generated state(s) were skipped: {', '.join(parts)}"
+        apart = f"{tally.refused} other admitted state(s) {verb} refused by the engine"
+        text = (
+            f"{text}; {apart}"
+            if text
+            else f"{tally.refused} admitted state(s) {verb} refused by the engine"
+        )
+    return text
 
 
 def worlds_too_few(tally: _Tally) -> bool:
@@ -1111,15 +1116,18 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 f"No disagreement found in {evaluated} admitted generated states "
                 "within the budget; this is not evidence of equivalence"
             )
-            if self.emulation_artifacts:
-                headline += (
-                    f"; {len(self.emulation_artifacts)} divergence(s) seen only on DuckDB were "
-                    "excluded as emulation artifacts"
-                )
+            artifacts_note = (
+                f"; {len(self.emulation_artifacts)} divergence(s) seen only on DuckDB were "
+                "excluded as emulation artifacts"
+                if self.emulation_artifacts
+                else ""
+            )
+            headline += artifacts_note
             if result.accounting()["budget"].get("stopped_by") == "seconds":
                 headline = (
                     f"No disagreement found in {evaluated} admitted generated states; "
                     "the search was stopped by the time cap; this is not evidence of equivalence"
+                    f"{artifacts_note}"
                 )
             if p.seeded and original.get("outputs_match"):
                 headline = (

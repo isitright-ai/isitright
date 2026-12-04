@@ -341,7 +341,15 @@ class _Worker:
         if memory_bytes and enforcement == "rss_watchdog":
             self.watchdog = _Watchdog(self.process.pid, memory_bytes)
         self._lines: queue.Queue[bytes] = queue.Queue()
-        threading.Thread(target=self._read, daemon=True).start()
+        self.failure: str | None = None
+        """Why this worker cannot take a run, or None: its reader thread could not start."""
+        if self.watchdog is not None and self.watchdog.failure:
+            return  # the runner was ended: no reader, and no program is sent to this worker
+        try:
+            threading.Thread(target=self._read, daemon=True).start()
+        except Exception as error:  # a system out of threads: the runner could not be used
+            self.failure = f"the worker could not start: {type(error).__name__}: {error}"
+            _kill_group(self.process.pid)
 
     def _read(self) -> None:
         assert self.process.stdout is not None
@@ -359,7 +367,8 @@ class _Worker:
         did either is not given another run."""
         watchdog = self.watchdog
         return self.alive and not (
-            watchdog is not None and (watchdog.failure or watchdog.exceeded is not None)
+            self.failure
+            or (watchdog is not None and (watchdog.failure or watchdog.exceeded is not None))
         )
 
     def request(self, payload: Mapping[str, Any], timeout: float) -> dict[str, Any] | None:
@@ -505,6 +514,10 @@ class DataHost:
     def _run_in(self, code: str, work: Path) -> RunResult:
         started = time.monotonic()
         worker = self._worker()
+        failed = self._not_started(worker, time.monotonic() - started)
+        if failed is not None:
+            self._retire(worker)
+            return failed
         reply = worker.request(
             {"code": code, "work": str(work), "outputs": list(self.outputs)}, self.timeout_seconds
         )
@@ -529,6 +542,23 @@ class DataHost:
             return self._result(reply, seconds)
         self._retire(worker)  # a worker whose limit failed or was passed is not used again
         return result
+
+    def _not_started(self, worker: _Worker, seconds: float) -> RunResult | None:
+        """A worker that could not be set up (its watchdog or its reader thread did not start) is
+        given no program: the run is ``unsupported``, and says why."""
+        watchdog = worker.watchdog
+        if watchdog is not None and watchdog.failure:
+            return self._unenforced(worker, seconds)
+        if worker.failure:
+            return RunResult(
+                "unsupported",
+                stderr=worker.stderr_tail(),
+                error=(
+                    f"{worker.failure}; the run was not started and says nothing about the program"
+                ),
+                seconds=seconds,
+            )
+        return None
 
     def _retire(self, worker: _Worker) -> None:
         with self._lock:
