@@ -106,11 +106,13 @@ error that names it. The values and the original texts are recorded in
   column list. Anything else reads the **whole column**: a `SELECT *`, a map subscript, a value
   passed whole to a function (`ARRAY_LENGTH(items)`), a table, alias, CTE or derived table used as
   a value (`TO_JSON_STRING(t)`), the elements compared in `x IN UNNEST(labels)`, a projection under
-  `DISTINCT` in a CTE or derived table, lambdas, and any chain that cannot be followed. An `UNNEST`
-  without an alias exposes its struct fields by name (`SELECT qty FROM t, UNNEST(items)`), which
-  are followed; `COUNT(*)` over it reads only the array. A name that is an alias in one subquery
+  `DISTINCT` or named by position in `GROUP BY` or `ORDER BY` (`GROUP BY 1`, `GROUP BY ALL`) in a
+  CTE or derived table, lambdas, and any chain that cannot be followed. A BigQuery `UNNEST`
+  exposes its struct fields by name, with or without an alias (`SELECT qty FROM t, UNNEST(items)
+  AS i`), which are followed; `COUNT(*)` over it, and `i.qty`, read what they read. A name that is an alias in one subquery
   and a table, a CTE or a column in another stands for every one of them (the scopes are not
-  tracked), and the readings that do not fit the rest of the chain are dropped. The fallback
+  tracked); each column behind a name is followed on its own, and one that lacks the next field
+  is dropped without dropping the others. The fallback
   never excludes a path the query reads; it gives up the narrowing, and a wider scope can change
   the order of the search and so spend a finite budget differently.
 - **A constraint keeps its column whole.** A column that your domain-constraints document names

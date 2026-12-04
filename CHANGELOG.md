@@ -331,9 +331,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   (`WITH x(q) AS (SELECT s ...)`); a name that is an alias in one subquery and a table, a CTE, an
   UNNEST alias or a column in another, in any combination (every reading that fits is followed);
   the elements of an array compared in `x IN UNNEST(labels)` and `x NOT IN UNNEST(labels)`; the
-  fields that an `UNNEST` without an alias exposes (`SELECT qty FROM t, UNNEST(items)`; `COUNT(*)`
-  over it still reads only the array); a projection under `DISTINCT` in a CTE or derived table,
-  which removes duplicates on the whole value.
+  fields that a BigQuery `UNNEST` exposes by name, with or without an alias
+  (`SELECT qty FROM t, UNNEST(items) AS i`; `COUNT(*)` over it, and `i.qty`, still read what they
+  read); a projection under `DISTINCT` or named by position in `GROUP BY` or `ORDER BY` in a CTE or
+  derived table, which group or order on the whole value. Each column a name can mean is followed
+  on its own: one that lacks the next field is dropped, not the others.
 - **A column a constraint needs is generated whole.** A column that a domain-constraints document
   names (as a property, in `required` or `dependentRequired`, behind a `$ref` or `allOf`) keeps its
   whole column in scope, because leaving an unread field NULL can leave no valid world. A document

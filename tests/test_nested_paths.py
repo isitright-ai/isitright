@@ -177,6 +177,11 @@ ADV_BQ = (
     "m INT64); "
     "CREATE TABLE d.other (id INT64, b STRUCT<c INT64, e STRING>)"
 )
+HETERO_BQ = (
+    "CREATE TABLE d.t (id INT64, s STRUCT<a INT64, b INT64>, "
+    "items ARRAY<STRUCT<a INT64, z INT64>>); "
+    "CREATE TABLE d.other (id INT64, s STRUCT<x INT64>)"
+)
 ADV_PR = (
     "CREATE TABLE t (id BIGINT, s ROW(a BIGINT, b ROW(c BIGINT, e VARCHAR)), "
     "items ARRAY(ROW(qty BIGINT, sku VARCHAR)), labels ARRAY(VARCHAR))"
@@ -643,6 +648,85 @@ ADVERSARIAL = [
         {"t.s": S_LEAVES},
         native=False,  # there is no field nope
     ),
+    case(  # one reading holds two columns of different shapes; another reading also fits
+        "bases-of-one-reading-with-different-shapes",
+        "bigquery",
+        HETERO_BQ,
+        "SELECT s.a FROM d.t, d.other, UNNEST(items) AS s",
+        {"t.s": [("a",)], "t.items": [(ELEMENT, "a")]},
+    ),
+    case(
+        "bases-of-one-reading-with-different-shapes-in-another-order",
+        "bigquery",
+        HETERO_BQ,
+        "SELECT s.a FROM d.other, d.t, UNNEST(items) AS s",
+        {"t.s": [("a",)], "t.items": [(ELEMENT, "a")]},
+    ),
+    case(  # a chain two levels down: only one of the columns has the second step
+        "bases-of-one-reading-with-different-depths",
+        "bigquery",
+        "CREATE TABLE d.t (id INT64, s STRUCT<a STRUCT<c INT64>, b INT64>, "
+        "items ARRAY<STRUCT<a STRUCT<c INT64>, z INT64>>); "
+        "CREATE TABLE d.other (id INT64, s STRUCT<a INT64>)",
+        "SELECT s.a.c FROM d.t, d.other, UNNEST(items) AS s",
+        {"t.s": [("a", "c")], "t.items": [(ELEMENT, "a", "c")]},
+    ),
+    case(  # GROUP BY 1 groups on the whole projected struct
+        "group-by-ordinal-reads-the-whole-projection",
+        "bigquery",
+        ADV_BQ,
+        "WITH x AS (SELECT s AS q FROM d.t GROUP BY 1) SELECT q.a FROM x",
+        {"t.s": S_LEAVES},
+    ),
+    case(
+        "group-by-ordinal-in-a-derived-table",
+        "bigquery",
+        ADV_BQ,
+        "SELECT y.q.a FROM (SELECT s AS q, COUNT(*) AS n FROM d.t GROUP BY 1) AS y",
+        {"t.s": S_LEAVES},
+    ),
+    case(
+        "group-by-all-reads-the-whole-projection",
+        "bigquery",
+        ADV_BQ,
+        "WITH x AS (SELECT s AS q, COUNT(*) AS n FROM d.t GROUP BY ALL) SELECT q.a FROM x",
+        {"t.s": S_LEAVES},
+    ),
+    case(
+        "group-by-a-second-ordinal",
+        "bigquery",
+        ADV_BQ,
+        "WITH x AS (SELECT id, s AS q FROM d.t GROUP BY 1, 2) SELECT q.a FROM x",
+        {"t.s": S_LEAVES},
+    ),
+    case(  # a row can be ordered in Presto; ORDER BY 1 orders on the whole projection
+        "order-by-ordinal-reads-the-whole-projection",
+        "presto",
+        ADV_PR,
+        "WITH x AS (SELECT s AS q FROM t ORDER BY 1) SELECT q.a FROM x",
+        {"t.s": every_path("presto", ADV_PR, "t", "s")},
+    ),
+    case(  # BigQuery names the fields of an aliased UNNEST too
+        "aliased-unnest-exposes-the-element-fields",
+        "bigquery",
+        ADV_BQ,
+        "SELECT qty FROM d.t, UNNEST(items) AS i",
+        {"t.items": [(ELEMENT, "qty")]},
+    ),
+    case(
+        "aliased-unnest-with-offset-exposes-the-element-fields",
+        "bigquery",
+        ADV_BQ,
+        "SELECT sku, o FROM d.t, UNNEST(items) AS i WITH OFFSET AS o",
+        {"t.items": [(ELEMENT, "sku")]},
+    ),
+    case(
+        "aliased-unnest-field-in-a-left-join",
+        "bigquery",
+        ADV_BQ,
+        "SELECT SUM(qty) FROM d.t LEFT JOIN UNNEST(items) AS i ON TRUE",
+        {"t.items": [(ELEMENT, "qty")]},
+    ),
 ]
 
 
@@ -679,6 +763,35 @@ def test_an_unaliased_unnest_that_reads_no_field_stays_array_only() -> None:
     field = read_scopes("bigquery", ADV_BQ, "SELECT qty FROM d.t, UNNEST(items)")
     assert describe(field["t.items"]) == ["(column) (array only)", "[*].qty"]
     assert not in_scope((ELEMENT, "sku"), field["t.items"])
+
+
+def test_an_aliased_unnest_keeps_its_narrow_scope_where_it_exposes_nothing_more() -> None:
+    """``i.qty`` and ``COUNT(*)`` over ``UNNEST(items) AS i`` read what they read, no more; a bare
+    ``qty`` reads the field the alias exposes."""
+    count = read_scopes("bigquery", ADV_BQ, "SELECT COUNT(*) FROM d.t, UNNEST(items) AS i")
+    assert describe(count["t.items"]) == ["(column) (array only)"]
+    explicit = read_scopes("bigquery", ADV_BQ, "SELECT i.qty FROM d.t, UNNEST(items) AS i")
+    assert describe(explicit["t.items"]) == ["(column) (array only)", "[*].qty"]
+    bare = read_scopes("bigquery", ADV_BQ, "SELECT qty FROM d.t, UNNEST(items) AS i")
+    assert describe(bare["t.items"]) == ["(column) (array only)", "[*].qty"]
+    both = read_scopes("bigquery", ADV_BQ, "SELECT qty, i.sku FROM d.t, UNNEST(items) AS i")
+    assert describe(both["t.items"]) == ["(column) (array only)", "[*].qty", "[*].sku"]
+
+
+def test_a_group_by_that_names_no_projection_keeps_the_pass_through_narrow() -> None:
+    narrow = read_scopes(
+        "bigquery",
+        ADV_BQ,
+        "WITH x AS (SELECT s AS q, id FROM d.t GROUP BY id, s.a) SELECT q.b.c FROM x",
+    )
+    assert in_scope(("b", "c"), narrow["t.s"])
+    assert in_scope(("a",), narrow["t.s"])
+    only_other = read_scopes(
+        "bigquery",
+        ADV_BQ,
+        "WITH x AS (SELECT s AS q, id FROM d.t GROUP BY 2) SELECT q.a FROM x",
+    )
+    assert describe(only_other["t.s"]) == [".a"]  # ordinal 2 is id: q stays a pass-through
 
 
 def test_a_projection_without_distinct_stays_a_pass_through_and_narrow() -> None:

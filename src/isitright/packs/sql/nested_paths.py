@@ -19,9 +19,10 @@ the columns of a row element in order), an ``UNNEST`` of an alias (arrays inside
 columns that a CTE or a derived table passes through unchanged (``WITH x AS (SELECT items ...)``).
 
 A table, alias, CTE or derived table used as a value (``TO_JSON_STRING(t)``), the elements
-compared in ``x IN UNNEST(a)``, the fields that an ``UNNEST`` without an alias exposes
-(``SELECT qty FROM t, UNNEST(items)``), a CTE column list that renames a projection, and a
-projection under ``DISTINCT`` (a read of the whole value) are followed too, or read whole.
+compared in ``x IN UNNEST(a)``, the fields that a BigQuery ``UNNEST`` exposes by name, with or
+without an alias (``SELECT qty FROM t, UNNEST(items) AS i``), a CTE column list that renames a
+projection, and a projection under ``DISTINCT`` or named by position in ``GROUP BY`` or
+``ORDER BY`` (a read of the whole value) are followed too, or read whole.
 
 A name can stand for several things (an alias in a subquery that is also a table, a CTE or a column
 in the outer query; the scopes are not tracked): every reading that fits the rest of the chain is
@@ -172,7 +173,7 @@ class _Resolver:
         """The bases a dotted name can point at. A name can mean several things in one query (a CTE
         and a table alias called ``z``, an UNNEST alias and a column called ``s``, in different
         scopes), and the scopes are not tracked: every reading that fits the rest of the chain is
-        followed, and a reading that has no such field is dropped. When none fits, None."""
+        followed, and a base that has no such field is dropped, alone. When none fits, None."""
         head, rest = parts[0], parts[1:]
         if not rest and (head in self.relations or head in self.tables):
             return self._row_value(head)
@@ -193,11 +194,9 @@ class _Resolver:
         reached: list[_Base] = []
         for bases, names in readings:
             for name in names:
-                stepped = [self.step(b, name) for b in bases]
-                if any(s is None for s in stepped):
-                    bases = []
+                bases = [s for b in bases if (s := self.step(b, name)) is not None]
+                if not bases:
                     break
-                bases = [s for s in stepped if s is not None]
             for base in bases:
                 if base not in reached:
                     reached.append(base)
@@ -295,6 +294,8 @@ class _Resolver:
             columns = [c.name for c in alias.columns]
             if not alias.name and len(columns) == 1:  # BigQuery: AS i names the element
                 self._alias(columns[0], elements)
+                for element in elements:  # and its fields stay visible: qty as well as i.qty
+                    self._expose_fields(element)
             elif columns:  # Presto and Trino: AS u(a, b), a row's fields or the element
                 self._row_columns(alias.name, columns, elements)
             elif alias.name:
@@ -341,6 +342,7 @@ class _Resolver:
                 continue
             if select.args.get("distinct"):
                 continue  # duplicates are removed on the whole projected value: a read, not a pass
+            by_position = self._positional(select)
             listed = owner.args.get("alias")
             names = [c.name for c in listed.columns] if isinstance(listed, exp.TableAlias) else []
             if names and len(names) != len(select.expressions):
@@ -349,6 +351,8 @@ class _Resolver:
                 inner = projection.this if isinstance(projection, exp.Alias) else projection
                 if not isinstance(inner, exp.Column | exp.Dot | exp.Bracket):
                     continue
+                if by_position is None or position in by_position:
+                    continue  # grouped or ordered by position: its whole value is read
                 bases = self.resolve(inner)
                 if not bases:
                     continue
@@ -357,6 +361,22 @@ class _Resolver:
                 self._alias(name, bases)
                 known = self.relations[owner.alias].setdefault(name, [])
                 known.extend(b for b in bases if b not in known)
+
+    @staticmethod
+    def _positional(select: exp.Select) -> set[int] | None:
+        """The projections that GROUP BY or ORDER BY names by position (``GROUP BY 1``), counted
+        from 0; None when every projection might be (``GROUP BY ALL``)."""
+        group = select.args.get("group")
+        if group is not None and group.args.get("all"):
+            return None
+        out: set[int] = set()
+        for clause in (group, select.args.get("order")):
+            if clause is None:
+                continue
+            for number in clause.find_all(exp.Literal):
+                if not number.is_string and number.name.isdigit():
+                    out.add(int(number.name) - 1)
+        return out
 
     def _has_star(self) -> bool:
         for star in self.tree.find_all(exp.Star):
