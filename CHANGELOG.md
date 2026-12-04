@@ -324,18 +324,25 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   `CheckConfig(nested_scope="column")` keep the 0.7 and 0.8 behavior. Replaying a report or an eval
   case reruns the recorded states and never regenerates a world, so an older artifact reproduces on
   the world it recorded whatever the default.
-- **A reference the resolver cannot follow reads the whole column.** Six cases read less than the
+- **A reference the resolver cannot follow reads the whole column.** These cases read less than the
   query reads and could drop the one world that shows a defect; each now reads the whole column or
-  the whole row it stands for. A table, a table alias, a CTE or a derived table used as a value
-  (`TO_JSON_STRING(t)`); a CTE or derived table with a column list (`WITH x(q) AS (SELECT s ...)`); a
-  name that is an alias in one subquery and another table in the outer query; the elements of an
-  array compared in `x IN UNNEST(labels)` and `x NOT IN UNNEST(labels)`.
+  the whole row it stands for, or the field it names. A table, a table alias, a CTE or a derived
+  table used as a value (`TO_JSON_STRING(t)`); a CTE or derived table with a column list
+  (`WITH x(q) AS (SELECT s ...)`); a name that is an alias in one subquery and a table, a CTE, an
+  UNNEST alias or a column in another, in any combination (every reading that fits is followed);
+  the elements of an array compared in `x IN UNNEST(labels)` and `x NOT IN UNNEST(labels)`; the
+  fields that an `UNNEST` without an alias exposes (`SELECT qty FROM t, UNNEST(items)`; `COUNT(*)`
+  over it still reads only the array); a projection under `DISTINCT` in a CTE or derived table,
+  which removes duplicates on the whole value.
 - **A column a constraint needs is generated whole.** A column that a domain-constraints document
   names (as a property, in `required` or `dependentRequired`, behind a `$ref` or `allOf`) keeps its
   whole column in scope, because leaving an unread field NULL can leave no valid world. A document
   that constrains properties by pattern or name, or the values of every other property, names every
   column. A custom validator cannot be read, so with one every nested column a query reads is scoped
   whole. The report lists these columns as `*` in `extensions.sql.nested_scope.paths`.
+- **The Spider demo's `confirm` step reruns with the scope the run recorded** (`settings.nested_scope`,
+  for the benchmark and the strict audit), so it rebuilds the world of the finding it confirms. A
+  record from before the field existed was made with column scoping and is rerun with it.
 
 ### Fixes
 

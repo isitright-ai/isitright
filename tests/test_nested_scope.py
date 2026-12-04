@@ -91,6 +91,16 @@ FIXTURES: dict[str, dict[str, Any]] = {
         "ref": "SELECT id, COALESCE(meta.channel, 'web') AS c FROM d.orders",
         "cand": "SELECT id, meta.channel AS c FROM d.orders",
     },
+    # DISTINCT in a CTE compares whole structs; the candidate compares one field. They differ only
+    # when two rows share `a` and differ in another field, which per-path generation could not make
+    # while it read `s.a` alone.
+    "distinct-struct-in-a-cte": {
+        "dialect": "bigquery",
+        "ddl": "CREATE TABLE d.t (id INT64, s STRUCT<a INT64, b INT64, c STRING>)",
+        "ref": "WITH x AS (SELECT DISTINCT s FROM d.t WHERE s.a IS NOT NULL) "
+        "SELECT COUNT(*) AS n FROM x",
+        "cand": "SELECT COUNT(DISTINCT s.a) AS n FROM d.t WHERE s.a IS NOT NULL",
+    },
     "wide-element-field-null": {
         "dialect": "bigquery",
         "ddl": WIDE_DDL,
@@ -280,17 +290,19 @@ def constrained(fixture: dict[str, Any], scope: str, constraints: Any = None) ->
 
 
 def _outcome(report: Any) -> tuple[Any, ...]:
-    """What the two scopes must agree on: the status and, for a finding, the validity tier, the
-    change that led to it, the difference it shows and whether its replay reproduces it. The
-    mutation family is not compared: two routes to the same change are the same defect."""
+    """What the two scopes must agree on: the status and, for a finding, the validity status and
+    the tiers it reached, the change that led to it, the difference it shows and whether its replay
+    reproduces it. The mutation family is not compared: two routes to the same change are the same
+    defect."""
     from isitright.packs.sql import replay_report
 
     if not report.findings:
-        return (report.divergence_status, None, None, None, None)
+        return (report.divergence_status, None, None, None, None, None)
     finding = report.findings[0]
     return (
         report.divergence_status,
         finding.validity.status if finding.validity else None,
+        finding.validity.tiers if finding.validity else None,
         finding.divergence["original_injected_change"],
         finding.divergence["difference"],
         replay_report(report)["reproduced"],
@@ -431,6 +443,7 @@ KNOWN_DEFECT = [
     "wide-array-of-structs",
     "wide-struct-field",
     "wide-element-field-null",
+    "distinct-struct-in-a-cte",
 ]
 
 
@@ -448,20 +461,49 @@ def test_both_scopes_find_the_known_defect_with_the_same_tier_and_a_reproducing_
     assert _outcome(path) == _outcome(column)
     assert path.findings[0].validity is not None
     assert path.findings[0].validity.status == "VALID"
-    assert _outcome(path)[4] is True
+    assert _outcome(path)[5] is True
 
 
 def test_the_two_scopes_agree_that_equal_queries_have_no_counterexample_and_search_it() -> None:
     """The other half: with nothing to find, both exhaust the same space and neither is empty-handed
-    for want of trying (the search ran, and per-path ran no more attempts)."""
-    # array-length-bigquery: BigQuery arrays are never NULL, so IFNULL(ARRAY_LENGTH(x), 0) is equal
-    for name in ("wide-struct-field", "wide-array-of-structs", "array-length-bigquery"):
-        fixture = {**FIXTURES[name], "cand": FIXTURES[name]["ref"]}
+    for want of trying (the search ran, and per-path ran no more attempts). The wide fixtures run
+    the reference against itself; ``array-length-bigquery`` keeps its own pair, because the
+    equivalence of ``ARRAY_LENGTH(x)`` and ``IFNULL(ARRAY_LENGTH(x), 0)`` is what it asserts (a
+    BigQuery array is never NULL)."""
+    fixtures = {
+        "wide-struct-field": {
+            **FIXTURES["wide-struct-field"],
+            "cand": FIXTURES["wide-struct-field"]["ref"],
+        },
+        "wide-array-of-structs": {
+            **FIXTURES["wide-array-of-structs"],
+            "cand": FIXTURES["wide-array-of-structs"]["ref"],
+        },
+        "array-length-bigquery": FIXTURES["array-length-bigquery"],
+    }
+    assert fixtures["array-length-bigquery"]["cand"] != fixtures["array-length-bigquery"]["ref"]
+    for name, fixture in fixtures.items():
         column, path = audit(fixture, "column"), audit(fixture, "path")
         assert column.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET, name
         assert path.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET, name
         assert path.search is not None and column.search is not None
         assert 0 < path.search.attempts <= column.search.attempts
+
+
+# --- a documented limitation: a constraint on a nested column no query reads ----------------------
+
+
+def test_a_constraint_on_a_nested_column_no_query_reads_is_still_not_generated() -> None:
+    """Documented limitation, the same in both scopes: a column that no query reads is NULL where
+    the type allows it, so a constraint that needs a value there leaves no valid world. This test
+    records the behavior; it is not a goal. See docs/sql/warehouses.md."""
+    needs_meta = {"properties": {"orders": {"items": {"properties": {"meta": {"type": "object"}}}}}}
+    fixture = {"ref": "SELECT id FROM d.orders", "cand": "SELECT id + 0 FROM d.orders"}
+    column = constrained(fixture, "column", needs_meta)
+    path = constrained(fixture, "path", needs_meta)
+    for report in (column, path):
+        assert report.divergence_status is DivergenceStatus.INCONCLUSIVE
+        assert "No generated state satisfied" in report.headline
 
 
 # --- the default changed: older reports still replay on their recorded world ---------------------

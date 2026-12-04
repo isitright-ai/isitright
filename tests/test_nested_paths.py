@@ -181,8 +181,46 @@ ADV_PR = (
     "CREATE TABLE t (id BIGINT, s ROW(a BIGINT, b ROW(c BIGINT, e VARCHAR)), "
     "items ARRAY(ROW(qty BIGINT, sku VARCHAR)), labels ARRAY(VARCHAR))"
 )
-S_LEAVES = [("a",), ("b", "c"), ("b", "e")]
-ITEM_LEAVES = [(ELEMENT, "qty"), (ELEMENT, "sku")]
+
+
+def _below(node: Any, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    """Every node strictly below ``node``: each field of a struct and each element of an array."""
+    out: list[tuple[str, ...]] = []
+    if node.kind == "ARRAY" and node.element is not None:
+        out.append((*prefix, ELEMENT))
+        out.extend(_below(node.element, (*prefix, ELEMENT)))
+    elif node.kind == "STRUCT":
+        for name, inner, _ in node.fields:
+            out.append((*prefix, name))
+            out.extend(_below(inner, (*prefix, name)))
+    return out
+
+
+def every_path(dialect_name: str, ddl: str, table: str, column: str) -> list[tuple[str, ...]]:
+    """Every descendant of a nested column: what a read of the whole value must cover."""
+    db = parse_warehouse_schema(ddl, get_dialect(dialect_name))
+    node = next(
+        c.type_tree for t in db.tables for c in t.columns if (t.name, c.name) == (table, column)
+    )
+    return _below(node)
+
+
+def whole_row(dialect_name: str, ddl: str, table: str) -> dict[str, list[tuple[str, ...]]]:
+    """Every nested column of ``table`` with every path below it."""
+    db = parse_warehouse_schema(ddl, get_dialect(dialect_name))
+    return {
+        f"{table}.{c.name}": every_path(dialect_name, ddl, table, c.name)
+        for t in db.tables
+        if t.name == table
+        for c in t.columns
+        if c.type_tree is not None and c.type_tree.nested
+    }
+
+
+S_LEAVES = every_path("bigquery", ADV_BQ, "t", "s")
+ITEM_LEAVES = every_path("bigquery", ADV_BQ, "t", "items")
+OTHER_B = every_path("bigquery", ADV_BQ, "other", "b")
+PR_ITEM_LEAVES = every_path("presto", ADV_PR, "t", "items")
 
 
 def read_scopes(
@@ -205,9 +243,21 @@ def assert_reads(
 
 
 def case(
-    name: str, dialect_name: str, ddl: str, query: str, reads: dict[str, list[tuple[str, ...]]]
+    name: str,
+    dialect_name: str,
+    ddl: str,
+    query: str,
+    reads: dict[str, list[tuple[str, ...]]],
+    *,
+    native: bool = True,
 ) -> Any:
-    return pytest.param(dialect_name, ddl, query, reads, id=name)
+    """``native=False`` marks SQL that the engine named may reject (BigQuery has no ORDER BY on a
+    STRUCT, a CTE column list must match the projections, a field must exist). Such a case tests how
+    conservatively the resolver treats an expression it cannot follow; it is not an example of
+    what valid SQL reads."""
+    return pytest.param(
+        dialect_name, ddl, query, reads, id=name if native else f"not-native:{name}"
+    )
 
 
 ADVERSARIAL = [
@@ -344,6 +394,14 @@ ADVERSARIAL = [
         ADV_BQ,
         "SELECT id FROM d.t ORDER BY s",
         {"t.s": S_LEAVES},
+        native=False,  # BigQuery does not order by a STRUCT
+    ),
+    case(
+        "order-by-a-row",
+        "presto",
+        ADV_PR,
+        "SELECT id FROM t ORDER BY s",
+        {"t.s": every_path("presto", ADV_PR, "t", "s")},
     ),
     case(
         "join-on-a-struct",
@@ -357,14 +415,14 @@ ADVERSARIAL = [
         "bigquery",
         ADV_BQ,
         "SELECT TO_JSON_STRING(t) FROM d.t",
-        {"t.s": S_LEAVES, "t.items": ITEM_LEAVES},
+        whole_row("bigquery", ADV_BQ, "t"),
     ),
     case(
         "table-alias-as-a-row-value",
         "bigquery",
         ADV_BQ,
         "SELECT TO_JSON_STRING(o) FROM d.t AS o",
-        {"t.s": S_LEAVES, "t.items": ITEM_LEAVES},
+        whole_row("bigquery", ADV_BQ, "t"),
     ),
     case(
         "cte-name-as-a-row-value",
@@ -441,35 +499,38 @@ ADVERSARIAL = [
         "presto",
         ADV_PR,
         "SELECT x FROM t CROSS JOIN UNNEST(items) AS u(x)",
-        {"t.items": ITEM_LEAVES},
+        {"t.items": PR_ITEM_LEAVES},
+        native=False,  # a row of two fields needs two names
     ),
     case(
         "unnest-relation-name-as-a-row-value",
         "presto",
         ADV_PR,
         "SELECT u FROM t CROSS JOIN UNNEST(items) AS u(x)",
-        {"t.items": ITEM_LEAVES},
+        {"t.items": PR_ITEM_LEAVES},
+        native=False,  # a relation name is not a value in Trino
     ),
     case(
         "cte-column-list-of-the-wrong-length",
         "presto",
         ADV_PR,
         "WITH x(q, r) AS (SELECT s FROM t) SELECT q.a FROM x",
-        {"t.s": S_LEAVES},
+        {"t.s": every_path("presto", ADV_PR, "t", "s")},
+        native=False,  # the column list has two names for one projection
     ),
     case(
         "star-over-a-name-that-is-two-tables",
         "bigquery",
         ADV_BQ,
         "SELECT * FROM d.other AS t, d.t",
-        {"other.b": [("c",), ("e",)], "t.s": S_LEAVES},
+        {**whole_row("bigquery", ADV_BQ, "other"), **whole_row("bigquery", ADV_BQ, "t")},
     ),
     case(
         "whole-column-through-a-name-that-is-two-tables",
         "bigquery",
         ADV_BQ,
         "SELECT TO_JSON_STRING(t.b), t.s.a FROM d.t, (SELECT t.b FROM d.other AS t)",
-        {"other.b": [("c",), ("e",)], "t.s": [("a",)]},
+        {"other.b": OTHER_B, "t.s": [("a",)]},
     ),
     case(  # t.b.nope cannot be followed, and t is two tables that both have b
         "unfollowable-chain-through-a-name-that-is-two-tables",
@@ -478,6 +539,109 @@ ADVERSARIAL = [
         "CREATE TABLE d.other (id INT64, b STRUCT<c INT64, e STRING>)",
         "SELECT t.b.nope FROM d.other AS t, d.t",
         {"other.b": [("c",), ("e",)], "t.b": [("c",)]},
+        native=False,  # there is no field nope
+    ),
+    case(  # BigQuery names the fields of an unaliased UNNEST of structs
+        "unaliased-unnest-exposes-the-element-fields",
+        "bigquery",
+        ADV_BQ,
+        "SELECT qty FROM d.t, UNNEST(items)",
+        {"t.items": [(ELEMENT, "qty")]},
+    ),
+    case(
+        "unaliased-unnest-field-in-where",
+        "bigquery",
+        ADV_BQ,
+        "SELECT id FROM d.t, UNNEST(items) WHERE sku = 'a'",
+        {"t.items": [(ELEMENT, "sku")]},
+    ),
+    case(
+        "unaliased-unnest-field-in-a-left-join",
+        "bigquery",
+        ADV_BQ,
+        "SELECT SUM(qty) FROM d.t LEFT JOIN UNNEST(items) ON TRUE",
+        {"t.items": [(ELEMENT, "qty")]},
+    ),
+    case(  # a CTE and a table alias with the same name
+        "cte-and-table-alias-share-a-name",
+        "bigquery",
+        ADV_BQ,
+        "WITH z AS (SELECT b FROM d.other) SELECT s.a, z.s.b.c, "
+        "(SELECT z.b.c FROM z LIMIT 1) FROM d.t AS z",
+        {"t.s": [("a",), ("b", "c")], "other.b": [("c",)]},
+    ),
+    case(
+        "cte-and-table-alias-share-a-name-reversed",
+        "bigquery",
+        ADV_BQ,
+        "WITH z AS (SELECT b FROM d.other) "
+        "SELECT (SELECT z.b.c FROM z LIMIT 1), z.s.b.c FROM d.t AS z",
+        {"t.s": [("b", "c")], "other.b": [("c",)]},
+    ),
+    case(  # a derived table and a table alias with the same name
+        "derived-table-and-table-alias-share-a-name",
+        "bigquery",
+        ADV_BQ,
+        "SELECT z.s.b.c, (SELECT z.b.c FROM (SELECT b FROM d.other) AS z LIMIT 1) FROM d.t AS z",
+        {"t.s": [("b", "c")], "other.b": [("c",)]},
+    ),
+    case(
+        "derived-table-and-table-alias-in-one-from",
+        "bigquery",
+        ADV_BQ,
+        "SELECT z.s.b.c FROM d.t AS z, (SELECT b FROM d.other) AS z2",
+        {"t.s": [("b", "c")]},
+    ),
+    case(  # an UNNEST alias that is the name of a struct column, in another scope
+        "unnest-alias-and-column-name-in-different-scopes",
+        "bigquery",
+        ADV_BQ,
+        "SELECT s.a, (SELECT s.qty FROM UNNEST(items) AS s LIMIT 1) FROM d.t",
+        {"t.s": [("a",)], "t.items": [(ELEMENT, "qty")]},
+    ),
+    case(
+        "unnest-alias-and-column-name-in-different-scopes-reversed",
+        "bigquery",
+        ADV_BQ,
+        "SELECT (SELECT s.qty FROM UNNEST(items) AS s LIMIT 1), s.b.c FROM d.t",
+        {"t.s": [("b", "c")], "t.items": [(ELEMENT, "qty")]},
+    ),
+    case(  # DISTINCT in a CTE compares the whole projected value
+        "distinct-in-a-cte-reads-the-whole-value",
+        "bigquery",
+        ADV_BQ,
+        "WITH x AS (SELECT DISTINCT s FROM d.t) SELECT s.a FROM x",
+        {"t.s": S_LEAVES},
+    ),
+    case(
+        "distinct-in-a-derived-table-reads-the-whole-value",
+        "bigquery",
+        ADV_BQ,
+        "SELECT y.s.a FROM (SELECT DISTINCT s FROM d.t) AS y",
+        {"t.s": S_LEAVES},
+    ),
+    case(  # the outer query never reads the field that DISTINCT removes duplicates on
+        "distinct-field-nothing-reads-it-outside",
+        "bigquery",
+        ADV_BQ,
+        "WITH x AS (SELECT DISTINCT s.a FROM d.t) SELECT COUNT(*) FROM x",
+        {"t.s": [("a",)]},
+    ),
+    case(
+        "unfollowable-field-of-an-unnest-alias",
+        "bigquery",
+        ADV_BQ,
+        "SELECT i.nope FROM d.t, UNNEST(items) AS i",
+        {"t.items": ITEM_LEAVES},
+        native=False,  # there is no field nope
+    ),
+    case(
+        "unfollowable-field-of-a-cte-column",
+        "bigquery",
+        ADV_BQ,
+        "WITH x AS (SELECT s FROM d.t) SELECT x.s.nope FROM x",
+        {"t.s": S_LEAVES},
+        native=False,  # there is no field nope
     ),
 ]
 
@@ -506,3 +670,34 @@ def test_a_narrowing_that_is_safe_is_kept_beside_the_adversarial_cases() -> None
     assert describe(scopes["t.items"]) == ["(column) (array only)", "[*].qty"]
     scopes = read_scopes("bigquery", ADV_BQ, "SELECT i.qty FROM d.t, UNNEST(items) AS i")
     assert "t.labels" not in scopes and not in_scope((ELEMENT, "sku"), scopes["t.items"])
+
+
+def test_an_unaliased_unnest_that_reads_no_field_stays_array_only() -> None:
+    """``COUNT(*)`` over ``UNNEST(items)`` reads the array, not its elements; ``qty`` reads one."""
+    count = read_scopes("bigquery", ADV_BQ, "SELECT COUNT(*) FROM d.t, UNNEST(items)")
+    assert describe(count["t.items"]) == ["(column) (array only)"]
+    field = read_scopes("bigquery", ADV_BQ, "SELECT qty FROM d.t, UNNEST(items)")
+    assert describe(field["t.items"]) == ["(column) (array only)", "[*].qty"]
+    assert not in_scope((ELEMENT, "sku"), field["t.items"])
+
+
+def test_a_projection_without_distinct_stays_a_pass_through_and_narrow() -> None:
+    plain = read_scopes("bigquery", ADV_BQ, "WITH x AS (SELECT s FROM d.t) SELECT s.a FROM x")
+    assert describe(plain["t.s"]) == [".a"]
+    distinct = read_scopes(
+        "bigquery", ADV_BQ, "WITH x AS (SELECT DISTINCT s FROM d.t) SELECT s.a FROM x"
+    )
+    assert describe(distinct["t.s"]) == ["*"]
+
+
+def test_two_readings_of_a_name_keep_the_narrow_scope_of_each() -> None:
+    """A name that is a CTE here and a table alias there is both: each reading is followed to the
+    field it names, and a reading that has no such field is dropped, not widened."""
+    scopes = read_scopes(
+        "bigquery",
+        ADV_BQ,
+        "WITH z AS (SELECT b FROM d.other) SELECT s.a, z.s.b.c, (SELECT z.b.c FROM z LIMIT 1) "
+        "FROM d.t AS z",
+    )
+    assert describe(scopes["t.s"]) == [".a", ".b.c"]
+    assert describe(scopes["other.b"]) == [".c"]

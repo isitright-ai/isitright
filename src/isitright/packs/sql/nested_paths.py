@@ -9,8 +9,9 @@ A path is a tuple of steps: a struct field name, ``[]`` for the elements of an a
 ``*`` meaning "this node and everything below it". ``("[]", "qty", "*")`` is the ``qty`` field of
 every element; ``("*",)`` is the whole column, which is also what every reference that cannot be
 resolved gets (a star projection, a map, a value passed on whole to a function, an alias that is
-not understood). Falling back to the whole column never loses a counterexample: it only gives up
-the narrowing, which is the 0.7 behaviour.
+not understood). Falling back to the whole column never excludes a path the query reads: it only
+gives up the narrowing, which is the 0.7 behaviour. A wider scope can still change the order of the
+search and so spend a finite budget differently.
 
 Resolved: dot access (``t.s.a``), array subscripts (``items[OFFSET(0)].qty``), ``UNNEST`` aliases
 in ``FROM``, ``CROSS JOIN`` and ``LEFT JOIN`` (BigQuery ``AS i``; Presto and Trino ``AS u(a, b)``,
@@ -18,11 +19,14 @@ the columns of a row element in order), an ``UNNEST`` of an alias (arrays inside
 columns that a CTE or a derived table passes through unchanged (``WITH x AS (SELECT items ...)``).
 
 A table, alias, CTE or derived table used as a value (``TO_JSON_STRING(t)``), the elements
-compared in ``x IN UNNEST(a)``, and a CTE column list that renames a projection are followed too,
-or read whole. A name can stand for several tables (an alias in a subquery that is also a table in
-the outer query): it stands for every one of them. A column that a domain constraint names is read
-whole whatever the queries read (``constrained_columns``), because an unread field left NULL can
-leave no valid world.
+compared in ``x IN UNNEST(a)``, the fields that an ``UNNEST`` without an alias exposes
+(``SELECT qty FROM t, UNNEST(items)``), a CTE column list that renames a projection, and a
+projection under ``DISTINCT`` (a read of the whole value) are followed too, or read whole.
+
+A name can stand for several things (an alias in a subquery that is also a table, a CTE or a column
+in the outer query; the scopes are not tracked): every reading that fits the rest of the chain is
+followed. A column that a domain constraint names is read whole whatever the queries read
+(``constrained_columns``), because an unread field left NULL can leave no valid world.
 """
 
 from __future__ import annotations
@@ -165,32 +169,39 @@ class _Resolver:
         return []
 
     def _from_parts(self, parts: list[str]) -> list[_Base] | None:
+        """The bases a dotted name can point at. A name can mean several things in one query (a CTE
+        and a table alias called ``z``, an UNNEST alias and a column called ``s``, in different
+        scopes), and the scopes are not tracked: every reading that fits the rest of the chain is
+        followed, and a reading that has no such field is dropped. When none fits, None."""
         head, rest = parts[0], parts[1:]
-        bases: list[_Base] = []
         if not rest and (head in self.relations or head in self.tables):
             return self._row_value(head)
+        readings: list[tuple[list[_Base], list[str]]] = []
         if head in self.relations and rest and rest[0] in self.relations[head]:
-            bases, rest = list(self.relations[head][rest[0]]), rest[1:]
-        elif head in self.relations and rest:
-            return []  # a plain column of a CTE or of an UNNEST relation
-        elif head in self.aliases:
-            bases = list(self.aliases[head])
-        elif head in self.tables and rest:
+            readings.append((list(self.relations[head][rest[0]]), rest[1:]))
+        if head in self.aliases:
+            readings.append((list(self.aliases[head]), rest))
+        if head in self.tables and rest:
             named = [(t, rest[0]) for t in self.tables[head] if (t, rest[0]) in self.types]
-            if not named:
-                return []
-            bases, rest = [_Base(c, ()) for c in named], rest[1:]
-        else:
-            named = [c for c in self.types if c[1] == head]
-            if not named:
-                return []
-            bases = [_Base(c, ()) for c in named]
-        for name in rest:
-            stepped = [self.step(b, name) for b in bases]
-            if any(s is None for s in stepped):
-                return None
-            bases = [s for s in stepped if s is not None]
-        return bases
+            if named:
+                readings.append(([_Base(c, ()) for c in named], rest[1:]))
+        columns = [c for c in self.types if c[1] == head]
+        if columns:
+            readings.append(([_Base(c, ()) for c in columns], rest))
+        if not readings:
+            return []
+        reached: list[_Base] = []
+        for bases, names in readings:
+            for name in names:
+                stepped = [self.step(b, name) for b in bases]
+                if any(s is None for s in stepped):
+                    bases = []
+                    break
+                bases = [s for s in stepped if s is not None]
+            for base in bases:
+                if base not in reached:
+                    reached.append(base)
+        return reached or None
 
     def _row_value(self, name: str) -> list[_Base]:
         """A table, alias, CTE or derived-table name used as a value is its whole row: every nested
@@ -200,6 +211,7 @@ class _Resolver:
             bases.extend(_Base(c, ()) for c in self.types if c[0] == table)
         for column_bases in self.relations.get(name, {}).values():
             bases.extend(column_bases)
+        bases.extend(self.aliases.get(name, []))
         return bases
 
     # --- the passes -----------------------------------------------------------------------------
@@ -240,15 +252,14 @@ class _Resolver:
             if p is not None
         ] + [column.name]
         head = parts[0]
-        if head in self.aliases:
-            for base in self.aliases[head]:
+        for base in self.aliases.get(head, []):
+            self.found[base.column].add(WHOLE)
+        if len(parts) > 1:
+            for base in self.relations.get(head, {}).get(parts[1], []):
                 self.found[base.column].add(WHOLE)
-            return
-        if head in self.tables and len(parts) > 1:
-            for table in self.tables[head]:
+            for table in self.tables.get(head, []):
                 if (table, parts[1]) in self.types:
                     self.found[(table, parts[1])].add(WHOLE)
-            return
         for key in self.types:
             if key[1] == head:
                 self.found[key].add(WHOLE)
@@ -277,6 +288,9 @@ class _Resolver:
                 if not isinstance(unnest.parent, exp.From | exp.Join):
                     for element in elements:  # x IN UNNEST(a): the elements are compared
                         self.found[element.column].add((*element.path, ALL))
+                else:
+                    for element in elements:  # FROM t, UNNEST(items): qty names a field
+                        self._expose_fields(element)
                 continue
             columns = [c.name for c in alias.columns]
             if not alias.name and len(columns) == 1:  # BigQuery: AS i names the element
@@ -285,6 +299,13 @@ class _Resolver:
                 self._row_columns(alias.name, columns, elements)
             elif alias.name:
                 self._alias(alias.name, elements)
+
+    def _expose_fields(self, element: _Base) -> None:
+        """BigQuery names the fields of a struct element with no alias: ``qty``, not ``i.qty``."""
+        node = self.node_at(element)
+        if node is not None and node.kind == "STRUCT":
+            for name, _, _ in node.fields:
+                self._alias(name, [_Base(element.column, (*element.path, name))])
 
     def _row_columns(self, relation: str, columns: list[str], elements: list[_Base]) -> None:
         for base in elements:
@@ -318,6 +339,8 @@ class _Resolver:
             owner = select.parent
             if not isinstance(owner, exp.CTE | exp.Subquery) or not owner.alias:
                 continue
+            if select.args.get("distinct"):
+                continue  # duplicates are removed on the whole projected value: a read, not a pass
             listed = owner.args.get("alias")
             names = [c.name for c in listed.columns] if isinstance(listed, exp.TableAlias) else []
             if names and len(names) != len(select.expressions):

@@ -105,17 +105,23 @@ error that names it. The values and the original texts are recorded in
   (arrays inside arrays), and columns a CTE or a derived table passes through, with or without a
   column list. Anything else reads the **whole column**: a `SELECT *`, a map subscript, a value
   passed whole to a function (`ARRAY_LENGTH(items)`), a table, alias, CTE or derived table used as
-  a value (`TO_JSON_STRING(t)`), the elements compared in `x IN UNNEST(labels)`, lambdas, and any
-  chain that cannot be followed. A name that is an alias in one subquery and a table in another
-  stands for every table it can mean. The fallback only gives up the narrowing; it never loses a
-  counterexample.
+  a value (`TO_JSON_STRING(t)`), the elements compared in `x IN UNNEST(labels)`, a projection under
+  `DISTINCT` in a CTE or derived table, lambdas, and any chain that cannot be followed. An `UNNEST`
+  without an alias exposes its struct fields by name (`SELECT qty FROM t, UNNEST(items)`), which
+  are followed; `COUNT(*)` over it reads only the array. A name that is an alias in one subquery
+  and a table, a CTE or a column in another stands for every one of them (the scopes are not
+  tracked), and the readings that do not fit the rest of the chain are dropped. The fallback
+  never excludes a path the query reads; it gives up the narrowing, and a wider scope can change
+  the order of the search and so spend a finite budget differently.
 - **A constraint keeps its column whole.** A column that your domain-constraints document names
   (as a property, in `required` or `dependentRequired`, behind a `$ref` or `allOf`) is generated
   and mutated whole even if no query reads the field the constraint needs; otherwise that field
   would be NULL and no valid world could be built. A document that constrains properties by
   pattern or name cannot be read, and neither can a custom validator, so every nested column a
   query reads stays whole. The report shows these columns as `*`. A constraint on a nested column
-  that no query reads is not generated: the column is NULL where it may be.
+  that no query reads is not generated: the column is NULL where it may be, and if the constraint
+  needs a value there, no valid world exists and the audit is inconclusive. That holds for both
+  scopes.
 - **`--nested-scope column`** (or `CheckConfig(nested_scope="column")`) restores the 0.7 behavior.
   The report records which scope ran and the paths per column in `extensions.sql.nested_scope`
   (`[*].qty` is a field of every element; `(column) (array only)` is an array iterated without
