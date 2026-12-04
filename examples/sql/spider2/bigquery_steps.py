@@ -800,6 +800,9 @@ def confirm(host: Any, results_dir: Path, demo: Path = HERE) -> dict[str, Any]:
             ordering = OrderingPolicy.UNORDERED if task["ignore_order"] else OrderingPolicy.ORDERED
             variants = run_demo.reference_column_variants(task["condition_cols"])
             recorded = summary[label].get("finding") or {}
+            # the scope the finding was generated under; a record from before the field existed was
+            # made with column scoping
+            nested_scope = summary["settings"].get("nested_scope", "column")
             # the benchmark verdict came from one variant's audit: confirm that variant's finding
             found_by = summary[label].get("found_by_index", 0) if label == "benchmark" else None
             config = (
@@ -810,9 +813,13 @@ def confirm(host: Any, results_dir: Path, demo: Path = HERE) -> dict[str, Any]:
                     ordering_policy=ordering,
                     reference_columns=variants[found_by or 0],
                     wall_time_seconds=summary["settings"]["wall_time_cap_seconds"],
+                    nested_scope=nested_scope,
                 )
                 if label == "benchmark"
-                else CheckConfig(wall_time_seconds=summary["settings"]["wall_time_cap_seconds"])
+                else CheckConfig(
+                    wall_time_seconds=summary["settings"]["wall_time_cap_seconds"],
+                    nested_scope=nested_scope,
+                )
             )
             constraints_path = demo / "constraints" / f"{task['id']}.yaml"
             report = check(

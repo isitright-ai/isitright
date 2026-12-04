@@ -97,7 +97,13 @@ from isitright.packs.sql.models import (
 )
 from isitright.packs.sql.native import InlineHost, NativeHostError
 from isitright.packs.sql.nested import NestedEdit, nested_hints, nested_trees, shrink_nested
-from isitright.packs.sql.nested_paths import WHOLE, NestedPath, describe, nested_paths
+from isitright.packs.sql.nested_paths import (
+    WHOLE,
+    NestedPath,
+    constrained_columns,
+    describe,
+    nested_paths,
+)
 from isitright.packs.sql.postgres_ddl import (
     Schema,
     _validate_domain_schema,
@@ -489,6 +495,15 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     [reference_statement.expression, candidate_statement.expression], p.model.db
                 )
                 nested_refs |= set(scopes)
+                # A constraint needs its fields generated whether or not a query reads them, and a
+                # validator cannot be read at all: both keep the whole column.
+                needed = (
+                    set(nested_refs)
+                    if p.validator is not None
+                    else constrained_columns(p.domain_schema, nested_refs)
+                )
+                for column in needed:
+                    scopes[column] = frozenset({WHOLE})
             if nested_refs:
                 self._nested_scope = {
                     "mode": config.nested_scope,

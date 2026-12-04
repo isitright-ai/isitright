@@ -591,3 +591,50 @@ def test_confirm_checks_the_variant_that_produced_the_finding_and_its_world(
     (row,) = unknown["confirmations"]
     assert row["verified_on"] == "NATIVE_INLINE" and row["same_world_as_recorded"] is None
     assert row["confirms_recorded_finding"] is False and unknown["verified"] == 0
+
+
+@pytest.mark.parametrize(
+    ("recorded", "expected"),
+    [
+        ({"nested_scope": "column"}, "column"),
+        ({"nested_scope": "path"}, "path"),
+        ({}, "column"),  # a record from before the field existed was made with column scoping
+    ],
+    ids=["column", "path", "absent"],
+)
+def test_confirm_reruns_with_the_nested_scope_the_run_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: dict[str, str], expected: str
+) -> None:
+    """The finding to confirm was generated under one scope; a rerun under the other can build
+    another world, so confirm takes the recorded scope, for the benchmark and the strict audit."""
+    import isitright.packs.sql as sql_pack
+
+    demo = _mini_demo(tmp_path)
+    real = sql_pack.check
+    seen: list[Any] = []
+
+    def spy(**kwargs: Any) -> Any:
+        seen.append(kwargs["config"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(sql_pack, "check", spy)
+    results = tmp_path / "results"
+    results.mkdir()
+    (results / "t1.json").write_text(
+        json.dumps(
+            {
+                "id": "t1",
+                "settings": {"wall_time_cap_seconds": 60, **recorded},
+                "benchmark": {"status": "COUNTEREXAMPLE_FOUND"},
+                "strict": {"status": "COUNTEREXAMPLE_FOUND"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def run(sql: str) -> tuple[list[str], list[list[Any]]]:
+        return ["id", "tag"], ([[10, None]] if "LEFT JOIN" in sql else [])
+
+    steps.confirm(ConnectionHost(run=run), results, demo=demo)
+    assert len(seen) == 2  # the benchmark audit and the strict audit
+    assert [c.nested_scope for c in seen] == [expected, expected]

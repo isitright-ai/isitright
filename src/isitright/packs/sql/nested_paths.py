@@ -9,13 +9,25 @@ A path is a tuple of steps: a struct field name, ``[]`` for the elements of an a
 ``*`` meaning "this node and everything below it". ``("[]", "qty", "*")`` is the ``qty`` field of
 every element; ``("*",)`` is the whole column, which is also what every reference that cannot be
 resolved gets (a star projection, a map, a value passed on whole to a function, an alias that is
-not understood). Falling back to the whole column never loses a counterexample: it only gives up
-the narrowing, which is the 0.7 behaviour.
+not understood). Falling back to the whole column never excludes a path the query reads: it only
+gives up the narrowing, which is the 0.7 behaviour. A wider scope can still change the order of the
+search and so spend a finite budget differently.
 
 Resolved: dot access (``t.s.a``), array subscripts (``items[OFFSET(0)].qty``), ``UNNEST`` aliases
 in ``FROM``, ``CROSS JOIN`` and ``LEFT JOIN`` (BigQuery ``AS i``; Presto and Trino ``AS u(a, b)``,
 the columns of a row element in order), an ``UNNEST`` of an alias (arrays inside arrays), and
 columns that a CTE or a derived table passes through unchanged (``WITH x AS (SELECT items ...)``).
+
+A table, alias, CTE or derived table used as a value (``TO_JSON_STRING(t)``), the elements
+compared in ``x IN UNNEST(a)``, the fields that a BigQuery ``UNNEST`` exposes by name, with or
+without an alias (``SELECT qty FROM t, UNNEST(items) AS i``), a CTE column list that renames a
+projection, and a projection under ``DISTINCT`` or named by position in ``GROUP BY`` or
+``ORDER BY`` (a read of the whole value) are followed too, or read whole.
+
+A name can stand for several things (an alias in a subquery that is also a table, a CTE or a column
+in the outer query; the scopes are not tracked): every reading that fits the rest of the chain is
+followed. A column that a domain constraint names is read whole whatever the queries read
+(``constrained_columns``), because an unread field left NULL can leave no valid world.
 """
 
 from __future__ import annotations
@@ -78,11 +90,15 @@ class _Resolver:
     def __init__(self, tree: exp.Query, db: DatabaseSchema, types: dict[Column, TypeNode]) -> None:
         self.tree = tree
         self.types = types
-        self.tables: dict[str, str] = {}
+        self.tables: dict[str, list[str]] = defaultdict(list)
+        """A table name or alias to every table it can mean in this query: an alias in one
+        subquery can be the name of another table in the outer query, so a name is not one table."""
+        known = {t.name for t in db.tables}
         for table in tree.find_all(exp.Table):
-            if table.name in {t.name for t in db.tables}:
-                self.tables[table.alias_or_name] = table.name
-                self.tables[table.name] = table.name
+            if table.name in known:
+                for name in (table.alias_or_name, table.name):
+                    if table.name not in self.tables[name]:
+                        self.tables[name].append(table.name)
         self.aliases: dict[str, list[_Base]] = defaultdict(list)
         """An unqualified name (an UNNEST alias, a CTE or derived-table output) to its bases."""
         self.relations: dict[str, dict[str, list[_Base]]] = defaultdict(dict)
@@ -154,29 +170,47 @@ class _Resolver:
         return []
 
     def _from_parts(self, parts: list[str]) -> list[_Base] | None:
+        """The bases a dotted name can point at. A name can mean several things in one query (a CTE
+        and a table alias called ``z``, an UNNEST alias and a column called ``s``, in different
+        scopes), and the scopes are not tracked: every reading that fits the rest of the chain is
+        followed, and a base that has no such field is dropped, alone. When none fits, None."""
         head, rest = parts[0], parts[1:]
-        bases: list[_Base] = []
+        if not rest and (head in self.relations or head in self.tables):
+            return self._row_value(head)
+        readings: list[tuple[list[_Base], list[str]]] = []
         if head in self.relations and rest and rest[0] in self.relations[head]:
-            bases, rest = list(self.relations[head][rest[0]]), rest[1:]
-        elif head in self.relations and rest:
-            return []  # a plain column of a CTE or of an UNNEST relation
-        elif head in self.aliases:
-            bases = list(self.aliases[head])
-        elif head in self.tables and rest:
-            column = (self.tables[head], rest[0])
-            if column not in self.types:
-                return []
-            bases, rest = [_Base(column, ())], rest[1:]
-        else:
-            named = [c for c in self.types if c[1] == head]
-            if not named:
-                return []
-            bases = [_Base(c, ()) for c in named]
-        for name in rest:
-            stepped = [self.step(b, name) for b in bases]
-            if any(s is None for s in stepped):
-                return None
-            bases = [s for s in stepped if s is not None]
+            readings.append((list(self.relations[head][rest[0]]), rest[1:]))
+        if head in self.aliases:
+            readings.append((list(self.aliases[head]), rest))
+        if head in self.tables and rest:
+            named = [(t, rest[0]) for t in self.tables[head] if (t, rest[0]) in self.types]
+            if named:
+                readings.append(([_Base(c, ()) for c in named], rest[1:]))
+        columns = [c for c in self.types if c[1] == head]
+        if columns:
+            readings.append(([_Base(c, ()) for c in columns], rest))
+        if not readings:
+            return []
+        reached: list[_Base] = []
+        for bases, names in readings:
+            for name in names:
+                bases = [s for b in bases if (s := self.step(b, name)) is not None]
+                if not bases:
+                    break
+            for base in bases:
+                if base not in reached:
+                    reached.append(base)
+        return reached or None
+
+    def _row_value(self, name: str) -> list[_Base]:
+        """A table, alias, CTE or derived-table name used as a value is its whole row: every nested
+        column behind it, read whole. A column of the same name is read too."""
+        bases = [_Base(c, ()) for c in self.types if c[1] == name]
+        for table in self.tables.get(name, []):
+            bases.extend(_Base(c, ()) for c in self.types if c[0] == table)
+        for column_bases in self.relations.get(name, {}).values():
+            bases.extend(column_bases)
+        bases.extend(self.aliases.get(name, []))
         return bases
 
     # --- the passes -----------------------------------------------------------------------------
@@ -217,15 +251,14 @@ class _Resolver:
             if p is not None
         ] + [column.name]
         head = parts[0]
-        if head in self.aliases:
-            for base in self.aliases[head]:
+        for base in self.aliases.get(head, []):
+            self.found[base.column].add(WHOLE)
+        if len(parts) > 1:
+            for base in self.relations.get(head, {}).get(parts[1], []):
                 self.found[base.column].add(WHOLE)
-            return
-        if head in self.tables and len(parts) > 1:
-            column_key = (self.tables[head], parts[1])
-            if column_key in self.types:
-                self.found[column_key].add(WHOLE)
-            return
+            for table in self.tables.get(head, []):
+                if (table, parts[1]) in self.types:
+                    self.found[(table, parts[1])].add(WHOLE)
         for key in self.types:
             if key[1] == head:
                 self.found[key].add(WHOLE)
@@ -251,14 +284,29 @@ class _Resolver:
             elements = [_Base(b.column, (*b.path, ELEMENT)) for b in arrays]
             alias = unnest.args.get("alias")
             if not isinstance(alias, exp.TableAlias):
+                if not isinstance(unnest.parent, exp.From | exp.Join):
+                    for element in elements:  # x IN UNNEST(a): the elements are compared
+                        self.found[element.column].add((*element.path, ALL))
+                else:
+                    for element in elements:  # FROM t, UNNEST(items): qty names a field
+                        self._expose_fields(element)
                 continue
             columns = [c.name for c in alias.columns]
             if not alias.name and len(columns) == 1:  # BigQuery: AS i names the element
                 self._alias(columns[0], elements)
+                for element in elements:  # and its fields stay visible: qty as well as i.qty
+                    self._expose_fields(element)
             elif columns:  # Presto and Trino: AS u(a, b), a row's fields or the element
                 self._row_columns(alias.name, columns, elements)
             elif alias.name:
                 self._alias(alias.name, elements)
+
+    def _expose_fields(self, element: _Base) -> None:
+        """BigQuery names the fields of a struct element with no alias: ``qty``, not ``i.qty``."""
+        node = self.node_at(element)
+        if node is not None and node.kind == "STRUCT":
+            for name, _, _ in node.fields:
+                self._alias(name, [_Base(element.column, (*element.path, name))])
 
     def _row_columns(self, relation: str, columns: list[str], elements: list[_Base]) -> None:
         for base in elements:
@@ -292,18 +340,43 @@ class _Resolver:
             owner = select.parent
             if not isinstance(owner, exp.CTE | exp.Subquery) or not owner.alias:
                 continue
-            for projection in select.expressions:
+            if select.args.get("distinct"):
+                continue  # duplicates are removed on the whole projected value: a read, not a pass
+            by_position = self._positional(select)
+            listed = owner.args.get("alias")
+            names = [c.name for c in listed.columns] if isinstance(listed, exp.TableAlias) else []
+            if names and len(names) != len(select.expressions):
+                continue  # not understood: the projections stay reads of the whole chain
+            for position, projection in enumerate(select.expressions):
                 inner = projection.this if isinstance(projection, exp.Alias) else projection
                 if not isinstance(inner, exp.Column | exp.Dot | exp.Bracket):
                     continue
+                if by_position is None or position in by_position:
+                    continue  # grouped or ordered by position: its whole value is read
                 bases = self.resolve(inner)
                 if not bases:
                     continue
                 self.passed.add(id(inner))
-                name = projection.alias_or_name
+                name = names[position] if names else projection.alias_or_name
                 self._alias(name, bases)
                 known = self.relations[owner.alias].setdefault(name, [])
                 known.extend(b for b in bases if b not in known)
+
+    @staticmethod
+    def _positional(select: exp.Select) -> set[int] | None:
+        """The projections that GROUP BY or ORDER BY names by position (``GROUP BY 1``), counted
+        from 0; None when every projection might be (``GROUP BY ALL``)."""
+        group = select.args.get("group")
+        if group is not None and group.args.get("all"):
+            return None
+        out: set[int] = set()
+        for clause in (group, select.args.get("order")):
+            if clause is None:
+                continue
+            for number in clause.find_all(exp.Literal):
+                if not number.is_string and number.name.isdigit():
+                    out.add(int(number.name) - 1)
+        return out
 
     def _has_star(self) -> bool:
         for star in self.tree.find_all(exp.Star):
@@ -316,8 +389,60 @@ class _Resolver:
         )
 
     def _columns_of_tables(self) -> set[Column]:
-        read = set(self.tables.values())
+        read = {table for tables in self.tables.values() for table in tables}
         return {c for c in self.types if c[0] in read}
+
+
+# --- columns that a declared constraint depends on ---------------------------------------------
+
+_EXTRA_PROPERTIES = ("additionalProperties", "unevaluatedProperties")
+_UNREADABLE = ("patternProperties", "propertyNames")
+
+
+def constrained_columns(schema: dict[str, Any] | None, columns: Iterable[Column]) -> set[Column]:
+    """The nested ``columns`` that a JSON Schema of domain constraints names, anywhere in it: as a
+    property, in ``required`` or ``dependentRequired``, behind a ``$ref``, ``allOf`` or ``anyOf``.
+
+    A column a constraint needs must be generated, not left NULL because no query reads it, or no
+    valid world exists and the search finds nothing. Matching is by column name over the whole
+    document, so it can name too many columns (never too few). A schema that constrains properties
+    by pattern or name, or the values of every other property, cannot be read: every column is
+    named.
+    """
+    wanted = set(columns)
+    if not schema:
+        return set()
+    names: set[str] = set()
+    unreadable = False
+
+    def walk(node: Any) -> None:
+        nonlocal unreadable
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, dict):
+            return
+        for key, value in node.items():
+            if key in _UNREADABLE and isinstance(value, dict) and value:
+                unreadable = True
+            if key in _EXTRA_PROPERTIES and isinstance(value, dict):
+                unreadable = True
+            if key in ("properties", "dependentSchemas") and isinstance(value, dict):
+                names.update(str(name) for name in value)
+            if key == "required" and isinstance(value, list):
+                names.update(str(name) for name in value)
+            if key == "dependentRequired" and isinstance(value, dict):
+                names.update(str(name) for name in value)
+                for listed in value.values():
+                    if isinstance(listed, list):
+                        names.update(str(name) for name in listed)
+            walk(value)
+
+    walk(schema)
+    if unreadable:
+        return wanted
+    return {column for column in wanted if column[1] in names}
 
 
 # --- scope tests used by generation and the mutation family ------------------------------------

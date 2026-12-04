@@ -315,6 +315,37 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   `queries_with_results`, `queries_without_results`, `empty_results_agreed`, `not_replayed`,
   `queries_with_fewer_than_5_results`, `queries_with_duplicate_ids`, `denominators`.
 
+### Nested scope: unresolved references read the whole column (breaking: warehouse worlds)
+
+- **The default scope is `path`, and it changes what an audit generates.** A warehouse audit now
+  generates and mutates only the paths of a nested column that the queries read (`nested_scope="path"`,
+  added with 0.9). An existing audit can generate different worlds, spend a different number of
+  attempts and report different findings than under 0.8. `--nested-scope column` and
+  `CheckConfig(nested_scope="column")` keep the 0.7 and 0.8 behavior. Replaying a report or an eval
+  case reruns the recorded states and never regenerates a world, so an older artifact reproduces on
+  the world it recorded whatever the default.
+- **A reference the resolver cannot follow reads the whole column.** These cases read less than the
+  query reads and could drop the one world that shows a defect; each now reads the whole column or
+  the whole row it stands for, or the field it names. A table, a table alias, a CTE or a derived
+  table used as a value (`TO_JSON_STRING(t)`); a CTE or derived table with a column list
+  (`WITH x(q) AS (SELECT s ...)`); a name that is an alias in one subquery and a table, a CTE, an
+  UNNEST alias or a column in another, in any combination (every reading that fits is followed);
+  the elements of an array compared in `x IN UNNEST(labels)` and `x NOT IN UNNEST(labels)`; the
+  fields that a BigQuery `UNNEST` exposes by name, with or without an alias
+  (`SELECT qty FROM t, UNNEST(items) AS i`; `COUNT(*)` over it, and `i.qty`, still read what they
+  read); a projection under `DISTINCT` or named by position in `GROUP BY` or `ORDER BY` in a CTE or
+  derived table, which group or order on the whole value. Each column a name can mean is followed
+  on its own: one that lacks the next field is dropped, not the others.
+- **A column a constraint needs is generated whole.** A column that a domain-constraints document
+  names (as a property, in `required` or `dependentRequired`, behind a `$ref` or `allOf`) keeps its
+  whole column in scope, because leaving an unread field NULL can leave no valid world. A document
+  that constrains properties by pattern or name, or the values of every other property, names every
+  column. A custom validator cannot be read, so with one every nested column a query reads is scoped
+  whole. The report lists these columns as `*` in `extensions.sql.nested_scope.paths`.
+- **The Spider demo's `confirm` step reruns with the scope the run recorded** (`settings.nested_scope`,
+  for the benchmark and the strict audit), so it rebuilds the world of the finding it confirms. A
+  record from before the field existed was made with column scoping and is rerun with it.
+
 ### Fixes
 
 - **Data runner on Windows.** The runner sent its reply before it left the program's work directory, so a caller that deleted the directory at once could fail with `PermissionError: [WinError 32]` (seen as an intermittent failure of a live data audit). It now leaves the directory first.
