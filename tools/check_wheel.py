@@ -81,7 +81,7 @@ def changelog_version(text: str) -> str | None:
 
     None when there is no ``##`` heading, or the first one is anything else (``## Unreleased``).
     """
-    first = re.search(r"^## .*$", text, re.M)
+    first = re.search(r"^##(?:[ \t].*)?$", text, re.M)
     if first is None:
         return None
     match = re.fullmatch(r"## (\d+\.\d+\.\d+(?:\.dev\d+)?) - \S.*", first.group().rstrip())

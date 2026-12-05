@@ -190,6 +190,8 @@ def test_a_wheel_whose_code_disagrees_with_its_metadata_fails(tmp_path: Path, bu
     [
         "# Changelog\n\n## Unreleased\n\nPending.\n\n## 2.4.0.dev0 - Previous release\n",
         "# Changelog\n\n## 2.4.0.dev0\n\n## 2.3.1 - x\n",
+        "# Changelog\n\n##\tUnreleased\n\n## 2.4.0.dev0 - Previous release\n",
+        "# Changelog\n\n##\n\n## 2.4.0.dev0 - Previous release\n",
         "# Changelog\n\n## 2.4.0.dev0 Hardening\n",
         "# Changelog\n\n## Release 2.4.0.dev0 - Hardening\n",
     ],
