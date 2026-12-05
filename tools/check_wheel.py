@@ -77,8 +77,14 @@ def wheel_metadata_version(wheel: Path) -> str:
 
 
 def changelog_version(text: str) -> str | None:
-    """The release named by the first ``## X.Y.Z[.devN]`` heading, or None."""
-    match = re.search(r"^## (\d+\.\d+\.\d+(?:\.dev\d+)?)\b", text, re.M)
+    """The release named by the first ``##`` heading, which must read ``## X.Y.Z[.devN] - Title``.
+
+    None when there is no ``##`` heading, or the first one is anything else (``## Unreleased``).
+    """
+    first = re.search(r"^## .*$", text, re.M)
+    if first is None:
+        return None
+    match = re.fullmatch(r"## (\d+\.\d+\.\d+(?:\.dev\d+)?) - \S.*", first.group().rstrip())
     return match.group(1) if match else None
 
 
@@ -124,6 +130,17 @@ def installed_versions(wheel: Path) -> dict[str, str]:
         home = Path(folder) / "env"
         venv.EnvBuilder(system_site_packages=False, with_pip=True, clear=True).create(home)
         python = str(_venv_python(home))
+        # The wheel goes in first: pip must not see an isitright of the parent
+        # environment and skip the install.
+        subprocess.run(
+            [python, "-m", "pip", "install", "--no-deps", "--no-index", "--quiet", str(wheel)],
+            check=True,
+            env=env,
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
         own = subprocess.run(
             [python, "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
             env=env,
@@ -134,15 +151,6 @@ def installed_versions(wheel: Path) -> dict[str, str]:
         # The dependencies come from the interpreter that runs this script, after the venv's own.
         (Path(own) / "zz_dependencies.pth").write_text(
             sysconfig.get_paths()["purelib"] + "\n", encoding="utf-8"
-        )
-        subprocess.run(
-            [python, "-m", "pip", "install", "--no-deps", "--no-index", "--quiet", str(wheel)],
-            check=True,
-            env=env,
-            cwd=folder,
-            capture_output=True,
-            text=True,
-            timeout=600,
         )
 
         def run(*args: str) -> str:
@@ -174,6 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--expect", help="the intended version (default: src/isitright/__about__.py)"
     )
+    parser.add_argument(
+        "--changelog", type=Path, default=CHANGELOG, help="the changelog (default: CHANGELOG.md)"
+    )
     args = parser.parse_args(argv)
     wheels = (
         [args.dist] if args.dist.suffix == ".whl" else sorted(args.dist.glob("isitright-*.whl"))
@@ -183,9 +194,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     wheel = wheels[0]
     expected = intended_version(args.expect)
-    changelog = changelog_version(CHANGELOG.read_text(encoding="utf-8"))
-    problems = static_problems(wheel, expected=expected, changelog=changelog)
     print(f"intended version: {expected}")
+    try:
+        changelog = changelog_version(args.changelog.read_text(encoding="utf-8"))
+        problems = static_problems(wheel, expected=expected, changelog=changelog)
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        print(f"FAIL {wheel.name} cannot be read: {error}")
+        print("the wheel was not installed")
+        return 1
     if problems:
         for problem in problems:
             print(f"FAIL {problem}")
@@ -196,7 +212,11 @@ def main(argv: list[str] | None = None) -> int:
         "wheel METADATA": wheel_metadata_version(wheel),
         "CHANGELOG.md": changelog or "",
     }
-    values.update(installed_versions(wheel))
+    try:
+        values.update(installed_versions(wheel))
+    except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+        print(f"FAIL the wheel could not be installed and read: {error}")
+        return 1
     failed = False
     for place in PLACES:
         value = values[place]

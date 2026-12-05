@@ -183,3 +183,87 @@ def test_a_wheel_whose_code_disagrees_with_its_metadata_fails(tmp_path: Path, bu
     assert "FAIL isitright.__version__: 0.0.1" in result.stdout, result.stdout
     assert "FAIL isitright --version: 0.0.1" in result.stdout, result.stdout
     assert f"ok   installed metadata: {intended}" in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "# Changelog\n\n## Unreleased\n\nPending.\n\n## 2.4.0.dev0 - Previous release\n",
+        "# Changelog\n\n## 2.4.0.dev0\n\n## 2.3.1 - x\n",
+        "# Changelog\n\n## 2.4.0.dev0 Hardening\n",
+        "# Changelog\n\n## Release 2.4.0.dev0 - Hardening\n",
+    ],
+)
+def test_a_top_heading_that_is_not_a_release_heading_names_no_release(text: str) -> None:
+    """Only the first ``##`` heading counts, and it has to read ``## X.Y.Z[.devN] - Title``."""
+    assert _load().changelog_version(text) is None
+
+
+def test_a_file_that_is_not_a_wheel_fails_with_a_diagnostic_not_a_traceback(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "isitright-2.4.0-py3-none-any.whl").write_text("not a zip", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(TOOL), str(tmp_path), "--expect", "2.4.0"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "FAIL isitright-2.4.0-py3-none-any.whl cannot be read" in result.stdout
+    assert "Traceback" not in result.stderr
+
+
+def _tiny_wheel(directory: Path, version: str) -> Path:
+    """A complete ``isitright`` wheel with a console script, small enough to install in a second."""
+    wheel = directory / f"isitright-{version}-py3-none-any.whl"
+    info = f"isitright-{version}.dist-info"
+    files = {
+        "isitright/__init__.py": (
+            f'__version__ = "{version}"\n\n\ndef main() -> None:\n'
+            f'    print("isitright {version}")\n'
+        ),
+        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: isitright\nVersion: {version}\n",
+        f"{info}/WHEEL": (
+            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+        ),
+        f"{info}/entry_points.txt": "[console_scripts]\nisitright = isitright:main\n",
+        f"{info}/RECORD": "",
+    }
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+    return wheel
+
+
+def test_the_wheel_is_installed_even_when_the_parent_environment_has_the_same_version(
+    tmp_path: Path,
+) -> None:
+    """If pip could see the parent's copy it would skip the install, and the versions read would be
+    the parent's. The package imported afterwards has to be the one in the fresh environment."""
+    import venv
+
+    version = "2.4.0"
+    wheel = _tiny_wheel(tmp_path, version)
+    parent = tmp_path / "parent"
+    venv.EnvBuilder(with_pip=True, clear=True).create(parent)
+    scripts = parent / ("Scripts" if sys.platform == "win32" else "bin")
+    python = str(scripts / ("python.exe" if sys.platform == "win32" else "python"))
+    subprocess.run(
+        [python, "-m", "pip", "install", "--no-deps", "--no-index", "--quiet", str(wheel)],
+        check=True,
+        capture_output=True,
+        timeout=600,
+    )
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(f"# Changelog\n\n## {version} - Test\n", encoding="utf-8")
+    result = subprocess.run(
+        [python, str(TOOL), str(tmp_path), "--expect", version, "--changelog", str(changelog)],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        timeout=600,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.count("ok   ") == 6, result.stdout
