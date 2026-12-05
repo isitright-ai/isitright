@@ -20,6 +20,7 @@ def test_package_metadata_and_runtime_contract() -> None:
     assert "/src" in sdist_includes
     assert "/tests" in sdist_includes
     assert "/tools/release.py" in sdist_includes  # tests/test_release.py runs it
+    assert "/tools/check_wheel.py" in sdist_includes  # tests/test_check_wheel.py runs it
     assert all(not item.startswith("/.release-") for item in sdist_includes)
     assert isitright.__version__ == importlib.metadata.version("isitright")
     assert any(item.startswith("hypothesis") for item in project["dependencies"])

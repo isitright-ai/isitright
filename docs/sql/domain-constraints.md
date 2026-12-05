@@ -135,7 +135,9 @@ properties:
 ```
 
 A unique rule is a domain rule: it lifts a finding that needs duplicates out of the
-`STRUCTURAL` tier only when the rule holds in your data.
+`STRUCTURAL` tier only when the rule holds in your data. A rule that does not hold in your data
+hides a real bug: the search never builds the world that shows it, and nothing in the report says
+a finding was excluded.
 
 ## Check your rules
 
