@@ -139,8 +139,10 @@ No difference found in the states tested; this does not prove equivalence.
 ```
 
 The finding is gone because the rule rules out its world, not because the queries are equivalent.
-The rule here is invented for this page: **declare a rule only if it holds in your data**, because
-a wrong rule hides real findings.
+The rule here is invented for this page, and the example shows the danger of a wrong domain
+assumption as much as its use: if any customer in your data has two orders, the rule above hides a
+real bug, and the report says nothing is wrong. **Declare a rule only if it holds in your data**,
+because a wrong rule hides real findings.
 
 ## 6. Compare the way a benchmark does
 

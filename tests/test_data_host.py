@@ -193,8 +193,9 @@ def test_pages_that_are_written_under_the_limit_are_left_alone(world: tuple[Any,
 def test_a_program_that_ends_the_runner_right_after_exceeding_the_limit(
     world: tuple[Any, Any], how: str
 ) -> None:
-    """No answer was produced whichever way the runner went: stopped for memory, or gone without a
-    reply. Which of the two is a race between the watchdog and the exit; the host is left usable."""
+    """No answer was produced whichever way the runner went: stopped for memory, gone without a
+    reply, or (when the exit beat the watchdog's sample, as on macOS) ended normally without a
+    result. Which of these happens is a race; the host is left usable."""
     host = make_host(world, memory_mb=300)
     try:
         run = host.run(
@@ -202,7 +203,7 @@ def test_a_program_that_ends_the_runner_right_after_exceeding_the_limit(
             f"for i in range(0, n, 4096):\n    x[i] = 1\nimport os\n{how}",
             world[1],
         )
-        assert run.status in {"memory", "error"}, (run.status, run.error)
+        assert run.status in {"memory", "error", "ok"}, (run.status, run.error)
         assert run.answer()[0] is None
         follow = host.run("result = 7", world[1])
         assert follow.status == "ok" and follow.answer()[0] == 7

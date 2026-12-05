@@ -60,6 +60,14 @@ Screening is a heuristic ranking. It never removes a world from the report. A wo
 reached is listed as `NOT_RUN` with the reason, never as passing, and a `RIGHT_IF_UNCHANGED` world
 can still fail if the agent is not deterministic.
 
+Screening has not been shown to reduce live runs without losing genuine findings. Running fewer
+worlds always lowers the number of runs; the question is how many genuine findings the worlds it
+skipped held. The one earlier attempt, on data tasks, found that frozen findings did not transfer
+to a live agent that wrote new code on the new data. The comparison that would answer it (the same
+pool of worlds, model and budgets, with and without screening, counting runs, distinct confirmed
+findings, findings the screened run missed, money and time) needs real agent runs and has not been
+made, so treat the ranking as a heuristic that orders worlds, not as a saving.
+
 **Ranking** (`--ranking`). `diverse` (default) takes the best-screened world of every stratum (family
 chain, target chain, role) first, then the second best of every stratum, and so on. `screening` is
 strict class order, `coverage` orders by feature coverage, `random` is a seeded shuffle.
@@ -73,7 +81,9 @@ of the worlds ranked, so it grows with the universe: a fixed 30 is a long stretc
 and a short one among 6,000. The report states the number used. In a measurement on the shop
 scenario with a scripted agent whose findings are rare, the fixed 30 stopped after 288 of 6,000
 worlds and kept 5 of 21 distinct findings; 10% of the universe kept all 21 (and all 7 of a universe of
-600), at 4,789 worlds run. It is one scenario and two scripted agents; the cost is more runs. `0` turns
+600), at 4,789 worlds run. It is one scenario and two scripted agents; the cost is more runs. The 10% is a heuristic and is
+not established outside the shop: read such a table as run savings against the findings kept, never
+as a share that is right for every scenario. `0` turns
 a rule off (`--run-patience-share 0` restores the fixed number).
 
 !!! warning "Default changed in 0.9: a run can now use more paid agent runs"
@@ -85,7 +95,8 @@ a rule off (`--run-patience-share 0` restores the fixed number).
     agent run, and each is a paid model call if your agent calls a hosted model. The default keeps
     more of the distinct findings when findings are rare (measured on one scenario: 21 of 21
     instead of 5 of 21 at 6,000 worlds) and costs more to get them.
-    Whether 10% is right for your scenario is something to measure, not assume: see
+    The 10% is a heuristic, measured on one scenario and not established outside the shop.
+    Whether it is right for your scenario is something to measure, not assume: see
     [Tuning the run rule](#tuning-the-run-rule).
     **Set a spend limit on every real run** (`--max-money`, `--max-runs`) and `--max-worlds` to the
     number of worlds you are willing to pay for. `--run-patience-share 0` restores the old fixed
@@ -95,8 +106,10 @@ with the reason. That is not evidence of correctness.
 
 ## Tuning the run rule
 
-Whether 10% is right depends on your scenario, your agent and how rare its findings are. Measure it
-on your own scenario instead of trusting the default:
+Whether 10% is right depends on your scenario, your agent and how rare its findings are. The 10% is
+a heuristic: it was measured on one scenario (the shop) with two scripted agents and is not
+established outside the shop. Measure it on your own scenario instead of trusting the default, and
+read the table as run savings against the findings kept:
 
 1. **Make one run with both rules off** and a cap you are willing to pay for. It is the only run
    that costs anything: baseline runs plus (worlds run x `--trials`) agent runs.
