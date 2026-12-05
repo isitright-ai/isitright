@@ -95,6 +95,20 @@ def test_a_package_imported_from_outside_the_new_environment_is_refused(tmp_path
         check.require_import_from(str(ROOT / "src" / "isitright" / "__init__.py"), tmp_path)
 
 
+def test_a_folder_reached_through_a_link_is_the_same_environment(tmp_path: Path) -> None:
+    """On macOS the temporary folder is a link (``/var`` is ``/private/var``): the package is
+    imported from the resolved path, which is inside the environment all the same."""
+    real = tmp_path / "real"
+    (real / "env" / "site-packages" / "isitright").mkdir(parents=True)
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    inside = real / "env" / "site-packages" / "isitright" / "__init__.py"
+    _load().require_import_from(str(inside), link)
+
+
 def test_a_wheel_that_disagrees_with_the_intended_version_is_not_installed(tmp_path: Path) -> None:
     """Nothing is installed when the wheel already disagrees: the failure names the wheel."""
     wheel = _fake_wheel(tmp_path, "0.0.1")
@@ -237,6 +251,26 @@ def _tiny_wheel(directory: Path, version: str) -> Path:
         for name, text in files.items():
             archive.writestr(name, text)
     return wheel
+
+
+def test_a_wheel_given_by_a_relative_path_is_installed(tmp_path: Path) -> None:
+    """The install runs from another folder, so a relative ``dist`` must not be handed to pip as
+    it is (this is how CI calls the tool)."""
+    version = "2.4.0"
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    _tiny_wheel(dist, version)
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(f"# Changelog\n\n## {version} - Test\n", encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(TOOL), "dist", "--expect", version, "--changelog", str(changelog)],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        timeout=600,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.count("ok   ") == 6, result.stdout
 
 
 def test_the_wheel_is_installed_even_when_the_parent_environment_has_the_same_version(

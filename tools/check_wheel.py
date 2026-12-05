@@ -119,13 +119,14 @@ def _clean_environment() -> dict[str, str]:
 
 def require_import_from(origin: str, folder: Path) -> None:
     """Fail unless ``isitright`` was imported from inside ``folder``, the new environment."""
-    if folder not in Path(origin).parents:
+    if folder.resolve() not in Path(origin).resolve().parents:
         raise RuntimeError(f"isitright was imported from {origin}, not from the wheel")
 
 
 def installed_versions(wheel: Path) -> dict[str, str]:
     """Install ``wheel`` into a new environment and read the version three ways."""
     env = _clean_environment()
+    wheel = wheel.resolve()  # pip runs from another folder
     with tempfile.TemporaryDirectory(prefix="isitright-wheel-check-") as folder:
         home = Path(folder) / "env"
         venv.EnvBuilder(system_site_packages=False, with_pip=True, clear=True).create(home)
@@ -215,7 +216,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         values.update(installed_versions(wheel))
     except (RuntimeError, subprocess.SubprocessError, OSError) as error:
-        print(f"FAIL the wheel could not be installed and read: {error}")
+        detail = getattr(error, "stderr", None) or ""
+        print(f"FAIL the wheel could not be installed and read: {error} {detail}".rstrip())
         return 1
     failed = False
     for place in PLACES:
