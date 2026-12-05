@@ -90,7 +90,8 @@ carry the same. See [Evidence](../concepts/evidence.md) and the
 
 - **The default run rule scales with the universe (10% of the worlds ranked, floor 30), so it stops a
   search later than 0.8 did: more worlds, more agent runs, more spend.** Cap it with `--max-worlds`,
-  `--max-runs` and `--max-money`.
+  `--max-runs` and `--max-money`. The 10% is a heuristic, measured on one scenario and not
+  established outside the shop.
 - Screening costs nothing: it replays the baseline trace on each candidate world without the agent.
 - A world is first run `--trials` times (default 4). Only a world with a failed run among them goes on
   to the sequential test, whose pairs are new runs: a run of the world and a fresh baseline run, so a

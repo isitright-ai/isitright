@@ -389,6 +389,20 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   script can see, not a killed process or a power loss between the two replacements. Before, a
   failure on the second file left a new version over the old heading.
 
+### Documentation and the wheel check
+
+- **`tools/check_wheel.py` checks an installed wheel against the intended version.** It reads the
+  wheel's file name and `METADATA`, the top `CHANGELOG.md` heading, and, in a new virtual
+  environment that holds only the wheel, the installed distribution's metadata,
+  `isitright.__version__` and `isitright --version`, and fails if any differs from the intended
+  version (`src/isitright/__about__.py`, or `--expect`). CI runs it after `uv build`.
+- **Docs say what they cannot show.** The Presto family has four separate statements (emulated,
+  tested on Trino, PrestoDB connection implemented, PrestoDB fidelity not established). The 10%
+  stopping share is a heuristic measured on one scenario, not established outside the shop. Frozen
+  screening is not shown to reduce live runs without losing genuine findings. The data quick start
+  says the memory limit is approximate protection, not a guaranteed bound, and the BigQuery quick
+  start presents its uniqueness rule as a way a wrong domain assumption hides a real bug.
+
 ### Fixes
 
 - **Data runner on Windows.** The runner sent its reply before it left the program's work directory, so a caller that deleted the directory at once could fail with `PermissionError: [WinError 32]` (seen as an intermittent failure of a live data audit). It now leaves the directory first.

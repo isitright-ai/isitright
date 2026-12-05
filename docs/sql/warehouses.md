@@ -36,6 +36,17 @@ isitright sql check --dialect bigquery --schema schema.sql \
 
 A runnable offline example is in `examples/sql/bigquery/`.
 
+### What the Presto family claims rest on
+
+Four statements about Presto, Trino and PrestoDB are different, and none stands for another:
+
+| Level | Status |
+|---|---|
+| Presto-family SQL searched on DuckDB: emulated | Every `presto` and `trino` finding starts `EMULATED`. DuckDB's behavior is not Presto's. |
+| Native fidelity: tested on Trino | The Presto fixtures are confirmed on a local Trino 484 (2026-11-08); a fixture's `confirmed=True` says Trino, not PrestoDB. |
+| PrestoDB connection: implemented | `--confirm connection` reaches a PrestoDB through your function, and `examples/sql/prestodb/smoke.py` can record its answers; both are tested against a fake connection only. |
+| PrestoDB native fidelity: not established | No PrestoDB server has been run and no fixture states a difference between PrestoDB and Trino. A difference is recorded only after a real run. |
+
 ## Table definitions
 
 Give DDL for the tables your queries read: `CREATE TABLE` statements, in any order.

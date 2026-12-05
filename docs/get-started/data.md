@@ -56,8 +56,8 @@ orders:run-2: NOT_FOUND_WITHIN_BUDGET
 **What `--trust-code` means.** The recorded programs are code, and the audit runs them on your
 machine. Without the flag nothing runs. With it, each run goes to a separate process with a
 temporary directory, a scrubbed environment (no API keys), a timeout and an approximate memory
-limit (a watchdog that reads memory periodically: it stops a program that passes the limit, after
-the fact, and is not a hard cap), and an in-process hook that blocks network access, new processes
+limit (a watchdog reads memory periodically and stops a program only after it has passed the limit, so
+this is approximate protection, not a guaranteed upper bound on memory), and an in-process hook that blocks network access, new processes
 and writes outside that directory. **This is not a sandbox**: native extensions and `ctypes` get around the hook. Use the flag on programs you
 trust, or inside a container or VM without network access. See [Data analysis](../data.md).
 

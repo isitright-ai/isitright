@@ -88,6 +88,7 @@ include = [
   "/schemas",
   "/src",
   "/tests",
+  "/tools/check_wheel.py",
   "/tools/export_schemas.py",
   "/tools/release.py",
   "/CHANGELOG.md",

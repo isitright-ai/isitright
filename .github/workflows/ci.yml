@@ -53,6 +53,8 @@ jobs:
         continue-on-error: true
         run: uv run python tools/measure_memory.py --repeat 5
       - run: uv build
+      - name: The wheel installed in a fresh environment has the intended version everywhere
+        run: uv run python tools/check_wheel.py dist
       - name: Verify wheel imports without network
         if: runner.os == 'Linux'
         shell: bash
