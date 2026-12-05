@@ -60,18 +60,18 @@ def test_the_version_is_read_from_the_wheel_name_and_metadata(tmp_path: Path) ->
 def test_the_top_changelog_heading_gives_the_release_it_names() -> None:
     check = _load()
     assert check.changelog_version(
-        "# Changelog\n\n## 0.9.0.dev0 - Hardening\n\n## 0.8.1 - x\n"
-    ) == ("0.9.0.dev0")
+        "# Changelog\n\n## 2.4.0.dev0 - Hardening\n\n## 2.3.1 - x\n"
+    ) == ("2.4.0.dev0")
     assert check.changelog_version("# Changelog\n\nno heading\n") is None
 
 
 @pytest.mark.parametrize(
     ("name", "metadata", "changelog", "expected_in_problem"),
     [
-        ("0.9.0", "0.9.0", "0.9.0", None),
-        ("0.9.0", "0.9.1", "0.9.0", "METADATA"),
-        ("0.9.1", "0.9.0", "0.9.0", "file name"),
-        ("0.9.0", "0.9.0", "0.8.1", "CHANGELOG.md"),
+        ("2.4.0", "2.4.0", "2.4.0", None),
+        ("2.4.0", "2.4.1", "2.4.0", "METADATA"),
+        ("2.4.1", "2.4.0", "2.4.0", "file name"),
+        ("2.4.0", "2.4.0", "2.3.1", "CHANGELOG.md"),
     ],
 )
 def test_static_disagreements_are_named(
@@ -79,7 +79,7 @@ def test_static_disagreements_are_named(
 ) -> None:
     check = _load()
     wheel = _fake_wheel(tmp_path, name, metadata_version=metadata)
-    problems = check.static_problems(wheel, expected="0.9.0", changelog=changelog)
+    problems = check.static_problems(wheel, expected="2.4.0", changelog=changelog)
     if expected_in_problem is None:
         assert problems == []
     else:

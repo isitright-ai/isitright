@@ -1,7 +1,7 @@
 """Check that a built wheel, installed into a fresh environment, has the intended version.
 
     python tools/check_wheel.py dist                  # intended: src/isitright/__about__.py
-    python tools/check_wheel.py dist --expect 0.9.0   # intended: given (a release tag, say)
+    python tools/check_wheel.py dist --expect 2.4.0   # intended: given (a release tag, say)
 
 The version is read in six places, and all of them have to equal the intended one:
 
