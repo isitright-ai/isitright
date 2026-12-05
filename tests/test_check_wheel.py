@@ -180,5 +180,6 @@ def test_a_wheel_whose_code_disagrees_with_its_metadata_fails(tmp_path: Path, bu
             target.writestr(item, data)
     result = _run(tampered_dir)
     assert result.returncode == 1, (result.stdout, result.stderr)
-    assert "isitright.__version__" in result.stdout and "0.0.1" in result.stdout
-    assert "isitright --version" in result.stdout
+    assert "FAIL isitright.__version__: 0.0.1" in result.stdout, result.stdout
+    assert "FAIL isitright --version: 0.0.1" in result.stdout, result.stdout
+    assert f"ok   installed metadata: {intended}" in result.stdout, result.stdout
