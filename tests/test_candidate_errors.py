@@ -16,6 +16,8 @@ pytest.importorskip("duckdb")
 from isitright.core.evidence import DivergenceStatus
 from isitright.packs.sql import BigQueryHost, check
 from isitright.packs.sql.comparison import compare_results
+from isitright.packs.sql.hosts import PostgresHost, SqliteHost
+from isitright.packs.sql.mapping import build_model
 from isitright.packs.sql.models import (
     CanonicalValue,
     CanonicalValueKind,
@@ -23,6 +25,7 @@ from isitright.packs.sql.models import (
     QueryResult,
     ResultColumn,
 )
+from isitright.packs.sql.postgres_ddl import Schema, parse_postgres_database_schema
 from isitright.packs.sql.postgres_server import _postgres_server, is_postgres_data_error
 from isitright.packs.sql.replaying import export_eval_cases, replay_report
 from isitright.packs.sql.results import error_result, is_error_result
@@ -31,6 +34,8 @@ from isitright.packs.sql.sqlite_sandbox import (
     QueryExecutionError,
     sqlite_query_error,
 )
+from isitright.packs.sql.sqlite_schema import introspect_schema
+from isitright.packs.sql.state import DatabaseState, TableState
 
 DDL = "CREATE TABLE t (id INT64, s STRING)"
 SAFE = "SELECT id, SAFE_CAST(s AS INT64) AS n FROM t"
@@ -260,6 +265,10 @@ SQLITE_SAFE = (
 SQLITE_PLAIN = "SELECT id FROM doc WHERE json_extract(body, '$.a') = 1 OR body = 'none'"
 
 PG_DDL = "CREATE TABLE t (id INTEGER PRIMARY KEY, s TEXT NOT NULL)"
+# A deliberately restricted pair, not a general integer conversion: the reference returns NULL
+# for every text but '1' and '2', including valid integers such as '3' and '-1'. It is a
+# candidate-error fixture (the candidate's CAST fails where the reference does not), not a claim
+# that the two queries are otherwise equivalent.
 PG_SAFE = "SELECT id, CASE WHEN s IN ('1', '2') THEN CAST(s AS INTEGER) END AS n FROM t"
 PG_PLAIN = "SELECT id, CAST(s AS INTEGER) AS n FROM t"
 HAS_POSTGRES = all(
@@ -291,6 +300,45 @@ def test_postgres_data_errors_are_classes_21_and_22_only() -> None:
     for other in ("42703", "42601", "57014", "08006", "23505"):  # column, syntax, timeout, ...
         assert not is_postgres_data_error(error(other))
     assert not is_postgres_data_error(RuntimeError("no sqlstate"))
+
+
+def _sqlite_schema() -> Any:
+    with sqlite3.connect(":memory:") as connection:
+        connection.executescript(SQLITE_DDL)
+        return build_model(introspect_schema(connection), "sqlite").db
+
+
+@pytest.mark.parametrize(
+    ("body", "reference_returns", "candidate"),
+    [
+        ('{"a":1}', True, "row"),
+        ('{"a":2}', False, "no row"),
+        ("none", True, "error"),
+        (None, False, "no row"),
+    ],
+    ids=["a-is-1", "a-is-2", "not-json", "null"],
+)
+def test_the_sqlite_pair_on_predetermined_worlds(
+    body: str | None, reference_returns: bool, candidate: str
+) -> None:
+    """The fixture behaves as intended on worlds written by hand, not only on generated ones."""
+    world = DatabaseState((TableState("doc", ("id", "body"), ((1, body),)),))
+    left, right = SqliteHost(_sqlite_schema()).run_pair(
+        world, SQLITE_SAFE, SQLITE_PLAIN, timeout_seconds=5, max_result_rows=100
+    )
+    assert bool(left.rows) is reference_returns
+    if candidate == "error":
+        assert is_error_result(right)
+        assert "malformed JSON" in str(right.rows[0][0].value)
+    else:
+        assert not is_error_result(right)
+        assert bool(right.rows) is (candidate == "row")
+
+
+def test_sqlite_interruption_a_lock_and_disk_failures_are_not_data_errors() -> None:
+    for message in ("interrupted", "database is locked", "disk I/O error"):
+        error = sqlite_query_error(sqlite3.OperationalError(message))
+        assert type(error) is QueryExecutionError and str(error) == message
 
 
 def test_sqlite_candidate_that_errors_on_a_valid_world_is_a_finding() -> None:
@@ -331,7 +379,8 @@ def test_postgres_candidate_errors_are_a_finding_and_reference_errors_skip_the_w
         assert divergence["kind"] == "candidate_errors"
         assert divergence["difference"].startswith("candidate errors: InvalidTextRepresentation")
         assert found.findings[0].fidelity.found_on == "NATIVE_ISOLATED"
-        # before 0.9 a PostgreSQL query error stopped the whole audit as INCONCLUSIVE
+        # before 0.9 a PostgreSQL query error stopped the whole audit with an ENGINE_ERROR; now the
+        # world is skipped, and a search that could evaluate no world says so (it did not agree)
         reversed_pair = check(
             engine="postgres",
             ddl=PG_DDL,
@@ -339,8 +388,10 @@ def test_postgres_candidate_errors_are_a_finding_and_reference_errors_skip_the_w
             candidate_sql=PG_SAFE,
             _server=server,
         )
-        assert reversed_pair.findings == [] and reversed_pair.errors == []
-        assert reversed_pair.divergence_status is not DivergenceStatus.INCONCLUSIVE
+        assert reversed_pair.findings == []
+        assert reversed_pair.divergence_status is DivergenceStatus.INCONCLUSIVE
+        assert reversed_pair.headline.startswith("No generated world could be evaluated")
+        assert [e["code"] for e in reversed_pair.errors] == ["NO_EVALUATED_WORLD"]
         assert reversed_pair.search is not None
         assert reversed_pair.search.rejected.get("query_error", 0) > 0
 
@@ -355,3 +406,66 @@ def test_an_emulated_candidate_error_is_verified_on_postgres() -> None:
     assert finding.fidelity.verified_on == "NATIVE_ISOLATED"
     assert finding.fidelity.verification is not None
     assert finding.fidelity.verification.status == "VERIFIED"
+
+
+def _pg_world(*texts: str) -> DatabaseState:
+    return DatabaseState(
+        (TableState("t", ("id", "s"), tuple((i, text) for i, text in enumerate(texts, 1))),)
+    )
+
+
+def _pg_host(server: tuple[Any, str]) -> PostgresHost:
+    return PostgresHost(Schema(parse_postgres_database_schema(PG_DDL)), server)
+
+
+@pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
+def test_a_scalar_subquery_with_several_rows_is_a_cardinality_violation_and_a_data_error() -> None:
+    """The audit's query subset has no subqueries, so this runs on the host: a real 21000."""
+    with _postgres_server() as server, _pg_host(server) as host:
+        one, two = _pg_world("1"), _pg_world("1", "2")
+        reference = "SELECT max(id) AS m FROM t"
+        candidate = "SELECT (SELECT id FROM t) AS m"
+        left, right = host.run_pair(
+            one, reference, candidate, timeout_seconds=5, max_result_rows=10
+        )
+        assert not is_error_result(right) and left.rows == right.rows
+        left, right = host.run_pair(
+            two, reference, candidate, timeout_seconds=5, max_result_rows=10
+        )
+        assert is_error_result(right)
+        assert "CardinalityViolation" in str(right.rows[0][0].value)
+        assert not is_error_result(left)
+
+
+@pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
+def test_two_queries_that_both_error_on_a_world_skip_it() -> None:
+    with _postgres_server() as server, _pg_host(server) as host:
+        with pytest.raises(QueryDataError, match="InvalidTextRepresentation"):
+            host.run_pair(_pg_world("x"), PG_PLAIN, PG_PLAIN, timeout_seconds=5, max_result_rows=10)
+        report = check(
+            engine="postgres",
+            ddl=PG_DDL,
+            reference_sql=PG_PLAIN,
+            candidate_sql=PG_PLAIN,
+            _server=server,
+        )
+    assert report.findings == []  # both erring is not a finding
+    assert report.search is not None and report.search.rejected.get("query_error", 0) > 0
+    assert report.divergence_status is not DivergenceStatus.COUNTEREXAMPLE_FOUND
+
+
+@pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
+def test_a_data_error_on_one_world_does_not_spoil_the_next_on_the_same_server() -> None:
+    """The failed world's transaction is rolled back and its connection closed: the next world,
+    on the same server and host, runs from a clean state."""
+    with _postgres_server() as server, _pg_host(server) as host:
+        left, right = host.run_pair(
+            _pg_world("x"), PG_SAFE, PG_PLAIN, timeout_seconds=5, max_result_rows=10
+        )
+        assert is_error_result(right) and not is_error_result(left)
+        with pytest.raises(QueryDataError):  # the reference errors: the world is skipped
+            host.run_pair(_pg_world("x"), PG_PLAIN, PG_SAFE, timeout_seconds=5, max_result_rows=10)
+        left, right = host.run_pair(
+            _pg_world("1", "2"), PG_SAFE, PG_PLAIN, timeout_seconds=5, max_result_rows=10
+        )
+        assert left.rows == right.rows and len(left.rows) == 2

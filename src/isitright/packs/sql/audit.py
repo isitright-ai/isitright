@@ -153,6 +153,37 @@ class InputError(ValueError):
     """A required input cannot be read or changed while it was being analyzed."""
 
 
+@dataclass
+class _Rerun:
+    """The outcome of running both queries again on a world that is to be shown."""
+
+    reproduced: bool
+    outputs: tuple[QueryResult, QueryResult, str | None] | None
+    why: str = "did not reproduce"
+
+
+def _rerun(
+    disagrees: Callable[[State], tuple[bool, QueryResult, QueryResult, str | None]],
+    world: World,
+    found_kind: str | None,
+) -> _Rerun:
+    """Run both queries on ``world`` again. A query that times out or errors this time, or a
+    comparison that cannot decide, is a rerun that did not reproduce the disagreement: it is
+    reported as that, with its cause, and never raised into the audit."""
+    try:
+        differs, left, right, difference = disagrees(world.state)
+    except QueryTimeoutError as error:
+        return _Rerun(False, None, f"timed out ({safe_detail(error)})")
+    except QueryExecutionError as error:
+        return _Rerun(False, None, f"raised a query error ({safe_detail(error)})")
+    except ComparisonError as error:
+        return _Rerun(False, None, f"could not be compared ({safe_detail(error)})")
+    outputs = (left, right, difference)
+    if differs and difference_kind(left, right) == found_kind:
+        return _Rerun(True, outputs)
+    return _Rerun(False, outputs)
+
+
 class _NotReproduced(Exception):
     """A disagreement that did not reproduce when its world was rerun: no finding is reported."""
 
@@ -234,6 +265,97 @@ class Prepared:
 
 def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@dataclass
+class _Tally:
+    """What happened to each generated world a search visited, counted as it happens.
+
+    A world is *compared* when both queries ran on it and their results were compared. An
+    *artifact* is a world where the emulating engine differed and the native engine, run on the
+    same world, agreed: a native comparison completed, so it counts as evaluated, but it is kept
+    apart because it carries native observations. Every other outcome says nothing about whether
+    the queries agree: ``timed_out`` and ``errored`` (a query did not complete), ``ambiguous`` (the
+    comparison could not decide) and ``refused`` (an admitted state the host would not execute; the
+    search does not count it as executed)."""
+
+    compared: int = 0
+    artifacts: int = 0
+    timed_out: int = 0
+    errored: int = 0
+    ambiguous: int = 0
+    refused: int = 0
+
+    @property
+    def evaluated(self) -> int:
+        return self.compared + self.artifacts
+
+    @property
+    def undecided(self) -> int:
+        """Executed worlds that established nothing."""
+        return self.timed_out + self.errored + self.ambiguous
+
+    @property
+    def visited(self) -> int:
+        return self.evaluated + self.undecided
+
+
+def _skipped_worlds(tally: _Tally, *, refused: bool = True) -> str:
+    """The worlds that established nothing, by kind: they are the skipped ones, and the count
+    matches the denominator of the headline. States the engine refused are routine and are named
+    apart, after them (and only when asked for, or when nothing else was skipped)."""
+    parts = []
+    if tally.timed_out:
+        parts.append(f"{tally.timed_out} timed out")
+    if tally.errored:
+        parts.append(f"{tally.errored} raised a query error")
+    if tally.ambiguous:
+        parts.append(
+            f"{tally.ambiguous} comparison was ambiguous"
+            if tally.ambiguous == 1
+            else f"{tally.ambiguous} comparisons were ambiguous"
+        )
+    text = f"{tally.undecided} generated state(s) were skipped: {', '.join(parts)}" if parts else ""
+    if refused and tally.refused:
+        verb = "was" if tally.refused == 1 else "were"
+        apart = f"{tally.refused} other admitted state(s) {verb} refused by the engine"
+        text = (
+            f"{text}; {apart}"
+            if text
+            else f"{tally.refused} admitted state(s) {verb} refused by the engine"
+        )
+    return text
+
+
+def worlds_too_few(tally: _Tally) -> bool:
+    """A search in which the worlds that established nothing outnumber the evaluated ones has not
+    looked at enough worlds to say anything, and neither has one that admitted worlds and evaluated
+    none. One that skipped nothing has nothing to report here. Refused worlds count only when
+    nothing was evaluated: a state the host refuses (a duplicate key, say) is routine."""
+    if tally.evaluated == 0:
+        return tally.undecided + tally.refused > 0
+    return tally.undecided > tally.evaluated
+
+
+def _too_few_worlds(tally: _Tally, messages: list[str]) -> str:
+    """The headline of a search in which few or no world could be evaluated: a world that was
+    skipped, or whose comparison decided nothing, says nothing about whether the queries agree."""
+    lead = (
+        "No generated world could be evaluated"
+        if tally.evaluated == 0
+        else f"Too few generated worlds could be evaluated ({tally.evaluated} of {tally.visited})"
+    )
+    first = f"; first error: {safe_detail(messages[0])}" if messages else ""
+    artifacts = (
+        f"; {tally.artifacts} divergence(s) seen only on DuckDB were excluded as emulation "
+        "artifacts (the native engine agreed)"
+        if tally.artifacts
+        else ""
+    )
+    return (
+        f"{lead}: {_skipped_worlds(tally)}{first}{artifacts}. "
+        "This is not evidence that the queries agree"
+    )
 
 
 class SqlAudit(AbstractContextManager["SqlAudit"]):
@@ -777,21 +899,33 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             )
 
         search_errors: list[str] = []
+        tally = _Tally()
 
         def evaluate(candidate: Candidate, validity: Validity) -> Evaluation:
             try:
                 differs, left, right, difference = disagrees(candidate.world.state)
             except StateRejected as error:
                 search_errors.append(str(error))
+                tally.refused += 1
                 return Evaluation(
                     Verdict.REJECTED,
                     reason="sqlite_constraint" if self.engine == "sqlite" else "engine_constraint",
                 )
             except QueryExecutionError as error:
                 search_errors.append(str(error))
-                return Evaluation(Verdict.ERROR, reason="query_error")
+                if isinstance(error, QueryTimeoutError):
+                    tally.timed_out += 1
+                else:
+                    tally.errored += 1
+                return Evaluation(
+                    Verdict.ERROR,
+                    reason="query_timeout"
+                    if isinstance(error, QueryTimeoutError)
+                    else "query_error",
+                )
             except ComparisonError as error:
                 search_errors.append(str(error))
+                tally.ambiguous += 1
                 return Evaluation(Verdict.INCONCLUSIVE, reason="comparison_ambiguous")
             except Exception as error:
                 if self.engine == "sqlite":
@@ -809,6 +943,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             if differs:
                 status = native_status(candidate.world.state)[0]
                 if self._verifier is not None and status == "agree":
+                    tally.artifacts += 1
                     self.emulation_artifacts.append(
                         {
                             "mutation_path": [m.description for m in candidate.world.path],
@@ -818,7 +953,9 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         }
                     )
                     return Evaluation(Verdict.INCONCLUSIVE, reason="emulation_artifact")
+                tally.compared += 1
                 return Evaluation(Verdict.DISAGREE, detail=(left, right, difference))
+            tally.compared += 1
             return Evaluation(Verdict.AGREE)
 
         budget = Budget(attempts=config.max_attempts, seconds=config.wall_time_seconds)
@@ -942,6 +1079,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 checked=list(found.validity.checked_rules),
             )
         admitted = result.valid
+        evaluated = tally.evaluated
+        too_few = worlds_too_few(tally)
         if original_diff is not None:
             status = DivergenceStatus.INCONCLUSIVE
             headline = (
@@ -959,27 +1098,44 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         "phase": "search",
                     }
                 )
+        elif too_few:
+            status = DivergenceStatus.INCONCLUSIVE
+            headline = _too_few_worlds(tally, search_errors)
+            errors.append(
+                {
+                    "code": "NO_EVALUATED_WORLD"
+                    if tally.evaluated == 0
+                    else "FEW_EVALUATED_WORLDS",
+                    "message": headline,
+                    "phase": "search",
+                }
+            )
         else:
             status = DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
             headline = (
-                f"No disagreement found in {result.executed} admitted generated states "
+                f"No disagreement found in {evaluated} admitted generated states "
                 "within the budget; this is not evidence of equivalence"
             )
-            if self.emulation_artifacts:
-                headline += (
-                    f"; {len(self.emulation_artifacts)} divergence(s) seen only on DuckDB were "
-                    "excluded as emulation artifacts"
-                )
+            artifacts_note = (
+                f"; {len(self.emulation_artifacts)} divergence(s) seen only on DuckDB were "
+                "excluded as emulation artifacts"
+                if self.emulation_artifacts
+                else ""
+            )
+            headline += artifacts_note
             if result.accounting()["budget"].get("stopped_by") == "seconds":
                 headline = (
-                    f"No disagreement found in {result.executed} admitted generated states; "
+                    f"No disagreement found in {evaluated} admitted generated states; "
                     "the search was stopped by the time cap; this is not evidence of equivalence"
+                    f"{artifacts_note}"
                 )
             if p.seeded and original.get("outputs_match"):
                 headline = (
-                    f"Queries agree on the original database and {admitted} admitted generated "
+                    f"Queries agree on the original database and {evaluated} admitted generated "
                     "states within the budget; this is not evidence of equivalence"
                 )
+            if tally.timed_out or tally.errored or tally.ambiguous:
+                headline += f"; {_skipped_worlds(tally, refused=False)}"
         strongest = result.strongest
         validity = (
             _validity_record(strongest)
@@ -1242,15 +1398,17 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             )
         shown = final_world
         why_unminimized: str | None = None
-        differs, left, right, difference = disagrees(shown.state)
-        if not (differs and difference_kind(left, right) == found_kind):
-            why_unminimized = "the minimized world did not reproduce the disagreement when rerun"
+        rerun = _rerun(disagrees, shown, found_kind)
+        if not rerun.reproduced:
+            why_unminimized = f"the minimized world {rerun.why} when rerun"
             shown = world
-            differs, left, right, difference = disagrees(shown.state)
-            if not (differs and difference_kind(left, right) == found_kind):
+            rerun = _rerun(disagrees, shown, found_kind)
+            if not rerun.reproduced:
                 raise _NotReproduced(
-                    "the disagreement did not reproduce when the world it was found on was rerun"
+                    f"the disagreement {rerun.why} when the world it was found on was rerun"
                 )
+        assert rerun.outputs is not None
+        left, right, difference = rerun.outputs
         native_shown = native(shown.state)
         confirmation: list[dict[str, Any]] = []
         attached: tuple[World, tuple[str, Any, Any, Any]] | None = None
@@ -1274,8 +1432,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     attached = (shown, native_shown)
                     shown, native_shown = world, second
                     why_unminimized = "the minimized world agrees on the native engine"
-                    differs, left, right, difference = disagrees(shown.state)
-                    if not (differs and difference_kind(left, right) == found_kind):
+                    rerun = _rerun(disagrees, shown, found_kind)
+                    if not rerun.reproduced:
                         # Nothing can be published under the disagreement found: keep what the
                         # native engine showed with the case, apart from any finding.
                         rows, script = self._world_artifacts(case, shown.state, referenced)
@@ -1290,9 +1448,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         )
                         raise _NotReproduced(
                             "the native engine differed on the world found before minimizing, "
-                            "but the disagreement found did not reproduce on that world when it "
+                            f"but the disagreement found {rerun.why} on that world when it "
                             "was rerun; the native observations are kept with the case"
                         )
+                    assert rerun.outputs is not None
+                    left, right, difference = rerun.outputs
         fingerprint = shown.fingerprint()
         rows, reproducer = self._world_artifacts(case, shown.state, referenced)
         shown_validity = p.spec.validate(shown.state)
@@ -1345,7 +1505,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 "reproducer_sql": reproducer,
                 "original_injected_change": description,
                 "generator": generator,
-                "reproduces": differs,
+                "reproduces": True,  # both reruns above ended in a reproduced disagreement
                 **self._native_results(native_shown),
                 **({"native_confirmation": confirmation} if confirmation else {}),
                 **minimized_world,

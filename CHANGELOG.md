@@ -346,6 +346,49 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   for the benchmark and the strict audit), so it rebuilds the world of the finding it confirms. A
   record from before the field existed was made with column scoping and is rerun with it.
 
+### Skipped worlds, PostgreSQL timeouts and the memory watchdog (breaking: verdicts of searches that skipped worlds)
+
+- **A world that could not be evaluated is not a world that agreed.** A world skipped because a
+  query timed out, or because a query raised an error (the reference failing on that data, both
+  queries failing, a static error), now counts as skipped in the headline. A world is evaluated only when
+  both queries ran on it and their results were compared, so a world whose comparison could not
+  decide, is not counted as evaluated either. An emulation artifact (DuckDB differs, the native
+  engine agrees) is evaluated, because the native engine compared the queries on it; it is named
+  separately in the headline, also when the time budget ended the search. States the engine
+  refused are routine: they are reported apart from the skipped worlds and count only when no
+  world was evaluated. A search in which no world could be evaluated, or in which the worlds that
+  were not outnumber the evaluated ones, or in which the engine refused every admitted state, is
+  `INCONCLUSIVE` with the headline "No generated world could be evaluated" (or "Too few generated
+  worlds could be evaluated"), the skipped counts, and the first error. Before, it read "No disagreement found in N
+  admitted generated states" with N counting the skipped worlds. A search that skipped some worlds
+  and still evaluated most says so after its result. The report's `search.rejected` counts a
+  timeout under `query_timeout`, separately from `query_error`; the report schema is unchanged.
+- **PostgreSQL: a per-query timeout skips the world.** A query cancelled by the statement timeout
+  the library sets for each query (`--timeout`) is skipped like a SQLite timeout, and the search
+  goes on; before, it stopped the audit with an engine error. SQLSTATE 57014 also covers a user
+  request and `pg_cancel_backend`, so only a cancellation whose message names the
+  statement timeout is a timeout; any other cancellation, a lost connection and any other error
+  still stop the audit. A timeout is never a candidate-errors finding.
+- **Data host memory watchdog.** A watchdog that cannot read the runner's memory or the memory of
+  a live descendant, cannot list the descendants, cannot start, or fails, ends the runner and the
+  run is `unsupported` with the reason, instead of running without a limit (a process that is gone
+  when it is read is left out). A failure or an observed limit violation is reported even when the
+  run also took the whole timeout or the runner's reply was already on its way, and that worker is
+  not used again. A worker whose watchdog or reader thread cannot start (a system out of threads)
+  is given no program: the runner is ended and the run is `unsupported`.
+  The documentation now states what the limit is: a watchdog that reads the runner every 10 ms and
+  its descendants every tenth reading, an approximation and not a hard cap, with the CI
+  observations behind it (540 runs, before and after the change of the reading interval; on macOS
+  the largest run went 1113 MB past a 300 MB limit). The macOS warning and `memory_limit_note`
+  quote them, and the earlier figures and headroom advice are removed.
+- **`tools/release.py` writes the version and the changelog together or not at all.** Each file is
+  written to a temporary file first; if putting the second in place fails, the first is put back
+  and the script exits 1 (it names a file it could not put back). The first file is put back by
+  replacing it with a complete copy of its old content, before any temporary file is removed, so a
+  temporary file that cannot be removed does not stop the rollback. This covers failures the
+  script can see, not a killed process or a power loss between the two replacements. Before, a
+  failure on the second file left a new version over the old heading.
+
 ### Fixes
 
 - **Data runner on Windows.** The runner sent its reply before it left the program's work directory, so a caller that deleted the directory at once could fail with `PermissionError: [WinError 32]` (seen as an intermittent failure of a live data audit). It now leaves the directory first.

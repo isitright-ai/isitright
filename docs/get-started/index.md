@@ -35,7 +35,7 @@ isitright --help
 | `mcp` | The MCP SDK | You audit an agent, or run any `agents` command |
 | `postgres` | A disposable local PostgreSQL server and `psycopg` | Your queries target PostgreSQL |
 | `duckdb` | DuckDB | You want a fast PostgreSQL candidate generator, or you audit BigQuery, Presto or Trino queries. Its findings are [emulated](../concepts/validity-and-fidelity.md) |
-| `data` | pandas and `psutil` | You audit an agent that writes Python over data files. `psutil` enforces the memory limit on Linux and macOS |
+| `data` | pandas and `psutil` | You audit an agent that writes Python over data files. `psutil` lets a watchdog stop a program over the memory limit on Linux and macOS (approximately, not a hard cap) |
 
 ## The examples live in the repository
 

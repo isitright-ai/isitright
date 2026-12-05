@@ -13,15 +13,31 @@ Refused, with nothing written: a version that is not ``X.Y.Z`` or ``X.Y.Z.devN``
 not greater than the current one; a version that already has a tag (``vX.Y.Z`` or ``X.Y.Z``); a
 working tree with uncommitted changes; a release whose top changelog heading is not a development
 heading of the same ``X.Y.Z``; a new development version without ``--title``.
+
+The two files are written together or not at all: each is first written to a temporary file
+beside it, and only then are both put in place. If putting the second in place fails, the
+first is put back (by putting a complete copy of its old content in place, not by rewriting it),
+and the script says so (exit 1). Only if that fails too does it name the files to restore
+(``git checkout -- <file>``). Temporary files are removed after that, and one that cannot be
+removed is named but never stops the first file being put back.
+
+This covers the failures a script can see: a full disk, a file that is locked or read-only, a
+permission error. It does not cover the process being killed, or power being lost, between the
+two replacements; then ``git status`` shows what was written and ``git checkout -- <file>`` undoes
+it.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -159,10 +175,90 @@ def plan(root: Path, version: str, title: str | None = None) -> list[Change]:
     return changes
 
 
+def _stage(target: Path, text: str) -> Path:
+    """Write ``text`` to a new temporary file beside ``target``, with its mode and line endings."""
+    handle = tempfile.NamedTemporaryFile(  # noqa: SIM115
+        "w",
+        encoding="utf-8",
+        newline="",
+        dir=target.parent,
+        prefix=f"{target.name}.",
+        suffix=".tmp",
+        delete=False,
+    )
+    path = Path(handle.name)
+    try:
+        with handle:
+            handle.write(text)
+        shutil.copymode(target, path)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def _replace(source: Path, target: Path) -> None:
+    os.replace(source, target)
+
+
+def _restore(target: Path, text: str) -> None:
+    """Put the old content back by replacing the file with a complete copy of it, so the file is
+    never left half written."""
+    staged = _stage(target, text)
+    try:
+        os.replace(staged, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            staged.unlink(missing_ok=True)
+        raise
+
+
+def _discard(paths: list[Path]) -> str:
+    """Remove temporary files. One that cannot be removed does not stop the others, and is
+    returned as a note for the message (empty when all went)."""
+    left = []
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            left.append(f"{path.name} ({error.strerror or error})")
+    return f"; temporary files that could not be removed: {', '.join(left)}" if left else ""
+
+
 def apply(root: Path, changes: list[Change]) -> None:
-    for change in changes:
-        with (root / change.path).open("w", encoding="utf-8", newline="") as handle:
-            handle.write(change.after)
+    """Put every change in place, or none: a ``ReleaseError`` says what happened to each file."""
+    staged: list[Path] = []
+    try:
+        for change in changes:
+            staged.append(_stage(root / change.path, change.after))
+    except OSError as error:
+        left = _discard(staged)
+        raise ReleaseError(
+            f"cannot write {change.path.as_posix()}: {error}; nothing was changed{left}"
+        ) from error
+    done: list[Change] = []
+    try:
+        for change, path in zip(changes, staged, strict=True):
+            _replace(path, root / change.path)
+            done.append(change)
+    except OSError as error:
+        stuck: list[str] = []
+        for change in reversed(done):  # the files come first; the cleanup cannot get in their way
+            try:
+                _restore(root / change.path, change.before)
+            except OSError:
+                stuck.append(change.path.as_posix())
+        left = _discard(staged)
+        failed = changes[len(done)].path.as_posix()
+        if stuck:
+            raise ReleaseError(
+                f"cannot write {failed}: {error}; {', '.join(stuck)} was changed and could not be "
+                f"put back: restore it with git checkout -- {' '.join(stuck)}{left}"
+            ) from error
+        raise ReleaseError(
+            f"cannot write {failed}: {error}; the files already written were put back, "
+            f"nothing was changed{left}"
+        ) from error
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -189,7 +285,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print("dry run: nothing written")
         return 0
-    apply(args.root, changes)
+    try:
+        apply(args.root, changes)
+    except ReleaseError as error:
+        print(f"release.py: failed: {error}", file=sys.stderr)
+        return 1
     print(f"set the version to {Version.parse(args.version)}")
     return 0
 
