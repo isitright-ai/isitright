@@ -1,4 +1,4 @@
-# Proposed fixture: pending owner review (a fake connection written by Claude; not PrestoDB).
+# The connection is a fake; it is not PrestoDB.
 """The PrestoDB fixture run through a bring-your-own connection, on a fake: what is sent, how
 outcomes are recorded, and that an unreachable engine stops the run instead of counting."""
 

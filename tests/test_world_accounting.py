@@ -8,7 +8,7 @@ rerun for confirmation is an unsuccessful confirmation, not an exception and not
 The failures are injected by replacing ``SqliteHost.run_pair`` and the comparison with functions
 that fail on chosen calls; no query here is slow.
 
-Proposed fixture: pending owner review (constructed schema, queries and injected failures)."""
+The schema, queries and injected failures are constructed."""
 
 from __future__ import annotations
 

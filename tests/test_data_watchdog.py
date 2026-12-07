@@ -11,7 +11,7 @@ The watchdog runs only on Linux and macOS, where it ends a process group. Elsewh
 substitute a function that ends the process tree, so the reading and adding up is still exercised;
 on Linux and macOS the real group kill runs.
 
-Proposed fixture: pending owner review (constructed programs and limits)."""
+The programs and limits are constructed."""
 
 from __future__ import annotations
 

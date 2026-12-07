@@ -11,7 +11,7 @@ from isitright.core.evidence import DivergenceStatus
 from isitright.packs.sql import CheckConfig, check
 from isitright.packs.sql.errors import SqlInputError
 
-# Proposed fixture: pending owner review (constructed schema, queries and unique declarations).
+# The schema, queries and unique declarations are constructed.
 DDL = "CREATE TABLE d.t (user_id INT64, name STRING)"
 GOLD = "SELECT COUNT(DISTINCT user_id) FROM t"
 CAND = "SELECT COUNT(user_id) FROM t"

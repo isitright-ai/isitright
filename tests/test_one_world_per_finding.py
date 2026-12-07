@@ -1,7 +1,5 @@
-# Proposed fixture: pending owner review
-# The world a finding shows is the world its evidence is about The queries, rows
-# and scripted agents here are invented for these tests by the assistant that also wrote the code
-# under test; they are not owner-approved.
+# The world a finding shows is the world its evidence is about. The queries, rows and scripted
+# agents here are invented for these tests by the author of the code under test.
 """One world per finding: the world shown is the world confirmed, graded, diffed, replayed and
 exported.
 

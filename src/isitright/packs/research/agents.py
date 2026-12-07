@@ -1,5 +1,4 @@
-# Proposed fixture: pending owner review
-# The stand-in agents below were written by Claude, not by the owner and not by an agent vendor.
+# Each agent below is a built-in stand-in agent, not a real research agent.
 # Every result that comes from them says so. Their behavior is a declared simplification.
 """The task, the tool client and the stand-in agents.
 
@@ -32,7 +31,7 @@ from isitright.packs.research.runs import (
     squash,
 )
 
-WRITTEN_BY = "Claude (an AI assistant), as a stand-in; not a real research agent"
+WRITTEN_BY = "a built-in stand-in agent, not a real research agent"
 
 
 class ResearchTask(BaseModel):

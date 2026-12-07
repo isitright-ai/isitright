@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review (templates, spans and the alternative values).
 """Each mutator produces the world it declares, and declines an input it cannot edit."""
 
 from __future__ import annotations

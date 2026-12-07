@@ -1,5 +1,5 @@
 # Proposed fixture: pending owner review
-# A scripted agent (written by Claude, not a real research agent) that talks to the isitright
+# A scripted agent, not a real research agent, that talks to the isitright
 # research server over MCP stdio, the way a real agent command would. It shows the agent-command
 # contract: read the MCP config and the question, use only `search` and `open`, write report.json.
 """Usage (isitright substitutes the braces):

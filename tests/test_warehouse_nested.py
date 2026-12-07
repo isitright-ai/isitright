@@ -29,7 +29,7 @@ from isitright.packs.sql.results import nested_value
 from isitright.packs.sql.state import DatabaseState, TableState
 from isitright.packs.sql.warehouse_ddl import parse_warehouse_schema
 
-# Proposed fixture: pending owner review (constructed schemas and queries, written by Claude).
+# The schemas and queries are constructed.
 STRUCT_DDL = "CREATE TABLE d.t (id INT64 NOT NULL, s STRUCT<a INT64, b STRING>)"
 BQ = get_dialect("bigquery")
 PRESTO = get_dialect("presto")

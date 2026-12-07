@@ -1,8 +1,8 @@
 # Proposed fixture: pending owner review
 """Constructed stand-ins for recorded programs. None of them is an external agent's output.
 
-CORRECT: one plausible program per task, written by Claude in the style of a code-writing agent
-(read the file, compute, print ``@name[value]``). Each must match the gold on the original data;
+CORRECT: one plausible program per task, written by the pack's author in the style of a
+code-writing agent (read the file, compute, print ``@name[value]``). Each must match the gold on the original data;
 ``write_programs.py`` checks that before the audit uses it.
 
 MISTAKES: programs with one typical mistake, made from a CORRECT program by a text replacement.

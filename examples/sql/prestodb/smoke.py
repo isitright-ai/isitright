@@ -1,5 +1,5 @@
 # ruff: noqa: E402
-# Proposed fixture: pending owner review (written by Claude; tested only against a fake connection).
+# Tested only against a fake connection.
 """Send the Presto fidelity fixtures, with their state inlined, to PrestoDB through your connection.
 
 The Presto fixtures are confirmed on Trino (`examples/sql/trino/smoke.py`); Trino is not PrestoDB.

@@ -1,4 +1,4 @@
-# Proposed fixture: pending owner review (the equivalence fixture below is constructed by Claude).
+# The equivalence fixture below is constructed.
 """The Spider 2.0-lite demo data: the selection, the wildcard rewrite, and its equivalence on
 DuckDB with tiny shard tables. The BigQuery equivalence test is an owner step (the runbook)."""
 

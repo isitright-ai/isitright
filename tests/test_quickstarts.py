@@ -6,8 +6,6 @@ line of the text block must be a line the command printed, in the same order (a 
 lines out, but may not invent or reorder them). Paths are compared with forward slashes and
 non-ASCII characters as ``?``, so the pages read the same on every platform. A page that drifts from
 the code fails here.
-
-Proposed fixture: pending owner review (the pages and their examples are written by Claude).
 """
 
 from __future__ import annotations

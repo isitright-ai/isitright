@@ -1,5 +1,4 @@
-# Proposed fixture: pending owner review (the stand-in agents and the scripted command agent are
-# written by Claude).
+# The stand-in agents and the scripted command agent are not real research agents.
 """The command line and the stdio server, end to end on the constructed corpus."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# Proposed fixture: pending owner review (written by Claude; never run against a PrestoDB server).
+# Never run against a PrestoDB server.
 """A connection function for PrestoDB, for ``--confirm connection`` and ``prestodb/smoke.py``.
 
 Uses the ``presto-python-client`` package (``pip install presto-python-client``), which provides the

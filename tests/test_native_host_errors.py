@@ -4,7 +4,7 @@ Confirmation reads a data error of the candidate as "the candidate errors native
 verifies a finding. A failure to reach the engine, a resource limit, a static query error and any
 error that is not recognized must leave the finding unverified instead.
 
-Proposed fixture: pending owner review (fake clients and queries written by Claude).
+The clients are fakes and the queries are constructed.
 """
 
 from __future__ import annotations

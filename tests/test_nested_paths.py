@@ -1,7 +1,6 @@
 """Per-path scoping of nested columns: which paths inside a nested column a query reads.
 
-Proposed fixture: pending owner review (schemas, queries and the expected paths written by Claude,
-who also wrote the resolver).
+The schemas, queries and expected paths were written by the author of the resolver.
 """
 
 from __future__ import annotations

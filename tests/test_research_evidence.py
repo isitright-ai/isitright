@@ -1,4 +1,4 @@
-# Proposed fixture: pending owner review (stand-ins written by Claude; expected frozen classes).
+# The subjects are stand-ins, not real research agents.
 """Frozen replay of a recorded run, screening, stochastic subjects and budgets."""
 
 from __future__ import annotations

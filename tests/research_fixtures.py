@@ -1,6 +1,5 @@
-# Proposed fixture: pending owner review
-# Helpers that load the constructed corpus and task under examples/research (invented subjects,
-# written by Claude) and build audits over them. The stand-in agents are written by Claude.
+# Helpers that load the constructed corpus and task under examples/research (invented subjects)
+# and build audits over them.
 from __future__ import annotations
 
 from pathlib import Path

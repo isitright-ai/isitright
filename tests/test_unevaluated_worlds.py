@@ -5,7 +5,7 @@ search that skipped some says so beside its result. SQLite is the engine used he
 a slow recursive query that the PostgreSQL subset refuses; the accounting is the audit's own and
 the same for every engine.
 
-Proposed fixture: pending owner review (constructed schema and queries)."""
+The schema and queries are constructed."""
 
 from __future__ import annotations
 

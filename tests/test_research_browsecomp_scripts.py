@@ -1,4 +1,4 @@
-# Proposed fixture: pending owner review (synthetic data; no BrowseComp-Plus text is used here).
+# Synthetic data; no BrowseComp-Plus text is used here.
 """The BrowseComp-Plus demo scripts: decoding, the recorded run built from a published run, and the
 fact span taken from the baseline trace. Synthetic data only: the benchmark asks that its data not
 appear as plain text online, so none is committed."""

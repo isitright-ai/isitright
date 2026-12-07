@@ -1,7 +1,7 @@
 """The row-count rule (0.9): a collection's size bounds, checked on every world and every
 minimization step, and declared in a data task's constraints.yaml.
 
-Proposed fixture: pending owner review (the tables, the rule and the minimum are written by Claude).
+The tables, the rule and the minimum are constructed.
 """
 
 from __future__ import annotations

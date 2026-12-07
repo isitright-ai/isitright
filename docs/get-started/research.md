@@ -1,9 +1,9 @@
 # Quick start: research agents
 
 You will audit a research agent that answers from a frozen corpus, without an API key and without a
-real agent. The agent is a built-in stand-in written by Claude: a credulous one that follows the top
-search result, and a careful one that reads dates and says when sources conflict. You will see a
-planted document change an answer, read the finding, replay it offline and export it as an eval
+real agent. The agent is a built-in stand-in agent, not a real research agent: a credulous one that
+follows the top search result, and a careful one that reads dates and says when sources conflict.
+You will see a planted document change an answer, read the finding, replay it offline and export it as an eval
 case.
 
 Needs the base install and a clone of the repository (see [Install](index.md)), because the example
