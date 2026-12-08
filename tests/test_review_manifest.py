@@ -58,7 +58,7 @@ def _tracked(base: Path) -> list[str] | None:
         listed = subprocess.run(command, cwd=base, capture_output=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
-    return [os.fsdecode(name) for name in listed.split(b"\0") if name] or None
+    return [os.fsdecode(name) for name in listed.split(b"\0") if name]
 
 
 def _marked(base: Path) -> set[str]:
@@ -211,6 +211,14 @@ def test_in_a_checkout_the_scan_reads_tracked_files_only(tmp_path: Path) -> None
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "tests/kept.ini"], cwd=tmp_path, check=True)
     assert _marked(tmp_path) == {"tests/kept.ini"}
+
+
+def test_a_checkout_that_tracks_nothing_has_no_marked_file(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    _write_marked(tmp_path, "tests/local.txt")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    assert _marked(tmp_path) == set()
 
 
 def test_no_marked_file_is_listed() -> None:
