@@ -337,28 +337,60 @@
       "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
     },
     {
+      "file": "examples/data/quickstart/orders/data/orders.csv",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; owner review of PR 34, 2026-12-05"
+    },
+    {
       "file": "examples/data/quickstart/orders/gold.py",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/data/quickstart/orders/task.yaml",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/data/quickstart/programs.jsonl",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/research/corpus/corpus.jsonl",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, item 1, 2026-11-12"
+    },
+    {
+      "file": "examples/research/task.json",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, item 1, 2026-11-12"
     },
     {
       "file": "examples/sql/bigquery/candidate.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/constraints.yaml",
@@ -366,71 +398,71 @@
       "approver": "owner",
       "approved_on": "2026-12-05",
       "as_of": "740430d",
-      "basis": "owner review 2026-11-29, item 2.9; owner review of PR 34, 2026-12-05"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/contained_candidate.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/contained_reference.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/distinct_candidate.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/distinct_reference.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/reference.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/schema.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/template_candidate.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/bigquery/template_reference.sql",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-11-29",
+      "approved_on": "2026-12-05",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.9"
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
     },
     {
       "file": "examples/sql/prestodb/connection_example.py",
@@ -438,7 +470,7 @@
       "approver": "owner",
       "approved_on": "2026-11-29",
       "as_of": "6b21567",
-      "basis": "owner review 2026-11-29, item 2.3; owner review of PR 28"
+      "basis": "owner review of the hardening work, item 2.3, 2026-11-29; owner review of PR 28, 2026-11-29"
     },
     {
       "file": "examples/sql/prestodb/smoke.py",
@@ -446,7 +478,7 @@
       "approver": "owner",
       "approved_on": "2026-11-29",
       "as_of": "6b21567",
-      "basis": "owner review 2026-11-29, item 2.3; owner review of PR 28"
+      "basis": "owner review of the hardening work, item 2.3, 2026-11-29; owner review of PR 28, 2026-11-29"
     },
     {
       "file": "examples/sql/spider2/constraints/bq006.yaml",
@@ -622,7 +654,7 @@
       "approver": "owner",
       "approved_on": "2026-11-29",
       "as_of": "6b21567",
-      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06; owner review of PR 28"
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06; owner review of PR 28, 2026-11-29"
     },
     {
       "file": "src/isitright/packs/research/agents.py",
@@ -646,15 +678,15 @@
       "approver": "owner",
       "approved_on": "2026-12-06",
       "as_of": "d9db5bf",
-      "basis": "owner review 2026-11-29, item 2.1; owner review of PR 33, recorded 2026-12-06"
+      "basis": "owner review of the hardening work, item 2.1, 2026-11-29; owner review of PR 33, recorded 2026-12-06"
     },
     {
       "file": "tests/test_countif_zero.py",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-12-06",
+      "approved_on": "2026-12-07",
       "as_of": "fc16e30",
-      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09; owner approval of the content at fc16e30, 2026-12-07"
     },
     {
       "file": "tests/test_data_watchdog.py",
@@ -670,7 +702,7 @@
       "approver": "owner",
       "approved_on": "2026-11-29",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.10"
+      "basis": "owner review of the hardening work, item 2.10, 2026-11-29"
     },
     {
       "file": "tests/test_json_text_edits.py",
@@ -678,7 +710,7 @@
       "approver": "owner",
       "approved_on": "2026-12-02",
       "as_of": "602d541",
-      "basis": "owner review 2026-11-29, item 2.8; owner review of PR 30, 2026-12-02"
+      "basis": "owner review of the hardening work, item 2.8, 2026-11-29; owner review of PR 30, 2026-12-02"
     },
     {
       "file": "tests/test_native_host_errors.py",
@@ -726,7 +758,7 @@
       "approver": "owner",
       "approved_on": "2026-11-29",
       "as_of": "6b21567",
-      "basis": "owner review 2026-11-29, item 2.3; owner review of PR 28"
+      "basis": "owner review of the hardening work, item 2.3, 2026-11-29; owner review of PR 28, 2026-11-29"
     },
     {
       "file": "tests/test_quickstarts.py",
@@ -734,7 +766,7 @@
       "approver": "owner",
       "approved_on": "2026-11-29",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.10"
+      "basis": "owner review of the hardening work, item 2.10, 2026-11-29"
     },
     {
       "file": "tests/test_research_audit.py",
@@ -782,7 +814,7 @@
       "approver": "owner",
       "approved_on": "2026-12-03",
       "as_of": "d088dde",
-      "basis": "owner review 2026-11-29, item 2.11; owner review of PR 31, 2026-12-03"
+      "basis": "owner review of the hardening work, item 2.11, 2026-11-29; owner review of PR 31, 2026-12-03"
     },
     {
       "file": "tests/test_research_live_fidelity.py",
@@ -790,7 +822,7 @@
       "approver": "owner",
       "approved_on": "2026-12-03",
       "as_of": "d088dde",
-      "basis": "owner review 2026-11-29, item 2.11; owner review of PR 31, 2026-12-03"
+      "basis": "owner review of the hardening work, item 2.11, 2026-11-29; owner review of PR 31, 2026-12-03"
     },
     {
       "file": "tests/test_research_mutators.py",
@@ -822,7 +854,7 @@
       "approver": "owner",
       "approved_on": "2026-11-29",
       "as_of": "26b824e",
-      "basis": "owner review 2026-11-29, item 2.11"
+      "basis": "owner review of the hardening work, item 2.11, 2026-11-29"
     },
     {
       "file": "tests/test_research_runs.py",
@@ -838,7 +870,7 @@
       "approver": "owner",
       "approved_on": "2026-12-03",
       "as_of": "d088dde",
-      "basis": "owner review 2026-11-29, item 2.11; owner review of PR 31, 2026-12-03"
+      "basis": "owner review of the hardening work, item 2.11, 2026-11-29; owner review of PR 31, 2026-12-03"
     },
     {
       "file": "tests/test_row_count.py",
@@ -846,7 +878,7 @@
       "approver": "owner",
       "approved_on": "2026-12-02",
       "as_of": "602d541",
-      "basis": "owner review 2026-11-29, item 2.8; owner review of PR 30, 2026-12-02"
+      "basis": "owner review of the hardening work, item 2.8, 2026-11-29; owner review of PR 30, 2026-12-02"
     },
     {
       "file": "tests/test_spider2_demo.py",
@@ -916,9 +948,9 @@
       "file": "tests/warehouse_fixtures.py",
       "status": "approved",
       "approver": "owner",
-      "approved_on": "2026-12-06",
+      "approved_on": "2026-12-07",
       "as_of": "fc16e30",
-      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09; owner approval of the content at fc16e30, 2026-12-07"
     }
   ]
 }

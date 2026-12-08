@@ -15,6 +15,8 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - `tests/fixtures/review_manifest.json` lists the reviewed fixtures and the mined constraint files.
   The mined files under `examples/data/dabench/tasks/` and `examples/sql/spider2/constraints/` start
   with a line saying that they are proposed and not reviewed.
+- `tests/fixtures/review_manifest.md` says which later changes to a listed fixture need a new
+  approval. No test checks this yet.
 
 ### N1: one run loop in the core (breaking: cost and report fields)
 
