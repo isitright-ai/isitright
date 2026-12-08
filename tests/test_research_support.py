@@ -1,8 +1,7 @@
 """L2 behind a judge interface: the baseline rule's verdicts and limits, the labeling fields, and
 that a judge never changes what L0 and L1 say.
 
-Proposed fixture: pending owner review (the claims, quotes and expected verdicts are written by
-Claude, who also wrote the baseline rule).
+The claims, quotes and expected verdicts were written by the author of the baseline rule.
 """
 
 from __future__ import annotations

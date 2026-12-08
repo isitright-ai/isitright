@@ -215,7 +215,7 @@ retrieval cutoff `k`, date and number representation, units, timing.
 
 | Subject | What runs | What it can answer |
 |---|---|---|
-| Stand-in agent (`--stand-in`) | A built-in program written by Claude. | Tests and demonstrations. Not a real agent. |
+| Stand-in agent (`--stand-in`) | A built-in stand-in agent, not a real research agent. | Tests and demonstrations. Not a real agent. |
 | Agent as code (`--agent module:attr --trust-code`) | An object with `run(tools, task, seed)`. | An in-process agent. |
 | Agent command (`--agent-command ... --trust-code`) | Any program that can use an MCP server; it writes `report.json`. | A real agent, run by you. |
 | Recorded run (`--recorded-run`) | Nothing runs. The queries are re-run on the world, the cited documents re-read, the report is not regenerated. | Whether a cited source is gone or retracted, and what the agent would now be shown. Not what it would do. |

@@ -6,8 +6,7 @@ field of a column a query reads). On every constructed nested fixture of the tes
 BigQuery example, both scopes must reach the same status; where 0.7 found a counterexample, per-path
 finds one too.
 
-Proposed fixture: pending owner review (the wide-struct cases are written by Claude; the others
-are the 0.7 fixtures they reuse).
+The wide-struct cases are constructed; the others are the 0.7 fixtures they reuse.
 """
 
 from __future__ import annotations

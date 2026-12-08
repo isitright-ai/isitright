@@ -1,7 +1,7 @@
 """String and list-element edits in the JSON family (0.9): only where a json_path hint names text.
 
-Proposed fixture: pending owner review (the toy schema, the declared values and the Memory
-expectation are written by Claude, who also wrote the family and the Memory scenario).
+The toy schema, the declared values and the Memory expectation were written by the author of the
+family and the Memory scenario.
 """
 
 from __future__ import annotations

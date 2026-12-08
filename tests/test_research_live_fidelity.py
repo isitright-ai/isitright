@@ -1,6 +1,6 @@
 """The agent's own retriever against the simulated one, on the same queries (0.9).
 
-Proposed fixture: pending owner review (the agent's "own" results are written by Claude).
+The agent's "own" results are constructed.
 """
 
 from __future__ import annotations

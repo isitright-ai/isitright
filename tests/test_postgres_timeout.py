@@ -3,7 +3,7 @@
 Only a cancellation caused by the statement timeout the library sets is a skipped world. Another
 cancellation (a user, another backend), a lost connection and any other error are not.
 
-Proposed fixture: pending owner review (constructed schema and queries)."""
+The schema and queries are constructed."""
 
 from __future__ import annotations
 

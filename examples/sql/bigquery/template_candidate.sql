@@ -1,4 +1,4 @@
--- Proposed fixture: pending owner review. The same with CROSS JOIN UNNEST, which drops an order
+-- The same with CROSS JOIN UNNEST, which drops an order
 -- whose array is empty.
 SELECT o.order_id, i.sku
 FROM `my-project.shop.orders` AS o

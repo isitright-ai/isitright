@@ -1,7 +1,7 @@
 """A candidate that errors on a valid world where the reference returns a result is a finding of
 its own kind ("candidate errors") for the warehouse dialects, confirmed natively when a host runs.
 
-Proposed fixture: pending owner review (constructed schema and queries, written by Claude)."""
+The schema and queries are constructed."""
 
 from __future__ import annotations
 

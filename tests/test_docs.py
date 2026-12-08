@@ -5,8 +5,6 @@ needs its file and, with ``#anchor``, a heading that produces it; a link to ``do
 is read as a path in ``docs/``. Every page appears in the navigation of ``zensical.toml`` (the
 about and index pages included), and every ``llms.txt`` link names a page. Anchors use the slug rule
 of the toc extension: lower case, punctuation removed, spaces as hyphens.
-
-Proposed fixture: pending owner review.
 """
 
 from __future__ import annotations

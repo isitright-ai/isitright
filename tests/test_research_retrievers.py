@@ -1,8 +1,7 @@
 """The retrievers behind the corpus tools (0.9): the hashed dense stand-in, rank fusion, an
 embedding function you supply, and the choice carried in the stats, the report and the replay.
 
-Proposed fixture: pending owner review (the planted summary and the expected ranks are written by
-Claude, who also wrote the retrievers).
+The planted summary and the expected ranks were written by the author of the retrievers.
 """
 
 from __future__ import annotations

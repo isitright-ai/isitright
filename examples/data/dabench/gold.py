@@ -1,7 +1,7 @@
 # Proposed fixture: pending owner review
 """Gold programs for the selected InfiAgent-DABench questions (see select_tasks.py).
 
-Written by Claude (the author of the pack under test) from the question text, the constraints text
+Written by the author of the pack under test from the question text, the constraints text
 and the answer format; accepted only if they reproduce the benchmark's recorded answer on the
 unmutated data (see accept_gold.py). Each program reads its data file by name, computes the answer
 and assigns ``result``, a mapping from the format's answer names to values. A program here is an

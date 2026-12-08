@@ -7,6 +7,17 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### Review record and stand-in label
+
+- The research pack's stand-in agents are labeled "a built-in stand-in agent, not a real research
+  agent" in reports (`written_by`, `subject_statement`) and in the `--stand-in` help. Reports and
+  replay artifacts that carry the earlier text still load and replay.
+- `tests/fixtures/review_manifest.json` lists the reviewed fixtures and the mined constraint files.
+  The mined files under `examples/data/dabench/tasks/` and `examples/sql/spider2/constraints/` start
+  with a line saying that they are proposed and not reviewed.
+- `tests/fixtures/review_manifest.md` says which later changes to a listed fixture need a new
+  approval. No test checks this yet.
+
 ### N1: one run loop in the core (breaking: cost and report fields)
 
 - **One loop runs every subject.** `isitright.core.stochastic.SubjectRunner` is the only code that
@@ -617,7 +628,7 @@ offline, without a model, an account or a real research agent.
   truncated examples and every answer in `cannot-judge.jsonl` beside the report; for a recorded
   run, `frozen_fidelity` (how closely the simulated retrieval reproduced the recorded results) and
   a note of which conclusions depend on it. Findings carry the trust label of the gold answer.
-- **Stand-in agents** written by Claude (careful, credulous, snippet reader, non-retrieving,
+- **Stand-in agents** (careful, credulous, snippet reader, non-retrieving,
   refusing, skeptic, ambiguous, mixed), with declared behaviors; every result says which subject
   produced it.
 - **Core.** A text-span entry in `diff_states` for long text values (`text_span`). The core's

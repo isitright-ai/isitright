@@ -1,0 +1,956 @@
+{
+  "files": [
+    {
+      "file": "examples/data/dabench/tasks/108/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/109/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/111/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/116/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/133/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/177/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/19/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/243/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/25/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/254/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/255/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/28/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/309/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/320/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/33/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/354/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/375/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/39/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/421/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/423/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/425/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/426/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/474/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/490/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/508/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/510/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/57/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/578/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/587/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/59/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/619/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/647/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/651/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/652/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/656/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/710/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/716/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/723/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/725/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/730/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/734/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/dabench/tasks/740/constraints.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/data/dabench/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/data/quickstart/orders/data/orders.csv",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/data/quickstart/orders/gold.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/data/quickstart/orders/task.yaml",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/data/quickstart/programs.jsonl",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/research/corpus/corpus.jsonl",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, item 1, 2026-11-12"
+    },
+    {
+      "file": "examples/research/task.json",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, item 1, 2026-11-12"
+    },
+    {
+      "file": "examples/sql/bigquery/candidate.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/constraints.yaml",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "740430d",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/contained_candidate.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/contained_reference.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/distinct_candidate.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/distinct_reference.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/reference.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/schema.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/template_candidate.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/bigquery/template_reference.sql",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-05",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.9, 2026-11-29; its documentation change approved in the owner review of PR 34, 2026-12-05"
+    },
+    {
+      "file": "examples/sql/prestodb/connection_example.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-29",
+      "as_of": "6b21567",
+      "basis": "owner review of the hardening work, item 2.3, 2026-11-29; owner review of PR 28, 2026-11-29"
+    },
+    {
+      "file": "examples/sql/prestodb/smoke.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-29",
+      "as_of": "6b21567",
+      "basis": "owner review of the hardening work, item 2.3, 2026-11-29; owner review of PR 28, 2026-11-29"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq006.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq025.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq042.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq045.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq066.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq097.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq115.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq144.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq161.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq172.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq198.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq235.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq286.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq290.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq394.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq396.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/constraints/bq403.yaml",
+      "status": "generated_proposed",
+      "approver": null,
+      "approved_on": null,
+      "as_of": null,
+      "basis": "mined by examples/sql/spider2/make_constraints.py; not reviewed"
+    },
+    {
+      "file": "examples/sql/spider2/gold_trust.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+    },
+    {
+      "file": "examples/sql/spider2/make_constraints.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+    },
+    {
+      "file": "examples/sql/spider2/prepare.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+    },
+    {
+      "file": "examples/sql/trino/docker-compose.yml",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner instruction 2026-11-09 for the 0.7 release, item 6"
+    },
+    {
+      "file": "examples/sql/trino/smoke.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-29",
+      "as_of": "6b21567",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06; owner review of PR 28, 2026-11-29"
+    },
+    {
+      "file": "src/isitright/packs/research/agents.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, item 2, 2026-11-12"
+    },
+    {
+      "file": "tests/research_fixtures.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, items 7 and 8, 2026-11-12"
+    },
+    {
+      "file": "tests/test_candidate_errors.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "d9db5bf",
+      "basis": "owner review of the hardening work, item 2.1, 2026-11-29; owner review of PR 33, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/test_countif_zero.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-07",
+      "as_of": "fc16e30",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09; owner approval of the content at fc16e30, 2026-12-07"
+    },
+    {
+      "file": "tests/test_data_watchdog.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "d9db5bf",
+      "basis": "owner review of PR 33, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/test_docs.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-29",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.10, 2026-11-29"
+    },
+    {
+      "file": "tests/test_json_text_edits.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-02",
+      "as_of": "602d541",
+      "basis": "owner review of the hardening work, item 2.8, 2026-11-29; owner review of PR 30, 2026-12-02"
+    },
+    {
+      "file": "tests/test_native_host_errors.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "6b21567",
+      "basis": "owner review of PR 28, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/test_nested_paths.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "e7e9628",
+      "basis": "owner review of PR 32, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/test_nested_scope.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "e7e9628",
+      "basis": "owner review of PR 32, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/test_one_world_per_finding.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "a4d3a65",
+      "basis": "owner review of PR 24, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/test_postgres_timeout.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "d9db5bf",
+      "basis": "owner review of PR 33, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/test_prestodb_smoke.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-29",
+      "as_of": "6b21567",
+      "basis": "owner review of the hardening work, item 2.3, 2026-11-29; owner review of PR 28, 2026-11-29"
+    },
+    {
+      "file": "tests/test_quickstarts.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-29",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.10, 2026-11-29"
+    },
+    {
+      "file": "tests/test_research_audit.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, items 7 and 8, 2026-11-12"
+    },
+    {
+      "file": "tests/test_research_browsecomp_scripts.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, items 7 and 8, 2026-11-12"
+    },
+    {
+      "file": "tests/test_research_cli.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-03",
+      "as_of": "d088dde",
+      "basis": "owner review of the 0.8 fixtures, 2026-11-12; owner review of PR 31, 2026-12-03"
+    },
+    {
+      "file": "tests/test_research_documents.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, items 7 and 8, 2026-11-12"
+    },
+    {
+      "file": "tests/test_research_evidence.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-27",
+      "as_of": "a4d3a65",
+      "basis": "owner review of the 0.8 fixtures, 2026-11-12; owner review of PR 24, 2026-11-27"
+    },
+    {
+      "file": "tests/test_research_http.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-03",
+      "as_of": "d088dde",
+      "basis": "owner review of the hardening work, item 2.11, 2026-11-29; owner review of PR 31, 2026-12-03"
+    },
+    {
+      "file": "tests/test_research_live_fidelity.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-03",
+      "as_of": "d088dde",
+      "basis": "owner review of the hardening work, item 2.11, 2026-11-29; owner review of PR 31, 2026-12-03"
+    },
+    {
+      "file": "tests/test_research_mutators.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, items 7 and 8, 2026-11-12"
+    },
+    {
+      "file": "tests/test_research_oracle.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, items 7 and 8, 2026-11-12"
+    },
+    {
+      "file": "tests/test_research_retrieval.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, items 7 and 8, 2026-11-12"
+    },
+    {
+      "file": "tests/test_research_retrievers.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-29",
+      "as_of": "26b824e",
+      "basis": "owner review of the hardening work, item 2.11, 2026-11-29"
+    },
+    {
+      "file": "tests/test_research_runs.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-12",
+      "as_of": "89760a3",
+      "basis": "owner review of the 0.8 fixtures, items 7 and 8, 2026-11-12"
+    },
+    {
+      "file": "tests/test_research_support.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-03",
+      "as_of": "d088dde",
+      "basis": "owner review of the hardening work, item 2.11, 2026-11-29; owner review of PR 31, 2026-12-03"
+    },
+    {
+      "file": "tests/test_row_count.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-02",
+      "as_of": "602d541",
+      "basis": "owner review of the hardening work, item 2.8, 2026-11-29; owner review of PR 30, 2026-12-02"
+    },
+    {
+      "file": "tests/test_spider2_demo.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+    },
+    {
+      "file": "tests/test_unevaluated_worlds.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "d9db5bf",
+      "basis": "owner review of PR 33, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/test_warehouse_audit.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+    },
+    {
+      "file": "tests/test_warehouse_cli.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+    },
+    {
+      "file": "tests/test_warehouse_hosts.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-27",
+      "as_of": "a4d3a65",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06; owner review of PR 24, 2026-11-27"
+    },
+    {
+      "file": "tests/test_warehouse_keys.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+    },
+    {
+      "file": "tests/test_warehouse_nested.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-11-09",
+      "as_of": "5bdc247",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09, recorded as an approval 2026-12-06"
+    },
+    {
+      "file": "tests/test_world_accounting.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-06",
+      "as_of": "d9db5bf",
+      "basis": "owner review of PR 33, recorded 2026-12-06"
+    },
+    {
+      "file": "tests/warehouse_fixtures.py",
+      "status": "approved",
+      "approver": "owner",
+      "approved_on": "2026-12-07",
+      "as_of": "fc16e30",
+      "basis": "owner review of the 0.7 fixtures, 2026-11-09; owner approval of the content at fc16e30, 2026-12-07"
+    }
+  ]
+}

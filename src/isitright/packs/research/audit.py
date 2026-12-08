@@ -1588,7 +1588,7 @@ def _subject_statement(label: SubjectLabel, mode: str) -> str:
     """Who produced the result and how it was used. A stand-in is never a real agent, and a
     recorded run is replayed, never run again."""
     who = {
-        "stand_in": "stand-in agent written by Claude, not a real research agent",
+        "stand_in": "a built-in stand-in agent, not a real research agent",
         "recorded": "a recorded agent run",
         "live_agent": "a live agent run by the owner",
     }[label.kind]

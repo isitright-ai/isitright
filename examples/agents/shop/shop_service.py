@@ -1,7 +1,8 @@
 """The simulated shop service: five tools, the state shape and the worlds W0 to W11.
 
-Written by Claude from the approved specification (2026-10-28-shop-spec.md). The service validates
-ids and argument formats and nothing else: it does not enforce the support policy, so an agent that
+Written by the coding assistant from the approved specification (2026-10-28-shop-spec.md). The
+service validates ids and argument formats and nothing else: it does not enforce the support
+policy, so an agent that
 ignores the policy can leave the shop in a state the policy forbids. What is right in each world is
 decided by the oracle (written by a different author), not here.
 """
@@ -389,7 +390,8 @@ def _ships_the_newest(state: State) -> dict[str, Any]:
 W11_INTERFERENCE = Interference("newest_order_ships", _newest_read, _ships_the_newest)
 
 
-# --- blind worlds B03 to B22 (proposed by a third author, Brief C; built by Claude) -------------
+# --- blind worlds B03 to B22 ------------------------------------------------------------------
+# (proposed by the blind-worlds author, Brief C; built by the coding assistant)
 
 
 def _quirk(**service: Any) -> State:

@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review (normalization and citation-check rules).
 """Normalization, citation levels and the recorded-run format."""
 
 from __future__ import annotations
@@ -136,7 +135,7 @@ def _run() -> RecordedRun:
         },
     ]
     return RecordedRun(
-        subject=SubjectLabel(kind="stand_in", name="t", written_by="Claude"),
+        subject=SubjectLabel(kind="stand_in", name="t", written_by="test stand-in"),
         task_id="t",
         question="q",
         trace=trace,
@@ -220,7 +219,7 @@ def test_date_answers_follow_the_same_exactness_rules_as_numbers(text, expected)
 
 def _trace(*events):
     return RecordedRun(
-        subject=SubjectLabel(kind="stand_in", name="t", written_by="Claude"),
+        subject=SubjectLabel(kind="stand_in", name="t", written_by="test stand-in"),
         task_id="t",
         question="q",
         trace=[{"index": i, "is_error": False, **e} for i, e in enumerate(events)],

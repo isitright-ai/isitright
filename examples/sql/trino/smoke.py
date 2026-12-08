@@ -1,5 +1,5 @@
 # ruff: noqa: E402
-# Proposed fixture: pending owner review (runs the Presto fidelity fixtures on a local Trino).
+# Runs the Presto fidelity fixtures on a local Trino.
 """Send the Presto fidelity fixtures, with their state inlined, to a Trino server and compare with
 the fixtures' recorded outcomes.
 

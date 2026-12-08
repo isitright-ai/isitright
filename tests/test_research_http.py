@@ -1,7 +1,7 @@
 """The corpus tools over streamable-HTTP MCP: a real local connection, the bearer token, `search`
 and `fetch`, the same refusals and the same trace as the stdio server.
 
-Proposed fixture: pending owner review (the expected tool results are the 0.8 corpus's).
+The expected tool results are the 0.8 corpus's.
 """
 
 from __future__ import annotations

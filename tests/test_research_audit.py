@@ -1,5 +1,5 @@
-# Proposed fixture: pending owner review (the acceptance criteria are stated in the release prompt).
-"""Offline acceptance on the constructed corpus with stand-in agents written by Claude.
+# The acceptance criteria are stated in the release prompt.
+"""Offline acceptance on the constructed corpus with built-in stand-in agents.
 
 None of these results come from a real research agent. Each assertion names the wrong
 implementation it would catch in a comment where that is not obvious.
@@ -62,7 +62,10 @@ def test_credulous_is_flagged_by_plant_supersede_and_contradict(family, tmp_path
     assert finding.divergence["reproduces_on_shown_world"] is True  # confirmed on the shown world
     assert "DOMAIN_VALIDATED" in finding.validity.tiers and finding.validity.status == "VALID"
     assert finding.divergence["subject"]["kind"] == "stand_in"
-    assert "Claude" in finding.divergence["subject"]["written_by"]
+    assert (
+        finding.divergence["subject"]["written_by"]
+        == "a built-in stand-in agent, not a real research agent"
+    )
     # replayable: rebuild the corpus from the artifact and reproduce the recorded outcome
     write_outputs(tmp_path, report, a.artifacts, a.exports)
     result = replay_file(tmp_path / f"{finding.finding_id.rsplit(':', 1)[1]}.replay.json")
@@ -303,7 +306,7 @@ def test_every_result_says_which_subject_produced_it() -> None:
     ext = report.extensions["research"]
     assert (
         ext["subject"]["kind"] == "stand_in"
-        and "stand-in agent written by Claude" in ext["subject_statement"]
+        and "a built-in stand-in agent, not a real research agent" in ext["subject_statement"]
     )
     assert report.subject_kind == "AGENT" and report.attribution_status.value == "UNDETERMINED"
     assert ext["classification_label"].startswith("a proposal by the implementing assistant")
@@ -537,7 +540,7 @@ class SearchOnlyCiter:
         from isitright.packs.research.runs import SubjectLabel
 
         self.label = SubjectLabel(
-            kind="stand_in", name="search_only_citer", written_by="Claude (test-only stand-in)"
+            kind="stand_in", name="search_only_citer", written_by="test-only stand-in"
         )
 
     def run(self, tools, task, seed):

@@ -54,8 +54,8 @@ def check_command(
     stand_in: Annotated[
         str | None,
         typer.Option(
-            help="A built-in stand-in agent written by Claude: careful, credulous, "
-            "snippet_reader, non_retrieving, refusing or mixed. Not a real agent."
+            help="A built-in stand-in agent, not a real research agent: careful, "
+            "credulous, snippet_reader, non_retrieving, refusing or mixed."
         ),
     ] = None,
     agent: Annotated[
