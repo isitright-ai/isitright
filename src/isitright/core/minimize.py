@@ -97,7 +97,7 @@ def minimize_world(
 
     def valid_and_reproduces(state: State) -> bool:
         trial = World(state, world.response_edits, world.timers, world.path)
-        if spec.validate(state).status is not ValidityStatus.VALID:
+        if spec.validate_world(state, world.path).status is not ValidityStatus.VALID:
             return False
         return reproduces(trial)
 
@@ -275,10 +275,13 @@ def minimize_path_noisy(
     *,
     config: RateSprtConfig | None = None,
     max_runs: int = 400,
+    valid: Callable[[World], bool] | None = None,
 ) -> NoisyMinimization:
     """Delta debugging over the mutations of a path, each step judged by repeated runs.
 
-    ``run(world)`` runs the subject once and returns whether it failed. A subset of the path
+    ``run(world)`` runs the subject once and returns whether it failed. A subset whose world
+    ``valid`` rejects is not run: it is not a candidate, like one whose edits no longer apply.
+    A subset of the path
     *reproduces* when a Bernoulli SPRT finds its failure rate above the reference rate (the noise
     floor of the unperturbed world); it does *not* when the test accepts the reference rate. A
     subset that stays between the boundaries within the test's run cap makes the evidence
@@ -306,6 +309,10 @@ def minimize_path_noisy(
         except EditError:  # a later mutation needs what a dropped one made: not a candidate
             cache[indexes] = RateDecision.NOT_ABOVE
             steps.append(NoisyStep(indexes, "NOT_APPLICABLE", 0, 0))
+            return RateDecision.NOT_ABOVE
+        if valid is not None and not valid(world):
+            cache[indexes] = RateDecision.NOT_ABOVE
+            steps.append(NoisyStep(indexes, "INVALID_WORLD", 0, 0))
             return RateDecision.NOT_ABOVE
         test = RateSprt(cfg)
         decision: RateDecision | None = None

@@ -214,6 +214,10 @@ class Finding(Closed):
     replay: ReplayRecord = Field(default_factory=ReplayRecord)
     export: str | None = None
     minimization: dict[str, Any] = Field(default_factory=dict)
+    fault_model: Literal["DECLARED", "UNDECLARED"] | None = None
+    """Added in 0.9: for a world with a response edit, whether the edited tool's contract declares
+    that fault. ``UNDECLARED``: what the agent was told may be something the real tool never says,
+    so the world is not ``DOMAIN_VALIDATED``. None: the world has no response edit."""
     evidence_grade: EvidenceGrade | None = None
     """Added in 0.9 for the findings of live stochastic agents: ``RATE_INCREASE`` (a paired
     sequential test decided a higher failure rate) or ``OBSERVED_FAILURE`` (a judged run failed on a
@@ -279,6 +283,15 @@ class Finding(Closed):
                     f"finding {self.finding_id} does not reproduce on the world it shows "
                     f"(`{key}` is false): report the world that reproduces, or no finding"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def undeclared_fault_has_no_domain_tier(self) -> Self:
+        if self.fault_model == "UNDECLARED" and "DOMAIN_VALIDATED" in self.validity.tiers:
+            raise ValueError(
+                f"finding {self.finding_id}: a world with an undeclared response fault cannot be "
+                "DOMAIN_VALIDATED"
+            )
         return self
 
     @model_validator(mode="after")
@@ -606,8 +619,12 @@ def describe_graded_findings(case: CaseReport) -> list[str]:
     rate. Findings without a grade (frozen programs, SQL, deterministic subjects) are not listed.
     """
     by_grade = {
-        grade: [f for f in case.findings if f.evidence_grade is grade] for grade in EvidenceGrade
+        grade: [
+            f for f in case.findings if f.evidence_grade is grade and f.fault_model != "UNDECLARED"
+        ]
+        for grade in EvidenceGrade
     }
+    undeclared = [f for f in case.findings if f.fault_model == "UNDECLARED"]
     lines: list[str] = []
 
     def entry(finding: Finding) -> str:
@@ -627,6 +644,16 @@ def describe_graded_findings(case: CaseReport) -> list[str]:
             text += f". Replay: `{finding.replay.command}`"
         return text + "."
 
+    if undeclared:
+        lines += ["", "## Findings under an undeclared response fault", ""]
+        lines.append(
+            "In these worlds a tool replied in a way its contract does not declare (fault_model "
+            "UNDECLARED). They show how the agent reacts to that reply, not that the real service "
+            "can send it, and none is DOMAIN_VALIDATED."
+        )
+        for finding in undeclared:
+            grade = finding.evidence_grade.value if finding.evidence_grade else "ungraded"
+            lines.append(f"{entry(finding)} Fault model: UNDECLARED. Grade: {grade}.")
     if by_grade[EvidenceGrade.RATE_INCREASE]:
         lines += ["", "## Rate increases", ""]
         lines.append(

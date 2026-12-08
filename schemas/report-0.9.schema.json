@@ -380,6 +380,22 @@
           "default": null,
           "title": "Export"
         },
+        "fault_model": {
+          "anyOf": [
+            {
+              "enum": [
+                "DECLARED",
+                "UNDECLARED"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fault Model"
+        },
         "fidelity": {
           "$ref": "#/$defs/FidelityRecord"
         },

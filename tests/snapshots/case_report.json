@@ -27,6 +27,7 @@
           "divergence": {},
           "evidence_grade": null,
           "export": null,
+          "fault_model": null,
           "fidelity": {
             "engine": "sqlite 3",
             "found_on": "NATIVE_ISOLATED",

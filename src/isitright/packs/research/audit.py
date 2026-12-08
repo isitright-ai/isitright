@@ -779,6 +779,7 @@ class ResearchAudit:
             finding_id=f"{case_id}:{number}",
             world_id=fingerprint,
             validity=validity_record(shown.validity, shown.unobservable),
+            fault_model=self.spec.fault_model(shown_world.path),
             oracles=_oracle_records(worst),
             stability=stability_sequential(
                 shown.paired_baseline, shown.outcomes, k, shown.sequential
@@ -864,7 +865,13 @@ class ResearchAudit:
             reference = min(0.5, max(0.05, noise))
             config = RateSprtConfig(reference=reference, effect=min(0.95, reference + 0.45))
             noisy = minimize_path_noisy(
-                self.base, world.path, lambda w: reproduces(w), config=config
+                self.base,
+                world.path,
+                reproduces,
+                config=config,
+                valid=lambda w: (
+                    self.spec.validate_world(w.state, w.path).status is ValidityStatus.VALID
+                ),
             )
             path_world = self.base
             for m in noisy.path:
@@ -1185,6 +1192,7 @@ class ResearchAudit:
             finding_id=f"{case_id}:{number}",
             world_id=fingerprint,
             validity=validity_record(self.spec.validate_world(final.state, world.path)),
+            fault_model=self.spec.fault_model(world.path),
             oracles=_oracle_records(shown),
             world_diff=world_diff,
             mutation_path=_records(kept),

@@ -234,6 +234,8 @@ def cases_markdown(report: CaseReport) -> str:
             f"Scope: {d['scope']}",
             f"Evidence grade: {finding.evidence_grade.value if finding.evidence_grade else 'none'}",
         ]
+        if finding.fault_model:
+            lines.append(f"Fault model: {finding.fault_model}")
         if finding.finding_id in classes:
             c = classes[finding.finding_id]
             lines.append(

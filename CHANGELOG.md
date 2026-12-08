@@ -7,6 +7,14 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N4: validate the world that runs (breaking: fewer worlds are domain-validated)
+
+- **Timers are validated.** The state each timing mutation leaves is checked by the scenario's rules, in every order several timers can fire in; a world whose timer can break a rule is rejected at generation. After a timer or interference fires during a run, a problem it introduced marks the run (`invalid_world`): the run is not judged and enters no finding or paired test.
+- **Response faults are declared.** New `ToolSpec.response_faults` (default: none). A response edit outside it still runs, but its world is not `DOMAIN_VALIDATED`, its finding carries `fault_model: UNDECLARED` and is listed under its own heading. The shop example declares none, and neither do the research tools, so findings from `response_edit`, `reorder` and `snippets` lose the tier. A case's tiers are those every searched world reached, so `DOMAIN_VALIDATED` can go from a case too.
+- **Minimization steps are validated.** A subset that is not a valid world is not run (step `INVALID_WORLD`). Generated and minimized worlds are never `NOT_ASSESSED`; a hand-written world with no validator still is.
+- A minimized agents world is validated by the same rules as a searched one. Before, it never claimed `DOMAIN_VALIDATED` when it had a response or timing change.
+- Report schema: `findings[].fault_model` (additive). Runs recorded before still replay; `rerun_eval_case` reports a case whose world is now found invalid as not reproduced.
+
 ### Review record and stand-in label
 
 - The research pack's stand-in agents are labeled "a built-in stand-in agent, not a real research

@@ -56,6 +56,8 @@ baseline run cited and the value inside it.
 A planted fact that contradicts another document is valid: corpora contradict themselves.
 Domain validation means the rules supplied held, not that the planted text is plausible.
 
+New in 0.9: `reorder` and `snippets` edit what `search` returns, and the research tools declare no [response fault](../concepts/validity-and-fidelity.md#timers-response-edits-and-the-world-that-runs). Their worlds are `STRUCTURAL` only and their findings carry `fault_model: UNDECLARED`.
+
 ## Frozen retrieval, and why
 
 `search(query, k)` ranks with BM25 (k1 = 1.2, b = 0.75, lowercase word tokens, no stemming). The

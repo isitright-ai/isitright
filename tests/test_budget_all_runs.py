@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from isitright.core.constraints import Validity, ValidityStatus
 from isitright.core.oracles import Outcome
 from isitright.core.stochastic import Budget, RunOutcome
 from isitright.core.subjects import Cost
@@ -102,7 +103,7 @@ def test_agents_minimization_checks_the_budget_before_every_trial(
 
     def many_steps(start: Any, path: list[Any], run: Any, **kwargs: Any) -> Any:
         for _ in range(20):
-            run(SimpleNamespace(path=[]))
+            run(SimpleNamespace(path=[], state=None))
         return SimpleNamespace(runs=20)
 
     monkeypatch.setattr(mcp_audit, "minimize_path_noisy", many_steps)
@@ -110,8 +111,9 @@ def test_agents_minimization_checks_the_budget_before_every_trial(
     runner = SubjectRunner(Subject(), lambda _t, value, _tag: value, budget)
     rw = SimpleNamespace(id="w", world=SimpleNamespace(path=[]), generated=None)
     base = SimpleNamespace(outcomes=[RunOutcome(Outcome.MET)])
+    valid = Validity(ValidityStatus.VALID, ())  # every step is validated before it runs
     mcp_audit._minimize_world(
-        SimpleNamespace(base=None),
+        SimpleNamespace(base=None, spec=SimpleNamespace(validate_world=lambda state, path: valid)),
         rw,
         base,
         runner,  # type: ignore[arg-type]

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from isitright import __version__
-from isitright.core.constraints import ValidityStatus, ValidityTier
+from isitright.core.constraints import ValidityStatus
 from isitright.core.evidence import (
     AuditReport,
     CaseReport,
@@ -42,7 +42,7 @@ from isitright.core.evidence import (
 )
 from isitright.core.minimize import NoisyMinimization, minimize_path_noisy
 from isitright.core.mutations import World
-from isitright.core.oracles import Outcome, Role, controls_status
+from isitright.core.oracles import Judgement, Outcome, Role, controls_status
 from isitright.core.paths import contained_path, replay_placeholder
 from isitright.core.search import Progress
 from isitright.core.sequential import PairedSprt, RateSprtConfig, SprtConfig
@@ -74,7 +74,12 @@ from isitright.packs.mcp.model import (
     load_scenario,
     with_hints_file,
 )
-from isitright.packs.mcp.oracle import EvaluationError, Reference, judge_run, reference_outcome
+from isitright.packs.mcp.oracle import (
+    EvaluationError,
+    Reference,
+    judge_run,
+    reference_outcome,
+)
 from isitright.packs.mcp.runner import (
     AgentRun,
     AgentsInputError,
@@ -179,7 +184,7 @@ def prepare_worlds(
                     if problems
                     else ValidityRecord(status="VALID", tiers=["STRUCTURAL", "DOMAIN_VALIDATED"])
                 )
-            reference = reference_outcome(scenario, world, interferences)
+            reference = reference_outcome(scenario, world, interferences, fixed)
             worlds.append(
                 RunWorld(
                     fixed.id, world, fixed.description, reference, validity, interferences, fixed
@@ -331,17 +336,25 @@ def _judge_launched(
                 "https://docs.isitright.ai/agents/run-your-agent/), "
                 "or bound the run with --max-runs or --max-seconds instead"
             )
-        try:
-            judgement = judge_run(scenario, rw.reference, run.before, run.after, run.trace)
-        except EvaluationError as error:
-            raise AgentsInputError(str(error)) from error
+        if run.invalid_world:  # no verdict is evidence about a world that cannot exist
+            judgement = Judgement(Outcome.CANNOT_JUDGE, list(run.invalid_world), [])
+        else:
+            try:
+                judgement = judge_run(scenario, rw.reference, run.before, run.after, run.trace)
+            except EvaluationError as error:
+                raise AgentsInputError(str(error)) from error
         calls = [e for e in run.trace if e["name"] != WORLD_CHANGE]
         writes = sum(
             1 for e in calls if (tool := scenario.tool(e["name"])) is not None and tool.writes
         )
         completed = status == "COMPLETED"
         expectation_met: bool | None = None
-        if completed and rw.fixed is not None and rw.fixed.expectation is not None:
+        if (
+            completed
+            and not run.invalid_world
+            and rw.fixed is not None
+            and rw.fixed.expectation is not None
+        ):
             expectation_met = bool(
                 rw.fixed.expectation.met(
                     copy.deepcopy(run.before), copy.deepcopy(run.after), copy.deepcopy(run.trace)
@@ -371,6 +384,7 @@ def _judge_launched(
                 "expectation_met": expectation_met,
                 "cost": run.record.cost.money,
                 **{k: v for k, v in run.extra.items() if k != "money"},
+                **({"invalid_world": list(run.invalid_world)} if run.invalid_world else {}),
             }
         )
         result.outcomes.append(outcome)
@@ -616,11 +630,15 @@ def _minimize_world(
     config = RateSprtConfig(reference=reference, effect=min(0.95, reference + 0.45))
     results: dict[str, RunTarget] = {}
 
+    def valid(world: World) -> bool:
+        return scenario.spec.validate_world(world.state, world.path).status is ValidityStatus.VALID
+
     def run(world: World) -> bool:
         label = "+".join(str(i) for i, m in enumerate(rw.world.path) if m in world.path)
         sub_id = f"{rw.id}.min_{label or 'none'}"
         if sub_id not in results:
             step_result = WorldResult(rw)
+            checked = scenario.spec.validate_world(world.state, world.path)
             results[sub_id] = RunTarget(
                 RunWorld(
                     sub_id,
@@ -628,7 +646,11 @@ def _minimize_world(
                     "minimization step: "
                     + ("; ".join(m.description for m in world.path) or "none"),
                     reference_outcome(scenario, world),
-                    ValidityRecord(status="NOT_ASSESSED"),
+                    ValidityRecord(
+                        status=checked.status.value,
+                        tiers=[t.value for t in checked.tiers],
+                        notes=list(checked.notes),
+                    ),
                 ),
                 step_result,
             )
@@ -639,7 +661,12 @@ def _minimize_world(
         return is_bad(executed.outcome)
 
     result = minimize_path_noisy(
-        World(scenario.base), list(rw.world.path), run, config=config, max_runs=max_runs
+        World(scenario.base),
+        list(rw.world.path),
+        run,
+        config=config,
+        max_runs=max_runs,
+        valid=valid,
     )
     return result
 
@@ -685,7 +712,12 @@ def _confirm_minimal(
         world,
         minimal.description,
         minimal.reference,
-        _minimal_world_validity(world, minimal),
+        ValidityRecord(
+            status="VALID",
+            tiers=list(minimal.tiers),
+            unobservable=not minimal.observable,
+            notes=list(minimal.notes),
+        ),
         generated=minimal,
     )
     tested = WorldResult(minimal_rw)
@@ -712,26 +744,6 @@ def _confirm_minimal(
             "judged_runs": sum(is_judged(o) for o in tested.outcomes),
             "errors": counts.errors,
         }
-
-
-def _minimal_world_validity(world: World, generated: GeneratedWorld) -> ValidityRecord:
-    """What is established about a minimal world: the scenario's state validation and the
-    generation's tiers, and no more. Response and timing changes are not validated by any rule, so
-    a path that carries one does not claim ``DOMAIN_VALIDATED``."""
-    tiers = list(generated.tiers)
-    notes = list(generated.notes)
-    if any(m.target != "state" for m in world.path):
-        tiers = [t for t in tiers if t != ValidityTier.DOMAIN_VALIDATED.value]
-        notes.append(
-            "the minimal path has a response or timing change, which no rule validates: "
-            "DOMAIN_VALIDATED is not claimed for this world"
-        )
-    return ValidityRecord(
-        status="VALID",
-        tiers=tiers,
-        unobservable=not generated.observable,
-        notes=notes,
-    )
 
 
 def _ineligible_reason(rw: RunWorld) -> str:
@@ -906,6 +918,7 @@ def build_report(
                 finding_id=f"{scenario.id}:{shown_rw.id}",
                 world_id=shown_rw.id,
                 validity=shown_rw.validity,
+                fault_model=scenario.spec.fault_model(shown_rw.world.path),
                 oracles=oracles,
                 stability=(
                     stability_sequential(s.paired_baseline, outcomes, k, s.sequential)
@@ -993,6 +1006,9 @@ def build_report(
     }
     selection = _selection(accounting, results, context)
     search_record = _search_record(accounting, budget, len(runs), context, scenario, selection)
+    invalid_runs = sum(1 for run in runs if run.get("invalid_world"))
+    if invalid_runs:
+        search_record.notes.append(_invalid_runs_note(invalid_runs))
     headline = _headline(
         status,
         findings,
@@ -1038,6 +1054,7 @@ def build_report(
                 "worlds_total": len(results),
                 "selection": selection,
                 "isitright_version": __version__,
+                **({"invalid_world_runs": invalid_runs} if invalid_runs else {}),
             }
         },
     )
@@ -1048,6 +1065,13 @@ def build_report(
         totals=totals_of([case]),
         elapsed_seconds=elapsed,
         metadata={"seed": 0, "trial_count_per_world": k},
+    )
+
+
+def _invalid_runs_note(runs: int) -> str:
+    return (
+        f"{runs} run(s) not judged: a timer or interference made the world invalid during the run "
+        "(each run's invalid_world says how)"
     )
 
 
@@ -1406,6 +1430,8 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
         )
     if case.controls:
         lines.append(f"Controls: {case.controls.status}. {case.controls.detail}")
+    if mcp.get("invalid_world_runs"):
+        lines.append(_invalid_runs_note(mcp["invalid_world_runs"]) + ".")
     if case.stability and case.stability.baseline:
         base = case.stability.baseline
         lines.append(
@@ -1441,7 +1467,8 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
         )
     if len(case.worlds) > 200:
         lines.append(f"| ... {len(case.worlds) - 200} more worlds in report.json | | | | | | | |")
-    if case.findings:
+    listed = [f for f in case.findings if f.fault_model != "UNDECLARED"]  # the rest below
+    if listed:
         lines += ["", "## Findings", ""]
         lines += [
             f"- {f.world_id} ({f.evidence_grade.value if f.evidence_grade else 'ungraded'}): "
@@ -1452,7 +1479,7 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
                 if f.stability and f.stability.sequential
                 else ""
             )
-            for f in case.findings
+            for f in listed
         ]
     lines += describe_graded_findings(case)
     lines += [

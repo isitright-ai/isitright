@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from isitright.core.constraints import ValidityStatus
 from isitright.core.mutations import (
     EditError,
     ResponseEdit,
@@ -19,7 +21,9 @@ from isitright.core.mutations import (
     apply_edits,
     edits_to_json,
 )
+from isitright.core.world import State
 from isitright.packs.mcp.model import (
+    FixedWorld,
     Interference,
     McpScenario,
     ServiceState,
@@ -37,13 +41,21 @@ class ServiceRuntime:
     response_edits: tuple[ResponseEdit, ...] = ()
     timers: tuple[Timer, ...] = ()
     interferences: tuple[Interference, ...] = ()
+    interference_check: Callable[[ServiceState], list[str]] | None = None
+    """The validator of the hand-written world the interferences belong to, if it has one."""
+    invalid: list[str] = field(default_factory=list)
+    """What the rules reject that a timer or an interference introduced during this run."""
     _state_keys: dict[str, str] = field(default_factory=dict)
     _successes: dict[str, int] = field(default_factory=dict)
     _fired: set[str] = field(default_factory=set)
 
     @staticmethod
     def for_world(
-        scenario: McpScenario, world: World, interferences: tuple[Interference, ...] = ()
+        scenario: McpScenario,
+        world: World,
+        interferences: tuple[Interference, ...] = (),
+        *,
+        fixed: FixedWorld | None = None,
     ) -> ServiceRuntime:
         return ServiceRuntime(
             scenario,
@@ -51,7 +63,8 @@ class ServiceRuntime:
             world.response_edits,
             world.timers,
             interferences,
-            dict(world.state.keys),
+            fixed.validate if fixed is not None else None,
+            _state_keys=dict(world.state.keys),
         )
 
     def call(self, name: str, arguments: dict[str, Any]) -> str:
@@ -68,7 +81,11 @@ class ServiceRuntime:
         return render(result)
 
     def after_call(self, name: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
-        """Fire timers and interferences that match a successful call; describe each change."""
+        """Fire timers and interferences that match a successful call; describe each change.
+
+        A problem the change introduces is added to ``invalid``. It is not part of the change
+        record, which offline replay compares with the recorded one.
+        """
         changes: list[dict[str, Any]] = []
         for timer in self.timers:
             if timer.name not in self._fired and timer.trigger.matches(name, arguments):
@@ -82,14 +99,34 @@ class ServiceRuntime:
                     changes.append({"timer": timer.name, "not_applied": str(error)})
                     continue
                 self.service = self.scenario.layout.to_service(after)
+                self._mark(timer.name, self._problems(before), self._problems(after))
                 changes.append(timer.record or {"edits": edits_to_json(timer.edits)})
         for interference in self.interferences:
             if interference.name not in self._fired and interference.when(
                 self.service, name, arguments
             ):
                 self._fired.add(interference.name)
+                found = self._interference_problems()
                 changes.append(interference.apply(self.service))
+                self._mark(interference.name, found, self._interference_problems())
         return changes
+
+    def _problems(self, state: State) -> list[str]:
+        validity = self.scenario.spec.validate(state)
+        return [] if validity.status is ValidityStatus.VALID else list(validity.problems)
+
+    def _interference_problems(self) -> list[str]:
+        if self.interference_check is None:
+            return []
+        try:
+            return list(self.interference_check(copy.deepcopy(self.service)))
+        except Exception as error:  # a validator that cannot decide is not a pass
+            return [f"validation raised {type(error).__name__}: {error}"]
+
+    def _mark(self, change: str, before: list[str], after: list[str]) -> None:
+        """Only what the change introduced: a rule already broken (by a write of the agent's) is
+        not put on the world."""
+        self.invalid.extend(f"{change}: {p}" for p in after if p not in before)
 
 
 def apply_response_edit(edit: ResponseEdit, result: Any) -> Any:
