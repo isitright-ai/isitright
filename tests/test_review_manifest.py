@@ -49,10 +49,13 @@ def _listed(status: str) -> set[str]:
 
 
 def _tracked(base: Path) -> list[str] | None:
-    """The files git tracks under the scanned roots; None where there is no checkout (an sdist).
+    """The files git tracks under the scanned roots; None where ``base`` is not itself a checkout
+    (an sdist, also one unpacked inside another repository).
 
     Reads the index only: no history and no network.
     """
+    if not (base / ".git").exists():  # a file in a linked worktree
+        return None
     command = ["git", "ls-files", "-z", "--", *MARKED_ROOTS]
     try:
         listed = subprocess.run(command, cwd=base, capture_output=True, check=True).stdout
@@ -219,6 +222,15 @@ def test_a_checkout_that_tracks_nothing_has_no_marked_file(tmp_path: Path) -> No
     _write_marked(tmp_path, "tests/local.txt")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     assert _marked(tmp_path) == set()
+
+
+def test_a_folder_inside_another_checkout_is_walked(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    unpacked = tmp_path / "unpacked"
+    _write_marked(unpacked, "tests/c.py")
+    assert _marked(unpacked) == {"tests/c.py"}
 
 
 def test_no_marked_file_is_listed() -> None:
