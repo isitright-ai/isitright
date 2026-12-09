@@ -17,7 +17,7 @@ re-checks validity, so the result is still a world that could exist.
 An agent only sees what it queries, so shrinking the background of an agent's world would change what
 it reads and add noise. Agent minimization is also noisy: each candidate path is judged by repeated
 runs and a smaller path is kept only when a statistical test says it still fails. It costs runs, so it
-is off by default (`--minimize`).
+is off by default (`--minimize`). A run that errored, could not be judged or was refused by the budget is no observation of that test: it counts toward the run limit only, and a candidate with too few judged runs is undecided (`INSUFFICIENT_JUDGED`), so the path stays unminimized. A candidate whose validity could not be established (`INDETERMINATE_WORLD`) is not run either, and nothing is claimed to be minimal after meeting one. A step the budget ended keeps the runs it used (`OUT_OF_RUNS`).
 
 The [SQL quick start](../get-started/sql.md) shows it: a four-row counterexample reduced to two rows.
 

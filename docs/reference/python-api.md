@@ -94,7 +94,7 @@ from isitright.packs.mcp.model import (
 )
 from isitright.core.entities import EntitySchema, CollectionSpec, FieldSpec, RefSpec
 from isitright.core.hints import Hint, Hints, Provenance
-from isitright.core.spec import WorldSpec, ToolSpec, ParamSpec, Operation
+from isitright.core.spec import WorldSpec, ToolSpec, ResponseFault, ParamSpec, Operation
 ```
 
 | Class | Purpose |

@@ -17,6 +17,7 @@ import operator
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -268,6 +269,9 @@ def _compare(op: type[ast.cmpop], left: Any, right: Any) -> bool:
 class Violation:
     rule: str
     message: str
+    subject: str = ""
+    """What broke the rule (an entity, a repeated value): with the rule, the identity of the
+    violation, so that two states can be compared without comparing messages."""
 
 
 class _Base(BaseModel):
@@ -318,7 +322,7 @@ class NotNull(_Base):
 
     def check(self, schema: EntitySchema, state: State) -> list[Violation]:
         return [
-            Violation(self.label(), f"{atom} has no {self.path}")
+            Violation(self.label(), f"{atom} has no {self.path}", str(atom))
             for atom, value, _ in values_at(schema, state, self.path)
             if value is None
         ]
@@ -353,11 +357,15 @@ class Range(_Base):
             high = self._bound(self.max, spec.type)
             if low is not None and (v < low or (self.min_exclusive and v == low)):
                 out.append(
-                    Violation(self.label(), f"{atom}.{self.path}={value!r} is below {self.min}")
+                    Violation(
+                        self.label(), f"{atom}.{self.path}={value!r} is below {self.min}", str(atom)
+                    )
                 )
             if high is not None and (v > high or (self.max_exclusive and v == high)):
                 out.append(
-                    Violation(self.label(), f"{atom}.{self.path}={value!r} is above {self.max}")
+                    Violation(
+                        self.label(), f"{atom}.{self.path}={value!r} is above {self.max}", str(atom)
+                    )
                 )
         return out
 
@@ -393,7 +401,9 @@ class Pattern(_Base):
     def check(self, schema: EntitySchema, state: State) -> list[Violation]:
         compiled = re.compile(self.regex)
         return [
-            Violation(self.label(), f"{atom}.{self.path}={value!r} does not match {self.regex}")
+            Violation(
+                self.label(), f"{atom}.{self.path}={value!r} does not match {self.regex}", str(atom)
+            )
             for atom, value, present in values_at(schema, state, self.path)
             if present and isinstance(value, str) and not compiled.fullmatch(value)
         ]
@@ -415,7 +425,9 @@ class OneOf(_Base):
 
     def check(self, schema: EntitySchema, state: State) -> list[Violation]:
         return [
-            Violation(self.label(), f"{atom}.{self.path}={value!r} is not in {self.values}")
+            Violation(
+                self.label(), f"{atom}.{self.path}={value!r} is not in {self.values}", str(atom)
+            )
             for atom, value, present in values_at(schema, state, self.path)
             if present and value is not None and value not in self.values
         ]
@@ -462,6 +474,7 @@ class JsonSum(_Base):
                         self.label(),
                         f"{self.collection}[{entity[spec.key]!r}].{self.field} lacks a number "
                         f"for {self.terms}",
+                        repr(entity[spec.key]),
                     )
                 )
                 continue
@@ -471,6 +484,7 @@ class JsonSum(_Base):
                         self.label(),
                         f"{self.collection}[{entity[spec.key]!r}]: {self.field} sums to {total} "
                         f"but {self.equals} is {expected}",
+                        repr(entity[spec.key]),
                     )
                 )
         return out
@@ -495,7 +509,9 @@ class Unique(_Base):
             if None in combo:
                 continue
             if combo in seen:
-                out.append(Violation(self.label(), f"{self.collection} repeats {combo}"))
+                out.append(
+                    Violation(self.label(), f"{self.collection} repeats {combo}", repr(combo))
+                )
             seen.add(combo)
         return out
 
@@ -557,7 +573,8 @@ class FunctionalDependency(_Base):
             left = tuple(entity.get(f) for f in self.determinant)
             right = tuple(entity.get(f) for f in self.dependent)
             if seen.setdefault(left, right) != right:
-                out.append(Violation(self.label(), f"{self.collection}: {left} maps to two values"))
+                message = f"{self.collection}: {left} maps to two values"
+                out.append(Violation(self.label(), message, repr(left)))
         return out
 
 
@@ -614,6 +631,7 @@ class Aggregate(_Base):
                         self.label(),
                         f"{self.parent}[{entity[parent_key]!r}]: {self.agg} of {self.child}."
                         f"{self.child_field} is {total}, {self.parent_field} is {wanted}",
+                        repr(entity[parent_key]),
                     )
                 )
         return out
@@ -635,7 +653,11 @@ class RowExpr(_Base):
         expression = Expression(self.expr)
         env = ExprEnv(spec, state.params)
         return [
-            Violation(self.label(), f"{self.collection}[{e[spec.key]!r}] violates {self.expr}")
+            Violation(
+                self.label(),
+                f"{self.collection}[{e[spec.key]!r}] violates {self.expr}",
+                repr(e[spec.key]),
+            )
             for e in state.entities(self.collection)
             if not expression.holds(e, env)
         ]
@@ -735,6 +757,76 @@ def check_constraints(
         tuple(checked),
         tuple(r.name for r in python_constraints),
     )
+
+
+@dataclass(frozen=True)
+class Assessment:
+    """What the rules reject in one state, with as much identity as each rule gives."""
+
+    located: dict[tuple[str, str], tuple[str, ...]] = dataclass_field(default_factory=dict)
+    """Messages by (rule, subject), for the schema and the declarative rules."""
+    unlocated: dict[str, tuple[str, ...]] = dataclass_field(default_factory=dict)
+    """Messages by rule, for rules that return strings and say nothing about what broke them."""
+    undecided: tuple[str, ...] = ()
+    """Rules that raised: they decided nothing."""
+
+
+def assess(
+    schema: EntitySchema,
+    constraints: list[Constraint],
+    python_constraints: list[PythonConstraint],
+    state: State,
+) -> Assessment:
+    located: dict[tuple[str, str], tuple[str, ...]] = {}
+    for message in schema.check_structural(state):
+        located[("", message)] = (*located.get(("", message), ()), message)
+    for constraint in constraints:
+        for violation in constraint.check(schema, state):
+            key = (violation.rule, violation.subject)
+            text = f"{violation.rule}: {violation.message}"
+            located[key] = (*located.get(key, ()), text)
+    unlocated: dict[str, tuple[str, ...]] = {}
+    undecided: list[str] = []
+    for rule in python_constraints:
+        try:
+            found = tuple(f"{rule.name}: {message}" for message in rule.check_fn(state))
+        except Exception as error:
+            undecided.append(f"{rule.name} raised {type(error).__name__}: {error}")
+            continue
+        if found:
+            unlocated[rule.name] = found
+    return Assessment(located, unlocated, tuple(undecided))
+
+
+def introduced(before: Assessment, after: Assessment) -> list[str]:
+    """Why a change from ``before`` to ``after`` leaves a state that cannot be vouched for.
+
+    A violation with the same identity and the same message persists and is not counted. A new
+    identity is the change's. The same identity with another message, and any report of a rule
+    without identities that was already reporting, cannot be attributed: both are counted, as is a
+    rule that could not decide. Empty only when the change demonstrably introduced nothing.
+    """
+    out: list[str] = []
+    for key, messages in after.located.items():
+        was = before.located.get(key)
+        if was is None:
+            out.extend(messages)
+        elif sorted(was) != sorted(messages):
+            out.extend(
+                f"cannot be attributed (broken before the change, differently): {m}"
+                for m in messages
+            )
+    for name, messages in after.unlocated.items():
+        if name not in before.unlocated:
+            out.extend(messages)
+        else:
+            out.extend(
+                "cannot be attributed (the rule reported before the change and names no "
+                f"subject): {m}"
+                for m in messages
+            )
+    out.extend(after.undecided)
+    return out
 
 
 def check_paths(schema: EntitySchema, constraints: list[Constraint]) -> None:

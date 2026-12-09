@@ -1096,39 +1096,6 @@ def test_a_rate_increase_must_rest_on_runs_of_the_world_it_shows() -> None:
         Finding.model_validate(data)
 
 
-# -- agents: a minimal world claims no more validation than the rules give -----------------------
-
-
-def test_a_minimal_world_with_a_response_or_timing_change_does_not_claim_domain_validation() -> (
-    None
-):
-    from types import SimpleNamespace
-
-    from isitright.packs.mcp.audit import _minimal_world_validity
-
-    generated = SimpleNamespace(
-        tiers=["STRUCTURAL", "DOMAIN_VALIDATED", "OBSERVABLE"], notes=["n"], observable=True
-    )
-    state_only = World(_state([]), path=(_mutation("boundary", _set("x")),))
-    with_response = World(
-        _state([]),
-        path=(
-            _mutation("boundary", _set("x")),
-            Mutation(family="noise", target="response", description="d"),
-        ),
-    )
-    with_timer = World(
-        _state([]), path=(Mutation(family="late", target="timing", description="d"),)
-    )
-    kept = _minimal_world_validity(state_only, generated)  # type: ignore[arg-type]
-    assert kept.tiers == ["STRUCTURAL", "DOMAIN_VALIDATED", "OBSERVABLE"] and kept.notes == ["n"]
-    for world in (with_response, with_timer):
-        weaker = _minimal_world_validity(world, generated)  # type: ignore[arg-type]
-        assert weaker.tiers == ["STRUCTURAL", "OBSERVABLE"]
-        assert weaker.status == "VALID"
-        assert "no rule validates" in weaker.notes[-1]
-
-
 # -- an artifact must hold the world its finding shows ------------------------------------------
 
 

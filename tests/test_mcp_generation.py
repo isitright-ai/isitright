@@ -84,9 +84,10 @@ def test_generated_worlds_are_valid_and_carry_the_hints_that_led_to_them(
     for world in level_one:
         assert shop.spec.validate(world.world.state).status is ValidityStatus.VALID
         assert "STRUCTURAL" in world.tiers
-        # A JSON edit has no rule over the content in the shop, so it is STRUCTURAL only and says
-        # so; every other generated world keeps the tier (was: every world had both tiers).
-        if "json_edit" in world.families:
+        # A JSON edit has no rule over the content in the shop, and no shop tool declares a
+        # response fault: both are STRUCTURAL only and say so; every other generated world keeps
+        # the tier.
+        if "json_edit" in world.families or world.world.response_edits:
             assert "DOMAIN_VALIDATED" not in world.tiers and world.notes
         else:
             assert "DOMAIN_VALIDATED" in world.tiers

@@ -74,6 +74,8 @@ stratum reads "no finding in n of m worlds". Neither is evidence of correctness.
 
 A fixed world with no validator runs and is graded, and its `validity` stays `NOT_ASSESSED` (no tier is claimed, in the world's entry, the finding, the case and `report.md`); a world whose validator reports problems is `INVALID` and is not run. Read a grade on a `NOT_ASSESSED` world as conditional on that world as run.
 
+A run in which a timer or interference left a state your rules reject is not judged: it is listed with `invalid_world`, counted in `report.md`, and is evidence neither way. If no changed world has a judged run, the case is `INCONCLUSIVE`. A case's tiers are those every searched world reached, so one world with an [undeclared response fault](../concepts/validity-and-fidelity.md#timers-response-edits-and-the-world-that-runs) removes `DOMAIN_VALIDATED` from the case; each finding keeps its own.
+
 For each finding: its evidence grade, the world and its role, which invariants or expectations failed, the [oracle](../concepts/oracles-and-roles.md)'s
 outcome, [validity tiers](../concepts/validity-and-fidelity.md#validity-tiers), the world diff, the mutation path with the hints that led to it, run
 counts against the baseline and the sequential test's record. `example_run_dir` points at a run

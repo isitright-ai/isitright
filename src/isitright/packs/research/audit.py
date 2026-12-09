@@ -15,9 +15,9 @@ import json
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
-from isitright.core.constraints import Validity, ValidityStatus
+from isitright.core.constraints import Validity, ValidityStatus, ValidityTier
 from isitright.core.evidence import (
     CaseReport,
     ControlsRecord,
@@ -33,6 +33,7 @@ from isitright.core.evidence import (
     ValidityRecord,
     WorldRecord,
     headline_for,
+    summarize_validity,
 )
 from isitright.core.hints import Hint, Hints
 from isitright.core.minimize import minimize_path_noisy, minimize_world
@@ -40,6 +41,7 @@ from isitright.core.mutations import Candidate, Mutation, Mutator, World
 from isitright.core.oracles import Outcome, Role, controls_status
 from isitright.core.replay import ReplayArtifact
 from isitright.core.search import Evaluation, SearchResult, Verdict, search
+from isitright.core.search import Finding as Disagreement
 from isitright.core.sequential import PairedSprt, RateSprtConfig, SprtConfig
 from isitright.core.shown import (
     built_from,
@@ -56,6 +58,7 @@ from isitright.core.stochastic import (
     RunOutcome,
     SubjectRunner,
     count,
+    counted,
     grade_of,
     is_bad,
     is_judged,
@@ -273,6 +276,11 @@ class ResearchAudit:
         stats: FrozenStats | None = None,
     ) -> None:
         self.config = config or AuditConfig()
+        if self.config.max_findings < 1:
+            raise ResearchInputError(
+                f"max_findings must be at least 1, not {self.config.max_findings}: with none the "
+                "case status and the CI result would not follow from any finding"
+            )
         self.task = task
         if task.cutoff and "cutoff" not in state.params:
             state = state.evolve(params={"cutoff": task.cutoff})
@@ -290,6 +298,7 @@ class ResearchAudit:
             state.entities(COLLECTION), self.config.retriever
         )
         self.artifacts: dict[str, ReplayArtifact] = {}
+        self._finding_cap: dict[str, Any] = {}
         self.exports: dict[str, Any] = {}
         self.baseline_runs: list[RecordedRun] = []
         self.cannot_judge_rows: list[dict[str, Any]] = []
@@ -634,10 +643,21 @@ class ResearchAudit:
         hints: Hints,
         budget: Budget,
     ) -> list[Finding]:
-        ordered = sorted(
-            result.findings,
-            key=lambda f: (-len(f.validity.tiers), len(f.candidate.world.path)),
-        )[: self.config.max_findings]
+        def kind(found: Disagreement) -> tuple[bool, bool, bool]:
+            wr = results[found.candidate.world.fingerprint()]
+            return (
+                not subject.stochastic or grade_of(wr.sequential) is EvidenceGrade.RATE_INCREASE,
+                ValidityTier.DOMAIN_VALIDATED in found.validity.tiers,
+                self.spec.fault_model(found.candidate.world.path) == "UNDECLARED",
+            )
+
+        ordered = self._capped(
+            sorted(
+                result.findings,
+                key=lambda f: (-len(f.validity.tiers), len(f.candidate.world.path)),
+            ),
+            kind,
+        )
         out: list[Finding] = []
         for number, found in enumerate(ordered, start=1):
             minimize = self.config.minimize and number <= self.config.minimized_findings
@@ -657,6 +677,30 @@ class ResearchAudit:
                 )
             )
         return out
+
+    def _capped(
+        self, found: list[Disagreement], kind: Callable[[Disagreement], tuple[bool, bool, bool]]
+    ) -> list[Disagreement]:
+        """The disagreeing worlds written up as findings, with a record of those left out."""
+        limit = self.config.max_findings
+        kept = retained_findings(found, kind, limit)
+        keys = ("domain_validated", "structural_or_less", "undeclared_fault")
+
+        def counts(items: list[Disagreement]) -> dict[str, int]:
+            out = dict.fromkeys(keys, 0)
+            for item in items:
+                _, domain, undeclared = kind(item)
+                out[keys[2] if undeclared else keys[0] if domain else keys[1]] += 1
+            return out
+
+        discovered, retained = counts(found), counts(kept)
+        self._finding_cap = {
+            "limit": limit,
+            "discovered": discovered,
+            "retained": retained,
+            "omitted": {key: discovered[key] - retained[key] for key in keys},
+        }
+        return kept
 
     def _confirm(self, subject: Subject, placed: _Placed, k: int) -> None:
         """Run a world the search did not run, the way it ran its worlds: ``k`` runs and, for a
@@ -779,6 +823,7 @@ class ResearchAudit:
             finding_id=f"{case_id}:{number}",
             world_id=fingerprint,
             validity=validity_record(shown.validity, shown.unobservable),
+            fault_model=self.spec.fault_model(shown_world.path),
             oracles=_oracle_records(worst),
             stability=stability_sequential(
                 shown.paired_baseline, shown.outcomes, k, shown.sequential
@@ -846,25 +891,44 @@ class ResearchAudit:
         kind: Expect | None,
         budget: Budget,
     ) -> tuple[World, dict[str, Any]]:
-        def reproduces(candidate: World) -> bool:
+        refused = False
+        unjudged = 0
+
+        def observe(candidate: World) -> bool | None:
+            """Whether one run reproduces the disagreement; None when it could not be judged."""
+            nonlocal refused, unjudged
             wr = WorldResult(candidate, self.base_validity)
             try:
                 executed = self._runner.run(_Placed(candidate, wr), "minimize", after_search=True)
             except Exception:
-                return False
+                unjudged += 1
+                return None
             if executed is None:
-                return False  # not shown to reproduce: the minimizer keeps what it has
-            if not is_bad(executed.outcome) or not wr.judged:
+                refused = True  # the budget is spent: there was no run
+                return None
+            if not counted(executed.outcome) or not wr.judged:
+                unjudged += 1
+                return None
+            if not is_bad(executed.outcome):
                 return False
             return kind is None or wr.judged[0].expectation.kind is kind
 
+        def reproduces(candidate: World) -> bool:
+            return observe(candidate) is True  # not shown to reproduce: keep what we have
+
         if subject.stochastic:
             # The noise floor of a subset is the baseline's own failure rate, not a constant.
-            noise = sum(is_bad(o) for o in baseline_outcomes) / max(len(baseline_outcomes), 1)
+            judged_baseline = sum(counted(o) for o in baseline_outcomes)
+            noise = sum(is_bad(o) for o in baseline_outcomes) / max(judged_baseline, 1)
             reference = min(0.5, max(0.05, noise))
             config = RateSprtConfig(reference=reference, effect=min(0.95, reference + 0.45))
             noisy = minimize_path_noisy(
-                self.base, world.path, lambda w: reproduces(w), config=config
+                self.base,
+                world.path,
+                observe,
+                spent=lambda: refused,
+                config=config,
+                valid=lambda w: self.spec.validate_world(w.state, w.path).status,
             )
             path_world = self.base
             for m in noisy.path:
@@ -878,7 +942,7 @@ class ResearchAudit:
                 "note": noisy.note,
                 "reference_failure_rate": reference,
                 "reference_basis": f"{sum(is_bad(o) for o in baseline_outcomes)} failed of "
-                f"{len(baseline_outcomes)} baseline runs, within 5% to 50%",
+                f"{judged_baseline} judged baseline runs, within 5% to 50%",
                 "documents_before": len(documents_of(world.state)),
                 "documents_after": len(documents_of(path_world.state)),
             }
@@ -892,7 +956,8 @@ class ResearchAudit:
         return minimized.world, {
             "minimized": True,
             "mode": "corpus (frozen index statistics: kept ranks do not move)",
-            "complete": minimized.complete,
+            # a trial that could not be judged says nothing about the smaller world
+            "complete": minimized.complete and not unjudged and not refused,
             "attempts": minimized.attempts,
             "documents_before": minimized.atoms_before,
             "documents_after": minimized.atoms_after,
@@ -1018,9 +1083,17 @@ class ResearchAudit:
             depth=1,
             stop_on_first=False,
         )
+        kept = self._capped(
+            result.findings,
+            lambda f: (
+                True,  # a recorded report is deterministic: every finding is a counterexample
+                ValidityTier.DOMAIN_VALIDATED in f.validity.tiers,
+                self.spec.fault_model(f.candidate.world.path) == "UNDECLARED",
+            ),
+        )
         findings = [
             self._frozen_finding(i, f.candidate.world, f.validity, recorded, fact, results)
-            for i, f in enumerate(result.findings[: config.max_findings], start=1)
+            for i, f in enumerate(kept, start=1)
         ]
         self._frozen_fidelity = fidelity
         return self._report(
@@ -1185,6 +1258,7 @@ class ResearchAudit:
             finding_id=f"{case_id}:{number}",
             world_id=fingerprint,
             validity=validity_record(self.spec.validate_world(final.state, world.path)),
+            fault_model=self.spec.fault_model(world.path),
             oracles=_oracle_records(shown),
             world_diff=world_diff,
             mutation_path=_records(kept),
@@ -1354,6 +1428,13 @@ class ResearchAudit:
             if findings
             else "no disagreement found within the budget"
         )
+        cap = self._finding_cap
+        omitted = sum(cap["omitted"].values()) if cap else 0
+        if omitted:
+            summary += (
+                f"; {omitted} further disagreeing world(s) over the limit of {cap['limit']} "
+                "findings are counted, not written up"
+            )
         if unobservable:
             summary += f"; {len(unobservable)} change(s) no query can retrieve (UNOBSERVABLE)"
         if self.cannot_judge_rows:
@@ -1381,6 +1462,14 @@ class ResearchAudit:
             subject_kind=subject.kind.value,
             divergence_status=status,
             validity=first.validity if first else base_valid,
+            validity_summary=summarize_validity(
+                [
+                    validity_record(wr.validity, wr.unobservable)
+                    for wr in mutated
+                    if wr.outcomes or (mode == "frozen" and not wr.not_run)
+                ],
+                findings,
+            ),
             execution_fidelity=first.fidelity
             if first
             else FidelityRecord(found_on="SIMULATED", engine="frozen BM25 (isitright)"),
@@ -1456,6 +1545,7 @@ class ResearchAudit:
                         "opened": baseline_runs[0].opened(),
                     },
                     "flip_table": flips,
+                    **({"finding_cap": cap} if cap else {}),
                     **({"frozen_fidelity": self._frozen_fidelity} if mode == "frozen" else {}),
                     **(
                         {"own_retriever_fidelity": self.own_retriever_fidelity(baseline_runs)}
@@ -1582,6 +1672,34 @@ class ResearchAudit:
             for b in behaviors[:1]:
                 row["behaviors"][b] = row["behaviors"].get(b, 0) + 1
         return records, flips
+
+
+_Item = TypeVar("_Item")
+
+
+def retained_findings(
+    items: Sequence[_Item], kind: Callable[[_Item], tuple[bool, bool, bool]], limit: int
+) -> list[_Item]:
+    """At most ``limit`` of ``items``, in priority order.
+
+    ``kind`` gives (counterexample, domain-validated, undeclared fault). Priority is
+    counterexamples first and domain-validated first among them. The best item is taken first, so
+    that no limit removes what decides the case status or a CI gate; then the best robustness
+    (undeclared fault) item, so that they stay visible; then the best of every other kind, before
+    any second item of one kind.
+    """
+    kinds = [kind(item) for item in items]
+    order = sorted(range(len(items)), key=lambda i: (not kinds[i][0], not kinds[i][1]))
+    first: dict[tuple[bool, bool, bool], int] = {}
+    for index in order:
+        first.setdefault(kinds[index], index)
+    leading = sorted(first.values(), key=lambda i: (i != order[0], not kinds[i][2]))
+    chosen = set(leading[:limit])
+    for index in order:
+        if len(chosen) >= limit:
+            break
+        chosen.add(index)
+    return [items[i] for i in order if i in chosen]
 
 
 def _subject_statement(label: SubjectLabel, mode: str) -> str:

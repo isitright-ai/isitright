@@ -40,13 +40,25 @@ it passed. A candidate passes the tiers that apply to it, and the report lists t
 | Tier | Meaning | Example |
 |---|---|---|
 | `STRUCTURAL` | Keys, types, references and engine constraints hold | A foreign key points to an existing row |
-| `DOMAIN_VALIDATED` | Every domain rule you provided holds | `income >= 0`; payments sum to the order total |
+| `DOMAIN_VALIDATED` | Every domain rule you provided holds, and no reply was edited in a way its tool does not declare | `income >= 0`; payments sum to the order total |
 | `REACHABLE` | The state can arise through the service's own operations | Built by the `prior_operation` family |
 | `TASK_CONSISTENT` | The task's story still makes sense in this world | The customer named in the task exists, unless the [mutation](worlds-and-mutations.md#mutations) tests exactly that |
 | `OBSERVABLE` | The agent can see the change through some read tool | A refund that no tool exposes is unobservable |
 | `SIMULATOR_CONSISTENT` | A simulated user's knowledge matches the world | Reserved; there is no simulated user yet |
 
 Other values are `INVALID` (rejected before execution), `INDETERMINATE` and `NOT_ASSESSED`.
+
+### Timers, response edits and the world that runs
+
+New in 0.9. The tiers describe the world as it runs, not only the state it starts in.
+
+- **Timers.** The state a [timing mutation](worlds-and-mutations.md#mutations) leaves when it fires is checked by the same rules as the starting state, for every order in which several timers can fire. A world whose timer can break a rule is rejected at generation, before any agent run.
+- **During a run.** The agent's own writes can make a state the generator never saw. After a timer fires, isitright checks the state again; if the timer introduced a problem, the run is marked (`invalid_world` in its record), is not judged and enters no finding or paired test. A hand-written interference is checked with its fixed world's `validate`; a fixed world with no validator is not checked.
+- **Attribution.** The schema and declarative rules say what broke them, so a violation that was there before and is unchanged is not put on the timer, and one that appears on another entity is. When it cannot be told, the run is marked: the same entity broken differently; any report of a Python rule or a `validate` function that was already reporting, because strings carry no identity (the same message can come from another entity); a rule that raises after the change. The price is that a run in which the agent had already broken a Python rule is not judged once a timer fires. Declarative rules avoid it.
+- **Bound.** Several timers are checked in every order they can fire in, up to 500 firings. Beyond that the world is `INDETERMINATE` and is not run.
+- **Response edits.** A tool declares the reply faults its contract permits in [`ToolSpec.response_faults`](../agents/write-a-scenario.md#response-faults). A response edit outside that list still runs, because it shows how the agent reacts, but the world is not `DOMAIN_VALIDATED`, its finding carries `fault_model: UNDECLARED`, and `report.md` lists it under its own heading. The research pack's `search` and `open` declare none.
+- **Minimization.** Every subset that minimization tries is validated first. One that is not valid is not run.
+- **Case tiers.** The tiers of an agents case are what all of its searched worlds share. They are not the strength of the best finding: read each finding's validity, and `validity_summary`. A research case's tiers are its first finding's.
 
 `DOMAIN_VALIDATED` means "passed the rules you provided", not "plausible in the real world". The
 quality of this tier is the quality of your rules. With no [domain rules](../sql/domain-constraints.md) a SQL counterexample is

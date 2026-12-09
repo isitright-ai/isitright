@@ -34,7 +34,13 @@ class ReplayOutcome:
     world_id: str
     trial: int
     reproduced: bool
+    """The calls, the states and, where one was recorded, the verdict."""
     detail: str
+    trace_reproduced: bool = False
+    verdict_reproduced: bool | None = None
+    """None when there was no recorded verdict to compare."""
+    invalid_world: bool = False
+    """A change during the run leaves a world the rules reject."""
 
 
 def _canonical(value: object) -> str:
@@ -52,11 +58,13 @@ def replay_events(
     world: World,
     interferences: Any,
     events: list[TraceDict],
+    runtime: Any = None,
 ) -> tuple[bool, str, dict[str, Any] | None]:
-    """Re-execute the calls; returns (ok, detail, final service state)."""
+    """Re-execute the calls; returns (ok, detail, final service state). A ``runtime`` passed in
+    is the one used, so that the caller can read what it found."""
     from isitright.packs.mcp.runtime import ServiceRuntime
 
-    runtime = ServiceRuntime.for_world(scenario, world, interferences)
+    runtime = runtime or ServiceRuntime.for_world(scenario, world, interferences)
     expected_changes: list[dict[str, Any]] = []
     for event in events:
         if event["name"] == WORLD_CHANGE:
@@ -85,8 +93,22 @@ def replay_events(
 def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> ReplayOutcome:
     run_dir = contained_path(output_dir, str(run["run_dir"]), what="run directory")
 
-    def outcome(ok: bool, detail: str) -> ReplayOutcome:
-        return ReplayOutcome(run["world_id"], run["trial"], ok, detail)
+    def outcome(
+        ok: bool,
+        detail: str,
+        trace: bool | None = None,
+        verdict: bool | None = None,
+        invalid: bool = False,
+    ) -> ReplayOutcome:
+        return ReplayOutcome(
+            run["world_id"],
+            run["trial"],
+            ok,
+            detail,
+            ok if trace is None else trace,
+            verdict,
+            invalid,
+        )
 
     if not (run_dir / "state_before.json").is_file():
         if run["run_status"] != "COMPLETED":
@@ -102,23 +124,66 @@ def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> 
 
     from isitright.packs.mcp.runtime import ServiceRuntime
 
+    fixed = scenario.fixed(run["fixed_id"]) if run.get("fixed_id") else None
     start = ServiceRuntime.for_world(scenario, world, interferences).service
     if _canonical(start) != _canonical(read_state(run_dir / "state_before.json")):
         return outcome(False, "the world now builds a different starting state than was recorded")
-    ok, detail, final = replay_events(scenario, world, interferences, events)
+    runtime = ServiceRuntime.for_world(scenario, world, interferences, fixed=fixed)
+    ok, detail, final = replay_events(scenario, world, interferences, events, runtime)
     if not ok or final is None:
         return outcome(False, detail)
     if _canonical(final) != _canonical(read_state(run_dir / "state_after.json")):
         return outcome(False, "the replayed final state differs from the recorded one")
-    reference = reference_outcome(scenario, world, interferences)
+    calls = sum(1 for e in events if e["name"] != WORLD_CHANGE)
+    if run.get("invalid_world"):
+        if not runtime.invalid:
+            return outcome(False, "the run is recorded as made in an invalid world; replay is not")
+        return outcome(
+            True,
+            f"{calls} calls re-executed; state matches; the run was made in a world a change "
+            "made invalid, so it is not judged",
+            invalid=True,
+        )
+    reference = reference_outcome(scenario, world, interferences, fixed)
     judgement = judge_run(scenario, reference, start, final, events)
+    note = ""
+    # a recording made before such worlds were refused: compare the verdict given then, and say
+    # what the rules now find, in the run, in the reference procedure, or in both
+    found_now = []
+    if runtime.invalid:
+        found_now.append(
+            "a change during the run made the world invalid: " + "; ".join(runtime.invalid[:3])
+        )
+    if reference.invalid_world:
+        found_now.append("a change during the reference procedure made the world invalid")
+    if found_now:
+        reference = reference_outcome(scenario, world, interferences, fixed, reject_invalid=False)
+        judgement = judge_run(scenario, reference, start, final, events)
+        note = "; the rules now find that " + " and ".join(found_now)
+    invalid = bool(found_now)
     recorded = sorted((v["invariant"], v["message"]) for v in run["violations"])
     if sorted(judgement.violations) != recorded:
-        return outcome(False, "invariant verdicts differ from the recorded ones")
+        return outcome(
+            False,
+            "invariant verdicts differ from the recorded ones" + note,
+            trace=True,
+            verdict=False,
+            invalid=invalid,
+        )
     if run["run_status"] == "COMPLETED" and judgement.outcome.value != run["outcome"]:
-        return outcome(False, "the oracle verdict differs from the recorded one")
-    calls = sum(1 for e in events if e["name"] != WORLD_CHANGE)
-    return outcome(True, f"{calls} calls re-executed; state and verdicts match")
+        return outcome(
+            False,
+            "the oracle verdict differs from the recorded one" + note,
+            trace=True,
+            verdict=False,
+            invalid=invalid,
+        )
+    return outcome(
+        True,
+        f"{calls} calls re-executed; state and verdicts match{note}",
+        verdict=True,
+        invalid=invalid,
+    )
 
 
 def _rejudge(
@@ -199,19 +264,35 @@ def rerun_eval_case(case: EvalCase, scenario: McpScenario | str | None = None) -
             "reproduced": False,
             "detail": "an external server cannot be re-executed offline; replay the report instead",
         }
-    if payload.get("fixed_id"):
-        world, interferences = world_of(scenario, scenario.fixed(payload["fixed_id"]))
-    else:
-        world, interferences = World.from_json(payload["world"]), ()
-    ok, detail, final = replay_events(scenario, world, interferences, payload["trace"])
-    if not ok or final is None:
-        return {"reproduced": False, "detail": detail}
     from isitright.packs.mcp.runtime import ServiceRuntime
 
+    fixed = scenario.fixed(payload["fixed_id"]) if payload.get("fixed_id") else None
+    if fixed is not None:
+        world, interferences = world_of(scenario, fixed)
+    else:
+        world, interferences = World.from_json(payload["world"]), ()
+    runtime = ServiceRuntime.for_world(scenario, world, interferences, fixed=fixed)
+    ok, detail, final = replay_events(scenario, world, interferences, payload["trace"], runtime)
+    if not ok or final is None:
+        return {"reproduced": False, "detail": detail}
+    reference = reference_outcome(scenario, world, interferences, fixed)
+    if runtime.invalid or reference.invalid_world:
+        found = []
+        if runtime.invalid:
+            found.append(
+                "a change during the run makes the world invalid: " + "; ".join(runtime.invalid[:3])
+            )
+        if reference.invalid_world:
+            found.append("a change during the reference procedure makes the world invalid")
+        return {
+            "reproduced": False,
+            "reason": "INVALID_WORLD",
+            "detail": "there is no disagreement on a valid world: " + " and ".join(found),
+        }
     before = ServiceRuntime.for_world(scenario, world, interferences).service
     judgement = judge_run(
         scenario,
-        reference_outcome(scenario, world, interferences),
+        reference,
         before,
         final,
         payload["trace"],

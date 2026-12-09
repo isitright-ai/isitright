@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,10 +21,24 @@ from isitright.core.constraints import (
 )
 from isitright.core.entities import EntitySchema, ModelError
 from isitright.core.values import unsupported_pattern
-from isitright.core.world import Atom, State
+from isitright.core.world import Atom, State, canonical_json
 
 if TYPE_CHECKING:
-    from isitright.core.mutations import Mutation
+    from isitright.core.mutations import Mutation, ResponseEdit
+
+FaultModel = Literal["DECLARED", "UNDECLARED"]
+MAX_TIMER_FIRINGS = 500
+"""The most timer firings checked for one world. Beyond it the world is INDETERMINATE."""
+
+
+class ResponseFault(BaseModel):
+    """A way a tool's reply may depart from the plain answer that the tool's contract permits."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: Literal["reorder", "drop_field", "empty_ack", "error"]
+    field: str | None = None
+    """The output key reordered or dropped; None for ``empty_ack`` and ``error``."""
 
 
 class ToolSpec(BaseModel):
@@ -43,6 +57,9 @@ class ToolSpec(BaseModel):
     """For a tool that returns a list under one key (``orders``): response edits may reorder it."""
     nested_lists: list[str] = Field(default_factory=list)
     """Output keys holding lists (``payments``) that a response edit may drop."""
+    response_faults: list[ResponseFault] = Field(default_factory=list)
+    """The response faults the tool's contract permits. A response edit outside this list still
+    runs; a world that has one is not ``DOMAIN_VALIDATED``."""
 
 
 class ParamSpec(BaseModel):
@@ -74,6 +91,19 @@ class Operation:
     touches: Callable[[dict[str, Any]], list[Atom]] = lambda _: []
 
 
+def _response_edits(path: Sequence[Mutation]) -> list[ResponseEdit]:
+    return [m.response for m in path if m.target == "response" and m.response is not None]
+
+
+def _fault_name(edit: ResponseEdit) -> str:
+    return f"{edit.tool} {edit.op}" + (f" {edit.field}" if edit.field else "")
+
+
+def _without_domain(validity: Validity, note: str) -> Validity:
+    tiers = tuple(t for t in validity.tiers if t is not ValidityTier.DOMAIN_VALIDATED)
+    return replace(validity, tiers=tiers, notes=(*validity.notes, note))
+
+
 @dataclass
 class WorldSpec:
     id: str
@@ -95,12 +125,26 @@ class WorldSpec:
         return check_constraints(self.schema, self.constraints, self.python_constraints, state)
 
     def validate_world(self, state: State, path: Sequence[Mutation] = ()) -> Validity:
-        """Validity of a mutated state. A mutation of a ``json`` field that no declared rule reads
-        withholds DOMAIN_VALIDATED: nothing checked what the edit did to the content. A check-only
-        Python rule cannot be inspected, so it does not count as coverage."""
+        """Validity of a mutated world: its state, the states its timers can leave, and its edits.
+
+        The states after the timers fire are checked like the state itself. Two things withhold
+        DOMAIN_VALIDATED: a response edit its tool does not declare, and a mutation of a ``json``
+        field that no declared rule reads, since nothing checked what the edit did to the content.
+        A check-only Python rule cannot be inspected, so it does not count as coverage."""
         validity = self.validate(state)
         if validity.status is not ValidityStatus.VALID:
             return validity
+        fired = self._after_timers(state, path)
+        if fired is not None:
+            return fired
+        undeclared = [e for e in _response_edits(path) if not self.permits(e)]
+        if undeclared:
+            names = ", ".join(sorted({_fault_name(e) for e in undeclared}))
+            validity = _without_domain(
+                validity,
+                f"response edit(s) the tool's contract does not declare ({names}): STRUCTURAL "
+                "only, not DOMAIN_VALIDATED",
+            )
         covered = {p for rule in self.constraints for p in rule.paths()}
         uncovered = sorted(
             {
@@ -114,12 +158,81 @@ class WorldSpec:
         )
         if not uncovered:
             return validity
-        tiers = tuple(t for t in validity.tiers if t is not ValidityTier.DOMAIN_VALIDATED)
-        note = (
+        return _without_domain(
+            validity,
             f"{', '.join(uncovered)} edited with no declared rule over its content: STRUCTURAL "
-            "only, not DOMAIN_VALIDATED"
+            "only, not DOMAIN_VALIDATED",
         )
-        return replace(validity, tiers=tiers, notes=(*validity.notes, note))
+
+    def permits(self, edit: ResponseEdit) -> bool:
+        """Whether the contract of the edited tool declares this fault, by operation and field."""
+        return any(
+            fault.op == edit.op and fault.field == edit.field
+            for tool in self.tools
+            if tool.name == edit.tool
+            for fault in tool.response_faults
+        )
+
+    def fault_model(self, path: Sequence[Mutation]) -> FaultModel | None:
+        """None for a path with no response edit; UNDECLARED if any of them is not declared."""
+        edits = _response_edits(path)
+        if not edits:
+            return None
+        return "DECLARED" if all(self.permits(e) for e in edits) else "UNDECLARED"
+
+    def _after_timers(self, state: State, path: Sequence[Mutation]) -> Validity | None:
+        """The validity of the first state the path's timers can leave that is not valid, or None.
+
+        Triggers can fire in any order and only some may fire, so every order of every subset is
+        checked. A state, and a state with the same timers left, is looked at once. A timer whose
+        target is gone changes nothing, as at run time. When the orders are too many to finish,
+        the answer is INDETERMINATE: part of them says nothing about the rest.
+        """
+        from isitright.core.mutations import (  # mutations imports this module
+            EditError,
+            apply_edits,
+            edits_to_json,
+        )
+
+        timers = [m.edits for m in path if m.target == "timing" and m.trigger is not None]
+        names = [canonical_json(edits_to_json(edits)) for edits in timers]
+        checked = {state.fingerprint()}
+        seen: set[tuple[str, tuple[str, ...]]] = set()
+        stack = [(state, tuple(range(len(timers))))]
+        fired = 0
+        while stack:
+            current, left = stack.pop()
+            for index in left:
+                fired += 1
+                if fired > MAX_TIMER_FIRINGS:
+                    return replace(
+                        self.validate(state),
+                        status=ValidityStatus.INDETERMINATE,
+                        tiers=(),
+                        problems=(
+                            "after a timer fires: not all orders of the timers could be checked "
+                            f"within {MAX_TIMER_FIRINGS} firings",
+                        ),
+                    )
+                try:
+                    after = apply_edits(current, timers[index])
+                except EditError:
+                    after = current
+                mark = after.fingerprint()
+                if mark not in checked:
+                    checked.add(mark)
+                    result = self.validate(after)
+                    if result.status is not ValidityStatus.VALID:
+                        return replace(
+                            result,
+                            problems=tuple(f"after a timer fires: {p}" for p in result.problems),
+                        )
+                rest = tuple(i for i in left if i != index)
+                key = (mark, tuple(sorted(names[i] for i in rest)))
+                if rest and key not in seen:
+                    seen.add(key)
+                    stack.append((after, rest))
+        return None
 
     def _is_json(self, path: str) -> bool:
         try:

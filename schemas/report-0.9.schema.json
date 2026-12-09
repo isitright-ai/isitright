@@ -168,6 +168,17 @@
         "validity": {
           "$ref": "#/$defs/ValidityRecord"
         },
+        "validity_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ValiditySummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "worlds": {
           "items": {
             "$ref": "#/$defs/WorldRecord"
@@ -379,6 +390,22 @@
           ],
           "default": null,
           "title": "Export"
+        },
+        "fault_model": {
+          "anyOf": [
+            {
+              "enum": [
+                "DECLARED",
+                "UNDECLARED"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fault Model"
         },
         "fidelity": {
           "$ref": "#/$defs/FidelityRecord"
@@ -1360,6 +1387,28 @@
           ],
           "default": null,
           "title": "Stratum Patience"
+        },
+        "unjudged_patience": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unjudged Patience"
+        },
+        "worlds_judged": {
+          "default": 0,
+          "title": "Worlds Judged",
+          "type": "integer"
+        },
+        "worlds_run": {
+          "default": 0,
+          "title": "Worlds Run",
+          "type": "integer"
         }
       },
       "title": "StoppingRecord",
@@ -1416,6 +1465,11 @@
         "worlds_total": {
           "title": "Worlds Total",
           "type": "integer"
+        },
+        "worlds_unjudged": {
+          "default": 0,
+          "title": "Worlds Unjudged",
+          "type": "integer"
         }
       },
       "required": [
@@ -1467,6 +1521,31 @@
       "title": "Totals",
       "type": "object"
     },
+    "ValidityCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "domain_validated": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Domain Validated",
+          "type": "integer"
+        },
+        "other": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Other",
+          "type": "integer"
+        },
+        "structural_only": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Structural Only",
+          "type": "integer"
+        }
+      },
+      "title": "ValidityCounts",
+      "type": "object"
+    },
     "ValidityRecord": {
       "additionalProperties": false,
       "description": "Tiers reached, plus INVALID, INDETERMINATE or NOT_ASSESSED. Never merged with the rest.",
@@ -1512,6 +1591,26 @@
         "status"
       ],
       "title": "ValidityRecord",
+      "type": "object"
+    },
+    "ValiditySummary": {
+      "additionalProperties": false,
+      "description": "How valid the worlds that ran and the findings were, beside the case's own validity, which\nis only what every searched world shares.",
+      "properties": {
+        "findings": {
+          "$ref": "#/$defs/ValidityCounts"
+        },
+        "findings_undeclared_fault": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Findings Undeclared Fault",
+          "type": "integer"
+        },
+        "worlds_run": {
+          "$ref": "#/$defs/ValidityCounts"
+        }
+      },
+      "title": "ValiditySummary",
       "type": "object"
     },
     "VerificationRecord": {

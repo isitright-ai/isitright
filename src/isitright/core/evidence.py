@@ -137,8 +137,11 @@ class StratumRecord(Closed):
     role: str
     worlds_total: int
     worlds_run: int
+    """Worlds attempted, those with no judged run included."""
     worlds_not_run: int
     with_findings: int
+    worlds_unjudged: int = 0
+    """Of the worlds attempted, those on which no run could be judged: no evidence either way."""
     stopped: bool
     stop_reason: str | None = None
     summary: str = ""
@@ -148,6 +151,11 @@ class StratumRecord(Closed):
 class StoppingRecord(Closed):
     stratum_patience: int | None = None
     run_patience: int | None = None
+    unjudged_patience: int | None = None
+    worlds_run: int = 0
+    """Worlds attempted over all strata."""
+    worlds_judged: int = 0
+    """Of those, the worlds with at least one judged run."""
     run_stop_reason: str | None = None
     strata: list[StratumRecord] = Field(default_factory=list)
 
@@ -199,6 +207,22 @@ class LiveRecord(Closed):
     note: str = ""
 
 
+class ValidityCounts(Closed):
+    domain_validated: int = Field(default=0, ge=0)
+    structural_only: int = Field(default=0, ge=0)
+    other: int = Field(default=0, ge=0)
+    """No tier: not assessed."""
+
+
+class ValiditySummary(Closed):
+    """How valid the worlds that ran and the findings were, beside the case's own validity, which
+    is only what every searched world shares."""
+
+    worlds_run: ValidityCounts = Field(default_factory=ValidityCounts)
+    findings: ValidityCounts = Field(default_factory=ValidityCounts)
+    findings_undeclared_fault: int = Field(default=0, ge=0)
+
+
 class Finding(Closed):
     """One disagreement in one world; attribution is separate and undetermined by default."""
 
@@ -214,6 +238,10 @@ class Finding(Closed):
     replay: ReplayRecord = Field(default_factory=ReplayRecord)
     export: str | None = None
     minimization: dict[str, Any] = Field(default_factory=dict)
+    fault_model: Literal["DECLARED", "UNDECLARED"] | None = None
+    """Added in 0.9: for a world with a response edit, whether the edited tool's contract declares
+    that fault. ``UNDECLARED``: what the agent was told may be something the real tool never says,
+    so the world is not ``DOMAIN_VALIDATED``. None: the world has no response edit."""
     evidence_grade: EvidenceGrade | None = None
     """Added in 0.9 for the findings of live stochastic agents: ``RATE_INCREASE`` (a paired
     sequential test decided a higher failure rate) or ``OBSERVED_FAILURE`` (a judged run failed on a
@@ -279,6 +307,15 @@ class Finding(Closed):
                     f"finding {self.finding_id} does not reproduce on the world it shows "
                     f"(`{key}` is false): report the world that reproduces, or no finding"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def undeclared_fault_has_no_domain_tier(self) -> Self:
+        if self.fault_model == "UNDECLARED" and "DOMAIN_VALIDATED" in self.validity.tiers:
+            raise ValueError(
+                f"finding {self.finding_id}: a world with an undeclared response fault cannot be "
+                "DOMAIN_VALIDATED"
+            )
         return self
 
     @model_validator(mode="after")
@@ -358,6 +395,8 @@ class CaseReport(Closed):
     subject_kind: Literal["ARTIFACT", "FROZEN_ARTIFACT", "AGENT"]
     divergence_status: DivergenceStatus
     validity: ValidityRecord
+    validity_summary: ValiditySummary | None = None
+    """Added in 0.9 by the packs that search many worlds (agents, research)."""
     execution_fidelity: FidelityRecord
     oracles: list[OracleRecord]
     stability: Stability | None = None
@@ -472,13 +511,60 @@ def _check_headline(value: str) -> str:
     return value
 
 
+def _count_validity(records: list[ValidityRecord]) -> ValidityCounts:
+    domain = sum("DOMAIN_VALIDATED" in r.tiers for r in records)
+    structural = sum("STRUCTURAL" in r.tiers and "DOMAIN_VALIDATED" not in r.tiers for r in records)
+    return ValidityCounts(
+        domain_validated=domain,
+        structural_only=structural,
+        other=len(records) - domain - structural,
+    )
+
+
+def summarize_validity(worlds: list[ValidityRecord], findings: list[Finding]) -> ValiditySummary:
+    return ValiditySummary(
+        worlds_run=_count_validity(worlds),
+        findings=_count_validity([f.validity for f in findings]),
+        findings_undeclared_fault=sum(f.fault_model == "UNDECLARED" for f in findings),
+    )
+
+
+CASE_VALIDITY_ALL_WORLDS = "is what every searched world shares, not the strongest evidence found"
+CASE_VALIDITY_FIRST_FINDING = (
+    "is that of its first finding, the strongest by the findings' priority, or the corpus's when "
+    "there is none"
+)
+
+
+def describe_validity(summary: ValiditySummary, case_validity: str) -> str:
+    """``case_validity`` says what the case's own validity is in the pack: a constant above."""
+
+    def text(c: ValidityCounts) -> str:
+        return (
+            f"{c.domain_validated} domain-validated, {c.structural_only} structural only, "
+            f"{c.other} with no tier"
+        )
+
+    return (
+        f"Worlds run: {text(summary.worlds_run)}. Findings: {text(summary.findings)}; "
+        f"{summary.findings_undeclared_fault} under an undeclared response fault. The case's own "
+        f"validity {case_validity}."
+    )
+
+
+def _strong(case: CaseReport) -> list[Finding]:
+    """The findings that make a case a counterexample: not merely observed failures."""
+    return [f for f in case.findings if f.evidence_grade is not EvidenceGrade.OBSERVED_FAILURE]
+
+
 def evidence_strength(case: CaseReport) -> int:
-    """0 is strongest. Domain-validated counterexamples, structurally validated ones, other
+    """0 is strongest, judged by the strongest finding of a counterexample case, not by what all
+    its worlds share. Domain-validated counterexamples, structurally validated ones, other
     counterexamples (an unassessed validity included), observed failures, inconclusive and
     unsupported cases, then cases where nothing was found. Equal strengths keep their order."""
     status = case.divergence_status
     if status is DivergenceStatus.COUNTEREXAMPLE_FOUND:
-        tiers = set(case.validity.tiers)
+        tiers = {tier for finding in _strong(case) for tier in finding.validity.tiers}
         if "DOMAIN_VALIDATED" in tiers:
             return 0
         if "STRUCTURAL" in tiers:
@@ -531,7 +617,8 @@ def policy_triggered(case: CaseReport, policy: FailOn | LiveFailOn) -> bool:
     * ``rate-increase``: only a finding graded RATE_INCREASE.
     * ``any-counterexample``: a rate increase or an ungraded counterexample.
     * ``observed-failure``: also an observed failure.
-    * ``domain-counterexample``: a counterexample whose case is domain-validated.
+    * ``domain-counterexample``: a counterexample whose own world is domain-validated, whatever
+      the other worlds of the case were.
     """
     name = policy.value
     if name == "none":
@@ -548,7 +635,7 @@ def policy_triggered(case: CaseReport, policy: FailOn | LiveFailOn) -> bool:
         return any(g is EvidenceGrade.RATE_INCREASE for g in grades)
     if name in {"any-counterexample", "observed-failure"}:
         return True  # a counterexample case holds a rate increase or an ungraded counterexample
-    return "DOMAIN_VALIDATED" in case.validity.tiers
+    return any("DOMAIN_VALIDATED" in f.validity.tiers for f in _strong(case))
 
 
 def headline_for(case_status: DivergenceStatus, summary: str) -> str:
@@ -606,8 +693,12 @@ def describe_graded_findings(case: CaseReport) -> list[str]:
     rate. Findings without a grade (frozen programs, SQL, deterministic subjects) are not listed.
     """
     by_grade = {
-        grade: [f for f in case.findings if f.evidence_grade is grade] for grade in EvidenceGrade
+        grade: [
+            f for f in case.findings if f.evidence_grade is grade and f.fault_model != "UNDECLARED"
+        ]
+        for grade in EvidenceGrade
     }
+    undeclared = [f for f in case.findings if f.fault_model == "UNDECLARED"]
     lines: list[str] = []
 
     def entry(finding: Finding) -> str:
@@ -627,6 +718,16 @@ def describe_graded_findings(case: CaseReport) -> list[str]:
             text += f". Replay: `{finding.replay.command}`"
         return text + "."
 
+    if undeclared:
+        lines += ["", "## Findings under an undeclared response fault", ""]
+        lines.append(
+            "In these worlds a tool replied in a way its contract does not declare (fault_model "
+            "UNDECLARED). They show how the agent reacts to that reply, not that the real service "
+            "can send it, and none is DOMAIN_VALIDATED."
+        )
+        for finding in undeclared:
+            grade = finding.evidence_grade.value if finding.evidence_grade else "ungraded"
+            lines.append(f"{entry(finding)} Fault model: UNDECLARED. Grade: {grade}.")
     if by_grade[EvidenceGrade.RATE_INCREASE]:
         lines += ["", "## Rate increases", ""]
         lines.append(

@@ -7,6 +7,23 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N4: validate the world that runs (breaking: fewer worlds are domain-validated)
+
+- **Timers are validated.** The state each timing mutation leaves is checked by the scenario's rules, in every order several timers can fire in; a world whose timer can break a rule is rejected at generation. After a timer or interference fires during a run, a problem it introduced marks the run (`invalid_world`): the run is not judged and enters no finding or paired test.
+- **Response faults are declared.** New `ToolSpec.response_faults` (default: none). A response edit outside it still runs, but its world is not `DOMAIN_VALIDATED`, its finding carries `fault_model: UNDECLARED` and is listed under its own heading. The shop example declares none, and neither do the research tools, so findings from `response_edit`, `reorder` and `snippets` lose the tier. A case's tiers are those every searched world reached, so `DOMAIN_VALIDATED` can go from a case too.
+- **Minimization steps are validated.** A subset that is not a valid world is not run (step `INVALID_WORLD`). Generated and minimized worlds are never `NOT_ASSESSED`; a hand-written world with no validator still is.
+- A minimized agents world is validated by the same rules as a searched one. Before, it never claimed `DOMAIN_VALIDATED` when it had a response or timing change.
+- Report schema: `findings[].fault_model` and `cases[].validity_summary` (additive). `rerun_eval_case` reports a case whose world is now found invalid as not reproduced, with `reason: INVALID_WORLD`.
+- **Unjudged runs are not observations (breaking).** Noisy minimization counted an errored, unjudged or budget-refused run as a run that did not fail. Such runs now use the run budget and are no evidence; too few judged runs leave the path unminimized and inconclusive. Failure counts in headlines, the noise floor and the flaky-baseline note leave unjudged runs out of their denominators.
+- **The domain gate and the ranking read the findings (breaking).** `--fail-on domain-counterexample` and `rank_cases` use the validity of the counterexample findings, not the tiers every world of the case shares.
+- **Research finding limit.** Omitted findings are counted, and the limit no longer changes a case's status or CI result.
+- **Attribution during a run.** Violations are compared by rule and entity; where a change cannot be told from an earlier violation, or a rule raises, the run is not judged. The timer-order check stops at 500 firings with `INDETERMINATE`.
+- **Replay of older recordings.** A run is reproduced only if its recorded verdict is, also when only the reference procedure meets an invalid world.
+- **Stopping rules (breaking).** A world on which no run could be judged no longer counts as a world without a finding: it advances no patience and covers no feature. Ten such worlds in a row stop the stratum or the run (`StoppingRules.unjudged_patience`, no option). The stopping record gains `worlds_run`, `worlds_judged`, `unjudged_patience` and per stratum `worlds_unjudged`.
+- **Minimization.** A candidate whose validity could not be established is recorded apart from an invalid one and withholds the minimality or completeness claim. A step ended by the run limit or the budget keeps its counts.
+- A full path that could not be run (indeterminate, invalid, edits that do not apply) is returned by noisy minimization as `INCONSISTENT` with the reason, not `NOT_REPRODUCED`. `rerun_eval_case` gives `reason: INVALID_WORLD` also when only the reference procedure meets the invalid world. `agents stopping` refuses a report the unjudged-world bound ended; `--run-patience 0 --stratum-patience 0` no longer guarantees an exhaustive run, and Python callers disable the bound with `unjudged_patience=None` (`LiveConfig` has it too).
+- Research `max_findings` below 1 is refused. The research report states that its case validity is its first finding's.
+
 ### Review record and stand-in label
 
 - The research pack's stand-in agents are labeled "a built-in stand-in agent, not a real research

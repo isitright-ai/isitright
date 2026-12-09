@@ -58,12 +58,14 @@ from isitright.core.stochastic import (
     EvidenceGrade,
     RunOutcome,
     SubjectRunner,
+    counted,
     grade_of,
     is_bad,
     is_judged,
     multiplicity_of,
     observation_of,
     stability_sequential,
+    stop_observation,
 )
 from isitright.core.subjects import Cost, SubjectKind
 from isitright.core.world import diff_states
@@ -85,6 +87,9 @@ class LiveConfig:
     stratum_patience: int | None = 10
     run_patience: int | None = 30
     run_patience_share: float | None = 0.10
+    unjudged_patience: int | None = 10
+    """Stop after this many consecutive worlds with no judged run (None: never). A bound, not a
+    tuning option: it has no command-line option."""
     max_worlds: int | None = 40
     verify_minimized_runs: int = 3
     sprt: SprtConfig | None = None
@@ -283,7 +288,12 @@ def run_live(
         to_run = [w for w in worlds if w.id in set(only)]
     else:
         to_run = ranked if config.max_worlds is None else ranked[: config.max_worlds]
-    rules = StoppingRules(config.stratum_patience, config.run_patience, config.run_patience_share)
+    rules = StoppingRules(
+        config.stratum_patience,
+        config.run_patience,
+        config.run_patience_share,
+        config.unjudged_patience,
+    )
     stop = StopState(rules, ranked)
     results: list[WorldRuns] = []
     not_run: dict[str, str] = {}
@@ -309,7 +319,7 @@ def run_live(
         staged = runner.run_staged(target, comparison, sprt_config, sprt_config.min_pairs)
         target.sprt = staged.test
         target.baselines = staged.baseline_outcomes
-        stop.record(w, any(is_bad(o) for o in target.outcomes))
+        stop.record(w, stop_observation(target.outcomes))
     verification = _verify_minimized(audit, runner, base, frozen_world, config)
     return _report(
         audit,
@@ -617,7 +627,8 @@ def _report(
                 },
                 headline=(
                     f"The agent's answer differs from the reference in "
-                    f"{sum(is_bad(o) for o in target.outcomes)} of {len(target.outcomes)} runs "
+                    f"{sum(is_bad(o) for o in target.outcomes)} of "
+                    f"{sum(counted(o) for o in target.outcomes)} runs "
                     f"on a {target.world.id} world"
                 ),
             )
