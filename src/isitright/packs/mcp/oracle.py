@@ -46,8 +46,13 @@ def reference_outcome(
     world: World,
     interferences: tuple[Interference, ...] = (),
     fixed: FixedWorld | None = None,
+    reject_invalid: bool = True,
 ) -> Reference:
-    """Run the reference procedure on a fresh runtime of the world."""
+    """Run the reference procedure on a fresh runtime of the world.
+
+    ``reject_invalid=False`` gives the verdict as it was given before a change during the run
+    could make a world unjudgeable: for replaying a recording made then.
+    """
     reason = scenario.oracle.judgeable(world)
     if reason is not None:
         return Reference(Role.UNJUDGEABLE, reason, None, 0, reason)
@@ -60,7 +65,7 @@ def reference_outcome(
     except Exception as error:  # the reference itself failed: that is a statement about the oracle
         reason = f"the reference procedure raised {type(error).__name__}: {error}"
         return Reference(Role.UNJUDGEABLE, reason, None, 0, reason)
-    if runtime.invalid:
+    if reject_invalid and runtime.invalid:
         reason = "a change during the reference procedure made the world invalid: " + "; ".join(
             runtime.invalid[:3]
         )

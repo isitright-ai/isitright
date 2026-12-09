@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from isitright.core.constraints import ValidityStatus
+from isitright.core.constraints import Assessment, assess, introduced
 from isitright.core.mutations import (
     EditError,
     ResponseEdit,
@@ -99,34 +99,35 @@ class ServiceRuntime:
                     changes.append({"timer": timer.name, "not_applied": str(error)})
                     continue
                 self.service = self.scenario.layout.to_service(after)
-                self._mark(timer.name, self._problems(before), self._problems(after))
+                self._mark(timer.name, self._assess(before), self._assess(after))
                 changes.append(timer.record or {"edits": edits_to_json(timer.edits)})
         for interference in self.interferences:
             if interference.name not in self._fired and interference.when(
                 self.service, name, arguments
             ):
                 self._fired.add(interference.name)
-                found = self._interference_problems()
+                found = self._assess_interference()
                 changes.append(interference.apply(self.service))
-                self._mark(interference.name, found, self._interference_problems())
+                self._mark(interference.name, found, self._assess_interference())
         return changes
 
-    def _problems(self, state: State) -> list[str]:
-        validity = self.scenario.spec.validate(state)
-        return [] if validity.status is ValidityStatus.VALID else list(validity.problems)
+    def _assess(self, state: State) -> Assessment:
+        spec = self.scenario.spec
+        return assess(spec.schema, spec.constraints, spec.python_constraints, state)
 
-    def _interference_problems(self) -> list[str]:
+    def _assess_interference(self) -> Assessment:
+        """A fixed world's validator returns strings: it has no identities to compare."""
         if self.interference_check is None:
-            return []
+            return Assessment()
         try:
-            return list(self.interference_check(copy.deepcopy(self.service)))
+            found = tuple(self.interference_check(copy.deepcopy(self.service)))
         except Exception as error:  # a validator that cannot decide is not a pass
-            return [f"validation raised {type(error).__name__}: {error}"]
+            return Assessment(undecided=(f"validation raised {type(error).__name__}: {error}",))
+        return Assessment(unlocated={"": found} if found else {})
 
-    def _mark(self, change: str, before: list[str], after: list[str]) -> None:
-        """Only what the change introduced: a rule already broken (by a write of the agent's) is
-        not put on the world."""
-        self.invalid.extend(f"{change}: {p}" for p in after if p not in before)
+    def _mark(self, change: str, before: Assessment, after: Assessment) -> None:
+        """What the change introduced, or cannot be shown not to have: see `introduced`."""
+        self.invalid.extend(f"{change}: {p}" for p in introduced(before, after))
 
 
 def apply_response_edit(edit: ResponseEdit, result: Any) -> Any:

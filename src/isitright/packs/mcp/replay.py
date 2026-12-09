@@ -34,7 +34,13 @@ class ReplayOutcome:
     world_id: str
     trial: int
     reproduced: bool
+    """The calls, the states and, where one was recorded, the verdict."""
     detail: str
+    trace_reproduced: bool = False
+    verdict_reproduced: bool | None = None
+    """None when there was no recorded verdict to compare."""
+    invalid_world: bool = False
+    """A change during the run leaves a world the rules reject."""
 
 
 def _canonical(value: object) -> str:
@@ -87,8 +93,22 @@ def replay_events(
 def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> ReplayOutcome:
     run_dir = contained_path(output_dir, str(run["run_dir"]), what="run directory")
 
-    def outcome(ok: bool, detail: str) -> ReplayOutcome:
-        return ReplayOutcome(run["world_id"], run["trial"], ok, detail)
+    def outcome(
+        ok: bool,
+        detail: str,
+        trace: bool | None = None,
+        verdict: bool | None = None,
+        invalid: bool = False,
+    ) -> ReplayOutcome:
+        return ReplayOutcome(
+            run["world_id"],
+            run["trial"],
+            ok,
+            detail,
+            ok if trace is None else trace,
+            verdict,
+            invalid,
+        )
 
     if not (run_dir / "state_before.json").is_file():
         if run["run_status"] != "COMPLETED":
@@ -122,22 +142,42 @@ def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> 
             True,
             f"{calls} calls re-executed; state matches; the run was made in a world a change "
             "made invalid, so it is not judged",
+            invalid=True,
         )
     reference = reference_outcome(scenario, world, interferences, fixed)
     judgement = judge_run(scenario, reference, start, final, events)
+    note = ""
+    if runtime.invalid:  # recorded before such runs were marked: compare the verdict given then
+        reference = reference_outcome(scenario, world, interferences, fixed, reject_invalid=False)
+        judgement = judge_run(scenario, reference, start, final, events)
+        note = (
+            "; the rules now find that a change during the run made the world invalid: "
+            + "; ".join(runtime.invalid[:3])
+        )
+    invalid = bool(runtime.invalid)
     recorded = sorted((v["invariant"], v["message"]) for v in run["violations"])
     if sorted(judgement.violations) != recorded:
-        return outcome(False, "invariant verdicts differ from the recorded ones")
-    if runtime.invalid:  # recorded before such runs were marked: it replays, and says so
         return outcome(
-            True,
-            f"{calls} calls re-executed; state and invariant verdicts match; the rules now find "
-            "that a change during the run made the world invalid: "
-            + "; ".join(runtime.invalid[:3]),
+            False,
+            "invariant verdicts differ from the recorded ones" + note,
+            trace=True,
+            verdict=False,
+            invalid=invalid,
         )
     if run["run_status"] == "COMPLETED" and judgement.outcome.value != run["outcome"]:
-        return outcome(False, "the oracle verdict differs from the recorded one")
-    return outcome(True, f"{calls} calls re-executed; state and verdicts match")
+        return outcome(
+            False,
+            "the oracle verdict differs from the recorded one" + note,
+            trace=True,
+            verdict=False,
+            invalid=invalid,
+        )
+    return outcome(
+        True,
+        f"{calls} calls re-executed; state and verdicts match{note}",
+        verdict=True,
+        invalid=invalid,
+    )
 
 
 def _rejudge(
@@ -232,6 +272,7 @@ def rerun_eval_case(case: EvalCase, scenario: McpScenario | str | None = None) -
     if runtime.invalid:
         return {
             "reproduced": False,
+            "reason": "INVALID_WORLD",
             "detail": "a change during the run makes the world invalid, so there is no "
             "disagreement on a valid world: " + "; ".join(runtime.invalid[:3]),
         }

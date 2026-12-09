@@ -232,6 +232,17 @@ def is_judged(outcome: RunOutcome) -> bool:
     )
 
 
+def counted(outcome: RunOutcome) -> bool:
+    """Whether a run belongs in the denominator of a failure count: judged, or seen to fail."""
+    return is_judged(outcome) or is_bad(outcome)
+
+
+def is_flaky(baseline: list[RunOutcome]) -> bool:
+    """The baseline both failed and did not, among the runs that were judged."""
+    judged = [b for b in baseline if counted(b)]
+    return 0 < sum(is_bad(b) for b in judged) < len(judged)
+
+
 def mcnemar_exact(only_baseline: int, only_world: int) -> float:
     """Two-sided exact McNemar p-value on discordant pairs (a binomial test at p = 1/2)."""
     n = only_baseline + only_world
@@ -249,11 +260,12 @@ def rate_claim(baseline: list[RunOutcome], world: list[RunOutcome]) -> RateClaim
     above ALPHA, or more discordant pairs in the baseline's favor give no claim of a higher failure
     rate in the world.
     """
-    pairs = min(len(baseline), len(world))
+    judged = [(b, w) for b, w in zip(baseline, world, strict=False) if counted(b) and counted(w)]
+    pairs = len(judged)
     if pairs < MIN_PAIRS_FOR_RATE_CLAIM:
         return None
-    only_baseline = sum(is_bad(b) and not is_bad(w) for b, w in zip(baseline, world, strict=False))
-    only_world = sum(is_bad(w) and not is_bad(b) for b, w in zip(baseline, world, strict=False))
+    only_baseline = sum(is_bad(b) and not is_bad(w) for b, w in judged)
+    only_world = sum(is_bad(w) and not is_bad(b) for b, w in judged)
     p_value = mcnemar_exact(only_baseline, only_world)
     if p_value >= ALPHA or only_world <= only_baseline:
         return None
@@ -280,7 +292,7 @@ def stability(baseline: list[RunOutcome] | None, world: list[RunOutcome], k: int
         note = "no significant increase over the baseline: counts only"
     else:
         note = "paired comparison supports a higher failure rate in this world"
-    flaky = baseline is not None and 0 < sum(is_bad(b) for b in baseline) < len(baseline)
+    flaky = baseline is not None and is_flaky(baseline)
     if flaky:
         note = "the baseline itself is flaky, which weakens any finding. " + note
     return Stability(
@@ -339,7 +351,7 @@ def stability_sequential(
             p_value=record.p_value,
             alpha=record.alpha,
         )
-    flaky = 0 < sum(is_bad(b) for b in baseline) < len(baseline)
+    flaky = is_flaky(baseline)
     note = record.note
     if flaky:
         note = "the baseline itself is flaky, which weakens any finding. " + note

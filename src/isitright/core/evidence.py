@@ -199,6 +199,22 @@ class LiveRecord(Closed):
     note: str = ""
 
 
+class ValidityCounts(Closed):
+    domain_validated: int = Field(default=0, ge=0)
+    structural_only: int = Field(default=0, ge=0)
+    other: int = Field(default=0, ge=0)
+    """No tier: not assessed."""
+
+
+class ValiditySummary(Closed):
+    """How valid the worlds that ran and the findings were, beside the case's own validity, which
+    is only what every searched world shares."""
+
+    worlds_run: ValidityCounts = Field(default_factory=ValidityCounts)
+    findings: ValidityCounts = Field(default_factory=ValidityCounts)
+    findings_undeclared_fault: int = Field(default=0, ge=0)
+
+
 class Finding(Closed):
     """One disagreement in one world; attribution is separate and undetermined by default."""
 
@@ -371,6 +387,8 @@ class CaseReport(Closed):
     subject_kind: Literal["ARTIFACT", "FROZEN_ARTIFACT", "AGENT"]
     divergence_status: DivergenceStatus
     validity: ValidityRecord
+    validity_summary: ValiditySummary | None = None
+    """Added in 0.9 by the packs that search many worlds (agents, research)."""
     execution_fidelity: FidelityRecord
     oracles: list[OracleRecord]
     stability: Stability | None = None
@@ -485,13 +503,51 @@ def _check_headline(value: str) -> str:
     return value
 
 
+def _count_validity(records: list[ValidityRecord]) -> ValidityCounts:
+    domain = sum("DOMAIN_VALIDATED" in r.tiers for r in records)
+    structural = sum("STRUCTURAL" in r.tiers and "DOMAIN_VALIDATED" not in r.tiers for r in records)
+    return ValidityCounts(
+        domain_validated=domain,
+        structural_only=structural,
+        other=len(records) - domain - structural,
+    )
+
+
+def summarize_validity(worlds: list[ValidityRecord], findings: list[Finding]) -> ValiditySummary:
+    return ValiditySummary(
+        worlds_run=_count_validity(worlds),
+        findings=_count_validity([f.validity for f in findings]),
+        findings_undeclared_fault=sum(f.fault_model == "UNDECLARED" for f in findings),
+    )
+
+
+def describe_validity(summary: ValiditySummary) -> str:
+    def text(c: ValidityCounts) -> str:
+        return (
+            f"{c.domain_validated} domain-validated, {c.structural_only} structural only, "
+            f"{c.other} with no tier"
+        )
+
+    return (
+        f"Worlds run: {text(summary.worlds_run)}. Findings: {text(summary.findings)}; "
+        f"{summary.findings_undeclared_fault} under an undeclared response fault. The case's own "
+        "validity is what every searched world shares, not the strongest evidence found."
+    )
+
+
+def _strong(case: CaseReport) -> list[Finding]:
+    """The findings that make a case a counterexample: not merely observed failures."""
+    return [f for f in case.findings if f.evidence_grade is not EvidenceGrade.OBSERVED_FAILURE]
+
+
 def evidence_strength(case: CaseReport) -> int:
-    """0 is strongest. Domain-validated counterexamples, structurally validated ones, other
+    """0 is strongest, judged by the strongest finding of a counterexample case, not by what all
+    its worlds share. Domain-validated counterexamples, structurally validated ones, other
     counterexamples (an unassessed validity included), observed failures, inconclusive and
     unsupported cases, then cases where nothing was found. Equal strengths keep their order."""
     status = case.divergence_status
     if status is DivergenceStatus.COUNTEREXAMPLE_FOUND:
-        tiers = set(case.validity.tiers)
+        tiers = {tier for finding in _strong(case) for tier in finding.validity.tiers}
         if "DOMAIN_VALIDATED" in tiers:
             return 0
         if "STRUCTURAL" in tiers:
@@ -544,7 +600,8 @@ def policy_triggered(case: CaseReport, policy: FailOn | LiveFailOn) -> bool:
     * ``rate-increase``: only a finding graded RATE_INCREASE.
     * ``any-counterexample``: a rate increase or an ungraded counterexample.
     * ``observed-failure``: also an observed failure.
-    * ``domain-counterexample``: a counterexample whose case is domain-validated.
+    * ``domain-counterexample``: a counterexample whose own world is domain-validated, whatever
+      the other worlds of the case were.
     """
     name = policy.value
     if name == "none":
@@ -561,7 +618,7 @@ def policy_triggered(case: CaseReport, policy: FailOn | LiveFailOn) -> bool:
         return any(g is EvidenceGrade.RATE_INCREASE for g in grades)
     if name in {"any-counterexample", "observed-failure"}:
         return True  # a counterexample case holds a rate increase or an ungraded counterexample
-    return "DOMAIN_VALIDATED" in case.validity.tiers
+    return any("DOMAIN_VALIDATED" in f.validity.tiers for f in _strong(case))
 
 
 def headline_for(case_status: DivergenceStatus, summary: str) -> str:

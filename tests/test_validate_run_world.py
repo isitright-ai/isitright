@@ -26,6 +26,7 @@ from isitright.core.mutations import (
     World,
 )
 from isitright.core.spec import ToolSpec, WorldSpec
+from isitright.core.stochastic import RunOutcome
 from isitright.core.world import State
 from isitright.packs.mcp import audit as mcp_audit
 from isitright.packs.mcp import generate as mcp_generate
@@ -331,10 +332,14 @@ def test_a_fired_timer_that_leaves_an_invalid_state_marks_the_runtime(shop: McpS
 
 
 def test_a_rule_broken_before_the_timer_fired_is_not_put_on_the_timer(shop: McpScenario) -> None:
-    runtime = _runtime(shop, _timing(KEEPS_SUM))
-    runtime.service["orders"]["o3"]["total"] = 999  # as a write of the agent's might
-    runtime.after_call("list_orders", {})
-    assert runtime.invalid == []
+    # declarative rules say what broke them; the shop's Python rule does not, and is tested apart
+    declared = dataclasses.replace(shop, spec=dataclasses.replace(shop.spec, python_constraints=[]))
+    for scenario, marked in ((declared, False), (shop, True)):
+        runtime = _runtime(scenario, _timing(KEEPS_SUM))
+        runtime.service["orders"]["o3"]["total"] = 999  # as a write of the agent's might
+        runtime.after_call("list_orders", {})
+        assert bool(runtime.invalid) is marked
+        assert all("cannot be attributed" in p for p in runtime.invalid)
 
 
 def test_a_hand_written_interference_is_checked_with_its_worlds_validator(
@@ -452,7 +457,7 @@ def test_a_run_in_a_world_a_timer_made_invalid_is_not_judged(
     run_dir = out / run["run_dir"]
     judged = judge_run(
         shop,
-        reference,
+        reference_outcome(shop, world, reject_invalid=False),  # as it was judged then
         read_state(run_dir / "state_before.json"),
         read_state(run_dir / "state_after.json"),
         payload["trace"],
@@ -556,7 +561,7 @@ def test_a_minimization_step_is_validated_and_an_invalid_one_costs_no_run(
     class Runner:
         def run(self, target: Any, tag: str, after_search: bool = False) -> Any:
             ran.append(target.rw)
-            return SimpleNamespace(outcome=SimpleNamespace(violated=True, outcome=None))
+            return SimpleNamespace(outcome=RunOutcome(None, violated=True))
 
     extra: list[Any] = []
     result = mcp_audit._minimize_world(
@@ -590,7 +595,6 @@ def test_a_minimal_world_claims_what_the_rules_for_its_changes_give(
     from isitright.core.minimize import NoisyMinimization, NoisyStatus
     from isitright.core.oracles import Outcome
     from isitright.core.sequential import SprtConfig
-    from isitright.core.stochastic import RunOutcome
 
     if declared:
         shop = dataclasses.replace(shop, spec=_declaring(shop, "cancel_order", ("empty_ack", None)))

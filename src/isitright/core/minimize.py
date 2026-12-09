@@ -239,12 +239,19 @@ class NoisyStatus(StrEnum):
     OUT_OF_RUNS = "OUT_OF_RUNS"
 
 
+MAX_UNJUDGED_IN_A_ROW = 5
+"""Runs of one subset in a row that give no judgment before the subset is given up."""
+
+
 @dataclass(frozen=True)
 class NoisyStep:
     kept: tuple[int, ...]
     decision: str
     runs: int
+    """Judged runs: the observations of the test."""
     bad: int
+    unjudged: int = 0
+    """Runs that used the budget and were not observations."""
 
 
 @dataclass(frozen=True)
@@ -271,15 +278,19 @@ class _Inconsistent(Exception):
 def minimize_path_noisy(
     base: World,
     path: Sequence[Mutation],
-    run: Callable[[World], bool],
+    run: Callable[[World], bool | None],
     *,
     config: RateSprtConfig | None = None,
     max_runs: int = 400,
     valid: Callable[[World], bool] | None = None,
+    spent: Callable[[], bool] | None = None,
 ) -> NoisyMinimization:
     """Delta debugging over the mutations of a path, each step judged by repeated runs.
 
-    ``run(world)`` runs the subject once and returns whether it failed. A subset whose world
+    ``run(world)`` runs the subject once and returns whether it failed, or None when the run
+    could not be judged. An unjudged run counts toward ``max_runs`` and is no observation of the
+    test; a subset with too few judged runs is undecided, so nothing is said about it. ``spent``
+    says that the budget refused the run just asked for: it did not happen. A subset whose world
     ``valid`` rejects is not run: it is not a candidate, like one whose edits no longer apply.
     A subset of the path
     *reproduces* when a Bernoulli SPRT finds its failure rate above the reference rate (the noise
@@ -299,9 +310,10 @@ def minimize_path_noisy(
     cache: dict[tuple[int, ...], RateDecision] = {}
     steps: list[NoisyStep] = []
     used = 0
+    starved = False
 
     def judge(indexes: tuple[int, ...]) -> RateDecision:
-        nonlocal used
+        nonlocal used, starved
         if indexes in cache:
             return cache[indexes]
         try:
@@ -316,13 +328,30 @@ def minimize_path_noisy(
             return RateDecision.NOT_ABOVE
         test = RateSprt(cfg)
         decision: RateDecision | None = None
+        unjudged = streak = 0
+        label = ""
         while decision is None:
             if used >= max_runs:
                 raise _OutOfRuns
-            decision = test.add(run(world))
+            observed = run(world)
+            if spent is not None and spent():
+                raise _OutOfRuns
             used += 1
+            if observed is None:
+                unjudged += 1
+                streak += 1
+            else:
+                streak = 0
+                decision = test.add(observed)
+            if decision is None and (
+                streak >= MAX_UNJUDGED_IN_A_ROW or test.runs + unjudged >= cfg.max_runs
+            ):
+                decision = RateDecision.UNDECIDED
+                if unjudged:
+                    starved = True
+                    label = "INSUFFICIENT_JUDGED"
         cache[indexes] = decision
-        steps.append(NoisyStep(indexes, decision.value, test.runs, test.bad))
+        steps.append(NoisyStep(indexes, label or decision.value, test.runs, test.bad, unjudged))
         return decision
 
     def unminimized(status: NoisyStatus, note: str) -> NoisyMinimization:
@@ -338,7 +367,9 @@ def minimize_path_noisy(
                 NoisyStatus.NOT_REPRODUCED
                 if first is RateDecision.NOT_ABOVE
                 else NoisyStatus.INCONSISTENT,
-                "the full path did not show a failure rate above the reference with adequate "
+                "too few runs of the full path could be judged: returned unminimized"
+                if starved
+                else "the full path did not show a failure rate above the reference with adequate "
                 "evidence: returned unminimized",
             )
 
@@ -356,7 +387,11 @@ def minimize_path_noisy(
     except _Inconsistent:
         return unminimized(
             NoisyStatus.INCONSISTENT,
-            "the evidence for a smaller path stayed between the boundaries: returned unminimized",
+            "too few runs of a smaller path could be judged to say whether it reproduces: "
+            "returned unminimized"
+            if starved
+            else "the evidence for a smaller path stayed between the boundaries: returned "
+            "unminimized",
         )
     kept = tuple(sorted(reduction.kept))
     singles_tested = reduction.complete and all(
@@ -372,7 +407,8 @@ def minimize_path_noisy(
         used,
         tuple(steps),
         _confidence(cfg, steps),
-        "every single removal was tested and did not show a failure rate above the reference"
+        "every single removal was considered and none gives a world that can be built, is valid "
+        "and shows a failure rate above the reference"
         if minimal
         else "the result reproduces, but not every single removal was tested: minimality is not "
         "claimed",

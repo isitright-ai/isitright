@@ -7,7 +7,7 @@ never fails.
 
 | Pack | Flag | Fails (exit code 3) when |
 |---|---|---|
-| SQL | `--fail-on domain-counterexample` | A [`COUNTEREXAMPLE_FOUND`](../concepts/evidence.md#divergence_status) is [`DOMAIN_VALIDATED`](../concepts/validity-and-fidelity.md#validity-tiers) |
+| SQL | `--fail-on domain-counterexample` | A counterexample finding of a [`COUNTEREXAMPLE_FOUND`](../concepts/evidence.md#divergence_status) case is itself [`DOMAIN_VALIDATED`](../concepts/validity-and-fidelity.md#validity-tiers), whatever the case's other worlds were |
 | SQL | `--fail-on any-counterexample` | Any `COUNTEREXAMPLE_FOUND` |
 | Agents | `--fail-on invariant-violation` | A finding graded `RATE_INCREASE` involves an invariant violation |
 | Agents | `--fail-on any-finding` | A finding graded `RATE_INCREASE` (the same as `rate-increase`) |

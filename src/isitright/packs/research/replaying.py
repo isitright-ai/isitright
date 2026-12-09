@@ -21,6 +21,7 @@ from isitright.core.evidence import (
     EvidenceGrade,
     Totals,
     describe_graded_findings,
+    describe_validity,
     totals_of,
 )
 from isitright.core.mutations import World
@@ -206,6 +207,16 @@ def cases_markdown(report: CaseReport) -> str:
         f"Mode: {ext.get('mode')}. Status: {report.divergence_status.value}.",
         "",
     ]
+    if report.validity_summary:
+        lines += [describe_validity(report.validity_summary), ""]
+    cap = ext.get("finding_cap") or {}
+    if sum(cap.get("omitted", {}).values()):
+        lines += [
+            f"{sum(cap['omitted'].values())} disagreeing world(s) left out by the limit of "
+            f"{cap['limit']} findings: {json.dumps(cap['omitted'])} (discovered: "
+            f"{json.dumps(cap['discovered'])}).",
+            "",
+        ]
     classes = {c["finding"]: c for c in ext.get("proposed_classification", [])}
     for finding in report.findings:
         d = finding.divergence

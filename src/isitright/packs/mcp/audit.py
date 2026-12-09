@@ -36,8 +36,10 @@ from isitright.core.evidence import (
     ValidityRecord,
     WorldRecord,
     describe_graded_findings,
+    describe_validity,
     safe_detail,
     safe_name,
+    summarize_validity,
     totals_of,
 )
 from isitright.core.minimize import NoisyMinimization, minimize_path_noisy
@@ -54,8 +56,10 @@ from isitright.core.stochastic import (
     Stability,
     SubjectRunner,
     count,
+    counted,
     grade_of,
     is_bad,
+    is_flaky,
     is_judged,
     multiplicity_of,
     observation_of,
@@ -625,15 +629,17 @@ def _minimize_world(
 ) -> NoisyMinimization:
     """Minimize the mutation path of a world that failed, judging each subset by repeated runs."""
     baseline_bad = sum(is_bad(o) for o in base.outcomes)
-    n = max(len(base.outcomes), 1)
+    n = max(sum(counted(o) for o in base.outcomes), 1)
     reference = min(0.5, max(0.05, baseline_bad / n))
     config = RateSprtConfig(reference=reference, effect=min(0.95, reference + 0.45))
     results: dict[str, RunTarget] = {}
+    refused = False
 
     def valid(world: World) -> bool:
         return scenario.spec.validate_world(world.state, world.path).status is ValidityStatus.VALID
 
-    def run(world: World) -> bool:
+    def run(world: World) -> bool | None:
+        nonlocal refused
         label = "+".join(str(i) for i, m in enumerate(rw.world.path) if m in world.path)
         sub_id = f"{rw.id}.min_{label or 'none'}"
         if sub_id not in results:
@@ -657,8 +663,9 @@ def _minimize_world(
             extra.append(step_result)
         executed = runner.run(results[sub_id], "minimize", after_search=True)
         if executed is None:
-            return False  # the budget is spent: not shown to reproduce, so the step is kept
-        return is_bad(executed.outcome)
+            refused = True  # the budget is spent: there was no run
+            return None
+        return is_bad(executed.outcome) if counted(executed.outcome) else None
 
     result = minimize_path_noisy(
         World(scenario.base),
@@ -667,6 +674,7 @@ def _minimize_world(
         config=config,
         max_runs=max_runs,
         valid=valid,
+        spent=lambda: refused,
     )
     return result
 
@@ -890,6 +898,7 @@ def build_report(
             run for run in s.runs if run["violations"] or run["outcome"] == "NOT_MET"
         )
         result_grades[rw.id] = grade_of(r.sequential)
+        evaluated = sum(counted(o) for o in outcomes)  # not the unjudged or the clean errors
         violated = sorted({n for n, _ in s.violations})
         oracles = [
             OracleRecord(
@@ -937,7 +946,7 @@ def build_report(
                     "messages": s.messages,
                     "violations": [{"invariant": n, "message": m} for n, m in s.violations[:5]],
                     "runs_affected": len(bad),
-                    "runs_evaluated": len(outcomes),
+                    "runs_evaluated": evaluated,
                     "world_changes_in_trace": sum(
                         1 for e in s.example.trace if e["name"] == WORLD_CHANGE
                     )
@@ -951,7 +960,7 @@ def build_report(
                     "replay": stored,
                     "export": stored,
                 },
-                headline=_finding_headline(violated, reached, len(bad), len(outcomes), shown_rw.id),
+                headline=_finding_headline(violated, reached, len(bad), evaluated, shown_rw.id),
             )
         )
     world_records.extend(_not_run_records(context))
@@ -1026,6 +1035,9 @@ def build_report(
         subject_kind="AGENT",
         divergence_status=status,
         validity=validity,
+        validity_summary=summarize_validity(
+            [r.world.validity for r in runnable if r.outcomes], findings
+        ),
         execution_fidelity=FidelityRecord(found_on=scenario.fidelity.value),
         oracles=_oracle_records(scenario, None),
         stability=_counts_only_stability(baseline_outcomes, runnable, k),
@@ -1219,7 +1231,13 @@ def _minimization_record(
         "note": result.note,
         "confidence": result.confidence,
         "steps": [
-            {"kept": list(s.kept), "decision": s.decision, "runs": s.runs, "failures": s.bad}
+            {
+                "kept": list(s.kept),
+                "decision": s.decision,
+                "runs": s.runs,
+                "failures": s.bad,
+                "unjudged": s.unjudged,
+            }
             for s in result.steps
         ],
     }
@@ -1243,7 +1261,7 @@ def _counts_only_stability(
     if not baseline:
         return None
     world = [o for r in runnable for o in r.outcomes]
-    flaky = 0 < sum(is_bad(b) for b in baseline) < len(baseline)
+    flaky = is_flaky(baseline)
     note = "counts over all worlds that ran; a rate claim is made per world (see the findings)"
     if flaky:
         note = "the baseline itself is flaky, which weakens any finding. " + note
@@ -1430,6 +1448,8 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
         )
     if case.controls:
         lines.append(f"Controls: {case.controls.status}. {case.controls.detail}")
+    if case.validity_summary:
+        lines.append(describe_validity(case.validity_summary))
     if mcp.get("invalid_world_runs"):
         lines.append(_invalid_runs_note(mcp["invalid_world_runs"]) + ".")
     if case.stability and case.stability.baseline:

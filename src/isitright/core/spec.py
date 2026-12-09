@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import permutations
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,12 +21,14 @@ from isitright.core.constraints import (
 )
 from isitright.core.entities import EntitySchema, ModelError
 from isitright.core.values import unsupported_pattern
-from isitright.core.world import Atom, State
+from isitright.core.world import Atom, State, canonical_json
 
 if TYPE_CHECKING:
     from isitright.core.mutations import Mutation, ResponseEdit
 
 FaultModel = Literal["DECLARED", "UNDECLARED"]
+MAX_TIMER_FIRINGS = 500
+"""The most timer firings checked for one world. Beyond it the world is INDETERMINATE."""
 
 
 class ResponseFault(BaseModel):
@@ -183,25 +184,54 @@ class WorldSpec:
         """The validity of the first state the path's timers can leave that is not valid, or None.
 
         Triggers can fire in any order and only some may fire, so every order of every subset is
-        checked. A timer whose target is gone changes nothing, as at run time.
+        checked. A state, and a state with the same timers left, is looked at once. A timer whose
+        target is gone changes nothing, as at run time. When the orders are too many to finish,
+        the answer is INDETERMINATE: part of them says nothing about the rest.
         """
-        from isitright.core.mutations import EditError, apply_edits  # mutations imports this
+        from isitright.core.mutations import (  # mutations imports this module
+            EditError,
+            apply_edits,
+            edits_to_json,
+        )
 
         timers = [m.edits for m in path if m.target == "timing" and m.trigger is not None]
-        for size in range(1, len(timers) + 1):
-            for order in permutations(timers, size):
-                after = state
-                for edits in order:
-                    try:
-                        after = apply_edits(after, edits)
-                    except EditError:
-                        continue
-                result = self.validate(after)
-                if result.status is not ValidityStatus.VALID:
+        names = [canonical_json(edits_to_json(edits)) for edits in timers]
+        checked = {state.fingerprint()}
+        seen: set[tuple[str, tuple[str, ...]]] = set()
+        stack = [(state, tuple(range(len(timers))))]
+        fired = 0
+        while stack:
+            current, left = stack.pop()
+            for index in left:
+                fired += 1
+                if fired > MAX_TIMER_FIRINGS:
                     return replace(
-                        result,
-                        problems=tuple(f"after a timer fires: {p}" for p in result.problems),
+                        self.validate(state),
+                        status=ValidityStatus.INDETERMINATE,
+                        tiers=(),
+                        problems=(
+                            "after a timer fires: not all orders of the timers could be checked "
+                            f"within {MAX_TIMER_FIRINGS} firings",
+                        ),
                     )
+                try:
+                    after = apply_edits(current, timers[index])
+                except EditError:
+                    after = current
+                mark = after.fingerprint()
+                if mark not in checked:
+                    checked.add(mark)
+                    result = self.validate(after)
+                    if result.status is not ValidityStatus.VALID:
+                        return replace(
+                            result,
+                            problems=tuple(f"after a timer fires: {p}" for p in result.problems),
+                        )
+                rest = tuple(i for i in left if i != index)
+                key = (mark, tuple(sorted(names[i] for i in rest)))
+                if rest and key not in seen:
+                    seen.add(key)
+                    stack.append((after, rest))
         return None
 
     def _is_json(self, path: str) -> bool:

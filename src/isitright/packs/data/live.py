@@ -58,6 +58,7 @@ from isitright.core.stochastic import (
     EvidenceGrade,
     RunOutcome,
     SubjectRunner,
+    counted,
     grade_of,
     is_bad,
     is_judged,
@@ -617,7 +618,8 @@ def _report(
                 },
                 headline=(
                     f"The agent's answer differs from the reference in "
-                    f"{sum(is_bad(o) for o in target.outcomes)} of {len(target.outcomes)} runs "
+                    f"{sum(is_bad(o) for o in target.outcomes)} of "
+                    f"{sum(counted(o) for o in target.outcomes)} runs "
                     f"on a {target.world.id} world"
                 ),
             )
