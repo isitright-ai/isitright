@@ -112,7 +112,7 @@ Ask in this order:
 5. **Observability** (agents). Could the agent see the change? If not, the finding is about your tool
    contract, not the agent.
 
-A case of many worlds claims only what all of them share; each finding states its own validity. Suite reports rank cases by their strongest finding, strongest first: domain-validated counterexamples, structural-only,
+An agents case claims only what all its worlds share, a research case what its first finding has; each finding states its own validity. Suite reports rank cases by their strongest finding, strongest first: domain-validated counterexamples, structural-only,
 inconclusive or unsupported, not found.
 
 ## Not found is not correct

@@ -108,6 +108,14 @@ class StoppingResult:
     """Position, in the replayed order, of the last world with a finding that was run."""
 
 
+def world_observation(counts: dict[str, int]) -> bool | None:
+    """What a recorded world gives the stopping rules: True a finding, False judged runs and none
+    failed, None no run that could be judged (the same as `stop_observation` for a live world)."""
+    if counts.get("not_met") or counts.get("violated"):
+        return True
+    return False if counts.get("met") else None
+
+
 def compare_stopping(
     report: AuditReport,
     output_dir: Path,
@@ -126,9 +134,10 @@ def compare_stopping(
     ``strata_found`` against ``strata_total`` is the measure of distinct findings kept: a stratum
     is a family chain, target and role.
     """
+
     case = report.cases[0]
     executed = {
-        w.id: bool(w.counts.get("not_met") or w.counts.get("violated"))
+        w.id: world_observation(w.counts)
         for w in case.worlds
         if w.run_status == "RUN" and w.role != "BASELINE" and w.id.startswith("g")
     }
@@ -146,7 +155,7 @@ def compare_stopping(
         trace = [dict(e) for e in read_trace(output_dir / trace_dir / "trace.jsonl")]
         screens = screen_all(scenario, worlds, trace)
     order = rank(worlds, screens, mode=ranking, seed=0)  # type: ignore[arg-type]
-    bad_total = sum(executed[w.id] for w in order)
+    bad_total = sum(bool(executed[w.id]) for w in order)
     strata_total = len({stratum_of(w) for w in order if executed[w.id]})
     out = []
     for share in shares:

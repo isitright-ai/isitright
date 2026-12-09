@@ -19,6 +19,7 @@ from typing import Any, Literal
 from isitright import __version__
 from isitright.core.constraints import ValidityStatus
 from isitright.core.evidence import (
+    CASE_VALIDITY_ALL_WORLDS,
     AuditReport,
     CaseReport,
     ControlsRecord,
@@ -65,6 +66,7 @@ from isitright.core.stochastic import (
     observation_of,
     stability_counts_only,
     stability_sequential,
+    stop_observation,
 )
 from isitright.core.world import diff_states, sha256_text
 from isitright.packs.mcp.generate import GeneratedWorld, annotate, generate_worlds
@@ -561,7 +563,7 @@ def run_scenario(
         _run_world(runner, RunTarget(rw, result), base_target, comparison, config, k, sequential)
         found = any(is_bad(o) for o in result.outcomes)
         if rw.generated is not None:
-            stop.record(rw.generated, found)
+            stop.record(rw.generated, stop_observation(result.outcomes))
         if minimize and found and rw.generated is not None and len(rw.world.path) > 1:
             result.minimization = _minimize_world(
                 scenario,
@@ -635,8 +637,8 @@ def _minimize_world(
     results: dict[str, RunTarget] = {}
     refused = False
 
-    def valid(world: World) -> bool:
-        return scenario.spec.validate_world(world.state, world.path).status is ValidityStatus.VALID
+    def valid(world: World) -> ValidityStatus:
+        return scenario.spec.validate_world(world.state, world.path).status
 
     def run(world: World) -> bool | None:
         nonlocal refused
@@ -1156,6 +1158,8 @@ def _reason_kind(reason: str) -> str:
     """The reason without the numbers that differ between worlds, for counting."""
     if reason.startswith("stratum stopped"):
         return "stratum stopped (stratum rule)"
+    if reason.startswith("run stopped") and "no judged run" in reason:
+        return "run stopped (no judged run)"
     if reason.startswith("run stopped"):
         return "run stopped (no uncovered feature and no finding)"
     if reason.startswith("the oracle cannot judge"):
@@ -1449,7 +1453,7 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
     if case.controls:
         lines.append(f"Controls: {case.controls.status}. {case.controls.detail}")
     if case.validity_summary:
-        lines.append(describe_validity(case.validity_summary))
+        lines.append(describe_validity(case.validity_summary, CASE_VALIDITY_ALL_WORLDS))
     if mcp.get("invalid_world_runs"):
         lines.append(_invalid_runs_note(mcp["invalid_world_runs"]) + ".")
     if case.stability and case.stability.baseline:

@@ -86,6 +86,8 @@ not established outside the shop: read such a table as run savings against the f
 as a share that is right for every scenario. `0` turns
 a rule off (`--run-patience-share 0` restores the fixed number).
 
+A world on which no run could be judged (every run errored, could not be judged, or ran in a world that a timer made invalid) is no evidence that nothing is wrong there, so it counts toward neither rule: it does not advance a patience, and it covers none of its features. It is attempted, and it uses the budget. Ten consecutive such worlds stop the stratum, or the run, with the reason "no judged run"; this limit is fixed and has no option. The report keeps the worlds attempted (`worlds_run`) apart from those with a judged run (`worlds_judged`; `worlds_unjudged` per stratum).
+
 !!! warning "Default changed in 0.9: a run can now use more paid agent runs"
     The run stopping rule used to stop after 30 consecutive worlds that added nothing new. It now
     stops after the **larger of 30 and 10% of the worlds ranked** (`--run-patience-share 0.10`).

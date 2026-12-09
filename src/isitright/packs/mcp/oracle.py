@@ -39,6 +39,8 @@ class Reference:
     unjudgeable: str | None = None
     write_calls: tuple[str, ...] = ()
     """The reference's successful write calls, normalized and sorted."""
+    invalid_world: bool = False
+    """Unjudgeable because a change during the reference procedure left a state the rules reject."""
 
 
 def reference_outcome(
@@ -69,7 +71,7 @@ def reference_outcome(
         reason = "a change during the reference procedure made the world invalid: " + "; ".join(
             runtime.invalid[:3]
         )
-        return Reference(Role.UNJUDGEABLE, reason, None, 0, reason)
+        return Reference(Role.UNJUDGEABLE, reason, None, 0, reason, invalid_world=True)
     calls = successful_writes(scenario, caller.trace)
     writes = len(calls)
     if writes:

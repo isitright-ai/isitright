@@ -685,8 +685,8 @@ def test_the_research_minimization_checks_each_subset(monkeypatch: pytest.Monkey
         Budget(),
     )
     empty = World(audit.base.state.evolve(collections={"documents": ()}))
-    assert seen["valid"](audit.base) is True
-    assert seen["valid"](empty) is False
+    assert seen["valid"](audit.base) is ValidityStatus.VALID
+    assert seen["valid"](empty) is ValidityStatus.INVALID
 
 
 SCENARIO_WITH_A_BREAKING_INTERFERENCE = """

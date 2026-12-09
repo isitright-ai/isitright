@@ -137,8 +137,11 @@ class StratumRecord(Closed):
     role: str
     worlds_total: int
     worlds_run: int
+    """Worlds attempted, those with no judged run included."""
     worlds_not_run: int
     with_findings: int
+    worlds_unjudged: int = 0
+    """Of the worlds attempted, those on which no run could be judged: no evidence either way."""
     stopped: bool
     stop_reason: str | None = None
     summary: str = ""
@@ -148,6 +151,11 @@ class StratumRecord(Closed):
 class StoppingRecord(Closed):
     stratum_patience: int | None = None
     run_patience: int | None = None
+    unjudged_patience: int | None = None
+    worlds_run: int = 0
+    """Worlds attempted over all strata."""
+    worlds_judged: int = 0
+    """Of those, the worlds with at least one judged run."""
     run_stop_reason: str | None = None
     strata: list[StratumRecord] = Field(default_factory=list)
 
@@ -521,7 +529,16 @@ def summarize_validity(worlds: list[ValidityRecord], findings: list[Finding]) ->
     )
 
 
-def describe_validity(summary: ValiditySummary) -> str:
+CASE_VALIDITY_ALL_WORLDS = "is what every searched world shares, not the strongest evidence found"
+CASE_VALIDITY_FIRST_FINDING = (
+    "is that of its first finding, the strongest by the findings' priority, or the corpus's when "
+    "there is none"
+)
+
+
+def describe_validity(summary: ValiditySummary, case_validity: str) -> str:
+    """``case_validity`` says what the case's own validity is in the pack: a constant above."""
+
     def text(c: ValidityCounts) -> str:
         return (
             f"{c.domain_validated} domain-validated, {c.structural_only} structural only, "
@@ -531,7 +548,7 @@ def describe_validity(summary: ValiditySummary) -> str:
     return (
         f"Worlds run: {text(summary.worlds_run)}. Findings: {text(summary.findings)}; "
         f"{summary.findings_undeclared_fault} under an undeclared response fault. The case's own "
-        "validity is what every searched world shares, not the strongest evidence found."
+        f"validity {case_validity}."
     )
 
 

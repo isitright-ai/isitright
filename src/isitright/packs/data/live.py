@@ -65,6 +65,7 @@ from isitright.core.stochastic import (
     multiplicity_of,
     observation_of,
     stability_sequential,
+    stop_observation,
 )
 from isitright.core.subjects import Cost, SubjectKind
 from isitright.core.world import diff_states
@@ -310,7 +311,7 @@ def run_live(
         staged = runner.run_staged(target, comparison, sprt_config, sprt_config.min_pairs)
         target.sprt = staged.test
         target.baselines = staged.baseline_outcomes
-        stop.record(w, any(is_bad(o) for o in target.outcomes))
+        stop.record(w, stop_observation(target.outcomes))
     verification = _verify_minimized(audit, runner, base, frozen_world, config)
     return _report(
         audit,

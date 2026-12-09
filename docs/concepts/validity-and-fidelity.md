@@ -58,7 +58,7 @@ New in 0.9. The tiers describe the world as it runs, not only the state it start
 - **Bound.** Several timers are checked in every order they can fire in, up to 500 firings. Beyond that the world is `INDETERMINATE` and is not run.
 - **Response edits.** A tool declares the reply faults its contract permits in [`ToolSpec.response_faults`](../agents/write-a-scenario.md#response-faults). A response edit outside that list still runs, because it shows how the agent reacts, but the world is not `DOMAIN_VALIDATED`, its finding carries `fault_model: UNDECLARED`, and `report.md` lists it under its own heading. The research pack's `search` and `open` declare none.
 - **Minimization.** Every subset that minimization tries is validated first. One that is not valid is not run.
-- **Case tiers.** The tiers of a case with many worlds are what all of them share. They are not the strength of the best finding: read each finding's validity, and `validity_summary`.
+- **Case tiers.** The tiers of an agents case are what all of its searched worlds share. They are not the strength of the best finding: read each finding's validity, and `validity_summary`. A research case's tiers are its first finding's.
 
 `DOMAIN_VALIDATED` means "passed the rules you provided", not "plausible in the real world". The
 quality of this tier is the quality of your rules. With no [domain rules](../sql/domain-constraints.md) a SQL counterexample is

@@ -1387,6 +1387,28 @@
           ],
           "default": null,
           "title": "Stratum Patience"
+        },
+        "unjudged_patience": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unjudged Patience"
+        },
+        "worlds_judged": {
+          "default": 0,
+          "title": "Worlds Judged",
+          "type": "integer"
+        },
+        "worlds_run": {
+          "default": 0,
+          "title": "Worlds Run",
+          "type": "integer"
         }
       },
       "title": "StoppingRecord",
@@ -1442,6 +1464,11 @@
         },
         "worlds_total": {
           "title": "Worlds Total",
+          "type": "integer"
+        },
+        "worlds_unjudged": {
+          "default": 0,
+          "title": "Worlds Unjudged",
           "type": "integer"
         }
       },

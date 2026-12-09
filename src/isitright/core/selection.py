@@ -219,6 +219,10 @@ class StoppingRules:
     stretch in a universe of 300 and a short one in 6,000, where findings are scattered through
     the order (0.9 measurement: it kept 5 of 21 distinct findings on the shop; 10% kept all 21 and
     all 7 of a universe of 600). None or 0: fixed."""
+    unjudged_patience: int | None = 10
+    """Stop a stratum, or the run, after this many consecutive worlds with no judged run (None:
+    never). A world nothing could be judged on says nothing about whether the agent fails there, so
+    it counts toward neither patience above; this bounds how long such worlds are tried."""
 
     def effective_run_patience(self, universe: int) -> int | None:
         """The quiet stretch that stops the run, for a universe of ``universe`` ranked worlds."""
@@ -236,6 +240,10 @@ class _Stratum:
     findings: int = 0
     since_finding: int = 0
     stopped: bool = False
+    unjudged: int = 0
+    """Worlds attempted of which no run could be judged."""
+    unjudged_streak: int = 0
+    stop_cause: str = "findings"
 
 
 @dataclass
@@ -247,6 +255,7 @@ class StopState:
     strata: dict[tuple[str, str, str], _Stratum] = field(default_factory=dict)
     covered: set[Feature] = field(default_factory=set)
     quiet: int = 0
+    unjudged_in_a_row: int = 0
     run_stopped: str | None = None
 
     def __post_init__(self) -> None:
@@ -262,10 +271,29 @@ class StopState:
             return self._stratum_reason(stratum_of(world), s)
         return None
 
-    def record(self, world: Rankable, found: bool) -> None:
+    def record(self, world: Rankable, found: bool | None) -> None:
+        """A world was attempted. ``found``: True, a finding; False, judged runs and none failed;
+        None, no run could be judged. The last is no evidence either way: it neither advances a
+        patience nor covers the world's features, and only the bound on such worlds applies."""
         key = stratum_of(world)
         s = self.strata.setdefault(key, _Stratum())  # a named world outside the universe
         s.run += 1
+        if found is None:
+            s.unjudged += 1
+            s.unjudged_streak += 1
+            self.unjudged_in_a_row += 1
+            bound = self.rules.unjudged_patience
+            if bound is not None:
+                if s.unjudged_streak >= bound and s.run < s.total and not s.stopped:
+                    s.stopped, s.stop_cause = True, "unjudged"
+                if self.unjudged_in_a_row >= bound and not self.run_stopped:
+                    self.run_stopped = (
+                        f"run stopped: {self.unjudged_in_a_row} consecutive worlds had no judged "
+                        f"run (unjudged rule: {bound})"
+                    )
+            return
+        s.unjudged_streak = 0
+        self.unjudged_in_a_row = 0
         if found:
             s.findings += 1
             s.since_finding = 0
@@ -273,7 +301,7 @@ class StopState:
             s.since_finding += 1
         patience = self.rules.stratum_patience
         if patience is not None and s.since_finding >= patience and s.run < s.total:
-            s.stopped = True
+            s.stopped, s.stop_cause = True, "findings"
         features = features_of(world)
         new = not features <= self.covered
         self.covered |= features
@@ -292,8 +320,15 @@ class StopState:
             )
 
     def _stratum_reason(self, key: tuple[str, str, str], s: _Stratum) -> str:
+        if s.stop_cause == "unjudged":
+            return (
+                f"stratum stopped: no judged run in {s.unjudged_streak} consecutive worlds of "
+                f"{key[0]} / {key[1]} / {key[2]} (unjudged rule: "
+                f"{self.rules.unjudged_patience} worlds without a judged run)"
+            )
+        judged = f"{s.run - s.unjudged} judged" if s.unjudged else str(s.run)
         return (
-            f"stratum stopped: no finding in {s.run} of {s.total} worlds of "
+            f"stratum stopped: no finding in {judged} of {s.total} worlds of "
             f"{key[0]} / {key[1]} / {key[2]} (stratum rule: {self.rules.stratum_patience} "
             "worlds without a finding)"
         )
@@ -309,7 +344,11 @@ class StopState:
                 continue
             not_run = max(0, s.total - s.run)
             reason: str | None = None
-            if s.stopped:
+            if s.stopped and s.stop_cause == "unjudged":
+                reason = (
+                    f"unjudged rule: {self.rules.unjudged_patience} worlds without a judged run"
+                )
+            elif s.stopped:
                 reason = f"stratum rule: {self.rules.stratum_patience} worlds without a finding"
             elif not_run and self.run_stopped:
                 reason = self.run_stopped
@@ -324,17 +363,27 @@ class StopState:
                     worlds_run=s.run,
                     worlds_not_run=not_run,
                     with_findings=s.findings,
+                    worlds_unjudged=s.unjudged,
                     stopped=bool(s.stopped or (not_run and (self.run_stopped or budget_reason))),
                     stop_reason=reason,
                     summary=(
                         f"{'no finding' if not s.findings else f'{s.findings} with findings'} in "
-                        f"{s.run} of {s.total} worlds" + (f": {reason}" if reason else "")
+                        + (
+                            f"{s.run - s.unjudged} judged of {s.total} worlds "
+                            f"({s.unjudged} more had no judged run)"
+                            if s.unjudged
+                            else f"{s.run} of {s.total} worlds"
+                        )
+                        + (f": {reason}" if reason else "")
                     ),
                 )
             )
         return StoppingRecord(
             stratum_patience=self.rules.stratum_patience,
             run_patience=self.rules.effective_run_patience(len(self.universe)),
+            unjudged_patience=self.rules.unjudged_patience,
+            worlds_run=sum(s.run for s in self.strata.values()),
+            worlds_judged=sum(s.run - s.unjudged for s in self.strata.values()),
             run_stop_reason=self.run_stopped
             or (f"{budget_reason} budget exhausted" if budget_reason else None),
             strata=rows,

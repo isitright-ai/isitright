@@ -147,14 +147,20 @@ def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> 
     reference = reference_outcome(scenario, world, interferences, fixed)
     judgement = judge_run(scenario, reference, start, final, events)
     note = ""
-    if runtime.invalid:  # recorded before such runs were marked: compare the verdict given then
+    # a recording made before such worlds were refused: compare the verdict given then, and say
+    # what the rules now find, in the run, in the reference procedure, or in both
+    found_now = []
+    if runtime.invalid:
+        found_now.append(
+            "a change during the run made the world invalid: " + "; ".join(runtime.invalid[:3])
+        )
+    if reference.invalid_world:
+        found_now.append("a change during the reference procedure made the world invalid")
+    if found_now:
         reference = reference_outcome(scenario, world, interferences, fixed, reject_invalid=False)
         judgement = judge_run(scenario, reference, start, final, events)
-        note = (
-            "; the rules now find that a change during the run made the world invalid: "
-            + "; ".join(runtime.invalid[:3])
-        )
-    invalid = bool(runtime.invalid)
+        note = "; the rules now find that " + " and ".join(found_now)
+    invalid = bool(found_now)
     recorded = sorted((v["invariant"], v["message"]) for v in run["violations"])
     if sorted(judgement.violations) != recorded:
         return outcome(

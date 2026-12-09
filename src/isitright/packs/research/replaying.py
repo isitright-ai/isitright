@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from isitright.core.evidence import (
+    CASE_VALIDITY_FIRST_FINDING,
     SCHEMA_VERSION,
     AuditReport,
     CaseReport,
@@ -208,7 +209,10 @@ def cases_markdown(report: CaseReport) -> str:
         "",
     ]
     if report.validity_summary:
-        lines += [describe_validity(report.validity_summary), ""]
+        lines += [
+            describe_validity(report.validity_summary, CASE_VALIDITY_FIRST_FINDING),
+            "",
+        ]
     cap = ext.get("finding_cap") or {}
     if sum(cap.get("omitted", {}).values()):
         lines += [

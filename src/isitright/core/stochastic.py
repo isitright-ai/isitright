@@ -237,6 +237,14 @@ def counted(outcome: RunOutcome) -> bool:
     return is_judged(outcome) or is_bad(outcome)
 
 
+def stop_observation(outcomes: list[RunOutcome]) -> bool | None:
+    """What a world gives the stopping rules: True a finding, False judged runs and none failed,
+    None no run that could be judged (an errored or unjudged world is not a quiet one)."""
+    if any(is_bad(o) for o in outcomes):
+        return True
+    return False if any(counted(o) for o in outcomes) else None
+
+
 def is_flaky(baseline: list[RunOutcome]) -> bool:
     """The baseline both failed and did not, among the runs that were judged."""
     judged = [b for b in baseline if counted(b)]

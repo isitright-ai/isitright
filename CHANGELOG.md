@@ -18,7 +18,10 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - **The domain gate and the ranking read the findings (breaking).** `--fail-on domain-counterexample` and `rank_cases` use the validity of the counterexample findings, not the tiers every world of the case shares.
 - **Research finding limit.** Omitted findings are counted, and the limit no longer changes a case's status or CI result.
 - **Attribution during a run.** Violations are compared by rule and entity; where a change cannot be told from an earlier violation, or a rule raises, the run is not judged. The timer-order check stops at 500 firings with `INDETERMINATE`.
-- **Replay of older recordings.** A run is reproduced only if its recorded verdict is.
+- **Replay of older recordings.** A run is reproduced only if its recorded verdict is, also when only the reference procedure meets an invalid world.
+- **Stopping rules (breaking).** A world on which no run could be judged no longer counts as a world without a finding: it advances no patience and covers no feature. Ten such worlds in a row stop the stratum or the run (`StoppingRules.unjudged_patience`, no option). The stopping record gains `worlds_run`, `worlds_judged`, `unjudged_patience` and per stratum `worlds_unjudged`.
+- **Minimization.** A candidate whose validity could not be established is recorded apart from an invalid one and withholds the minimality or completeness claim. A step ended by the run limit or the budget keeps its counts.
+- Research `max_findings` below 1 is refused. The research report states that its case validity is its first finding's.
 
 ### Review record and stand-in label
 

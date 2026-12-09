@@ -276,6 +276,11 @@ class ResearchAudit:
         stats: FrozenStats | None = None,
     ) -> None:
         self.config = config or AuditConfig()
+        if self.config.max_findings < 1:
+            raise ResearchInputError(
+                f"max_findings must be at least 1, not {self.config.max_findings}: with none the "
+                "case status and the CI result would not follow from any finding"
+            )
         self.task = task
         if task.cutoff and "cutoff" not in state.params:
             state = state.evolve(params={"cutoff": task.cutoff})
@@ -923,9 +928,7 @@ class ResearchAudit:
                 observe,
                 spent=lambda: refused,
                 config=config,
-                valid=lambda w: (
-                    self.spec.validate_world(w.state, w.path).status is ValidityStatus.VALID
-                ),
+                valid=lambda w: self.spec.validate_world(w.state, w.path).status,
             )
             path_world = self.base
             for m in noisy.path:
