@@ -233,6 +233,15 @@ class StoppingRules:
         return max(self.run_patience, math.ceil(self.run_patience_share * universe))
 
 
+def ended_by_unjudged_bound(record: StoppingRecord | None) -> bool:
+    """Whether the run, or a stratum, was ended by the bound on worlds with no judged run."""
+    if record is None:
+        return False
+    return "no judged run" in (record.run_stop_reason or "") or any(
+        (s.stop_reason or "").startswith("unjudged rule") for s in record.strata
+    )
+
+
 @dataclass
 class _Stratum:
     total: int = 0

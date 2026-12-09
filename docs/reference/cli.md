@@ -132,7 +132,7 @@ ordering offline; prints how many worlds each needs before the first finding. Co
 
 `--report FILE --trust-code [--shares 0,0.02,0.05,0.1,0.2,0.5] [--run-patience N] [--stratum-patience N] [--ranking diverse|screening|coverage|random]`.
 Replay the stopping rules over the worlds a finished run executed and print, per `--run-patience-share`,
-the worlds and findings each would have run and reached. Make that run with `--run-patience 0 --stratum-patience 0`.
+the worlds and findings each would have run and reached. Make that run with `--run-patience 0 --stratum-patience 0`. Those options do not turn off the bound on worlds with no judged run (ten in a row end a stratum or the run), and a report that bound ended is refused; see [Tuning the run rule](../concepts/live-agents.md#tuning-the-run-rule).
 Costs nothing. See [Tuning the run rule](../concepts/live-agents.md#tuning-the-run-rule).
 
 ## `isitright agents hints propose`

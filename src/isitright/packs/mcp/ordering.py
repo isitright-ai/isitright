@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import get_args
 
 from isitright.core.evidence import AuditReport
-from isitright.core.selection import StoppingRules, StopState
+from isitright.core.selection import StoppingRules, StopState, ended_by_unjudged_bound
 from isitright.packs.mcp.generate import GeneratedWorld, generate_worlds
 from isitright.packs.mcp.model import McpScenario
 from isitright.packs.mcp.runner import read_trace
@@ -130,12 +130,22 @@ def compare_stopping(
 
     The run must have executed every world it generated: run it with ``--run-patience 0
     --stratum-patience 0`` and a ``--max-worlds`` that covers the eligible worlds, else the rules
-    are replayed over a universe that already lost worlds to them. No agent runs; nothing is paid.
+    are replayed over a universe that already lost worlds to them. Those two options do not turn
+    off the bound on worlds with no judged run (ten in a row end a stratum or the run), and a
+    report that bound ended is refused: an agent that fails to answer ten worlds in a row gives no
+    table; fix it, or call ``run_scenario`` from Python with ``StoppingRules(...,
+    unjudged_patience=None)``. No agent runs; nothing is paid.
     ``strata_found`` against ``strata_total`` is the measure of distinct findings kept: a stratum
     is a family chain, target and role.
     """
 
     case = report.cases[0]
+    if ended_by_unjudged_bound(case.search.stopping):
+        raise OrderingError(
+            "the run was ended by the unjudged-world bound, so the worlds it executed are not the "
+            "whole universe and the replay would be wrong. Fix the agent, or run again from "
+            "Python with StoppingRules(..., unjudged_patience=None)"
+        )
     executed = {
         w.id: world_observation(w.counts)
         for w in case.worlds

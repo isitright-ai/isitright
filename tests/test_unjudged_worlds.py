@@ -495,3 +495,149 @@ def test_a_legacy_recording_replays_when_only_the_reference_meets_an_invalid_wor
     )
     assert other.trace_reproduced and other.verdict_reproduced is False
     assert not other.reproduced and other.invalid_world
+
+
+# -- a full path that could not be run ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "decision", "words"),
+    [
+        (ValidityStatus.INDETERMINATE, "INDETERMINATE_WORLD", "could not be established"),
+        (ValidityStatus.INVALID, "INVALID_WORLD", "not a valid world"),
+    ],
+)
+def test_a_full_path_that_was_not_run_is_inconclusive_not_not_reproduced(
+    status: ValidityStatus, decision: str, words: str
+) -> None:
+    base, path = _two_step_path()
+    calls: list[int] = []
+
+    def run(world: World) -> bool | None:
+        calls.append(1)
+        return True
+
+    result = minimize_path_noisy(base, path, run, valid=lambda world: status)
+    assert calls == [], "nothing was executed"
+    assert result.status is NoisyStatus.INCONSISTENT and not result.minimal
+    assert result.path == tuple(path) and result.runs == 0
+    assert [(s.kept, s.decision, s.runs, s.unjudged) for s in result.steps] == [
+        ((0, 1), decision, 0, 0)
+    ]
+    assert words in result.note and "nothing was run" in result.note
+
+
+def test_a_full_path_whose_edits_do_not_apply_is_inconclusive_too() -> None:
+    base, _ = _two_step_path()
+    path = [Mutation(family="boundary", description="x", edits=[_set("t", 99, "a", 1)])]
+    result = minimize_path_noisy(base, path, lambda world: pytest.fail("nothing is run"))
+    assert result.status is NoisyStatus.INCONSISTENT and not result.minimal
+    assert [s.decision for s in result.steps] == ["NOT_APPLICABLE"]
+
+
+# -- an exported case: the reference procedure alone may meet the invalid world -------------------
+
+
+def _exported(scenario: McpScenario, world: World, out: Path, run: dict[str, Any]) -> Any:
+    trace = [
+        json.loads(line)
+        for line in (out / run["run_dir"] / "trace.jsonl").read_text("utf-8").splitlines()
+    ]
+    return SimpleNamespace(
+        payload={"scenario_ref": SHOP_REF, "world": world.to_json(), "trace": trace},
+        expectation={"disagreement": {"violations": [], "outcome": "NOT_MET"}},
+    )
+
+
+def test_an_exported_case_whose_reference_alone_meets_an_invalid_world_says_so(
+    tmp_path: Path,
+) -> None:
+    from isitright.packs.mcp.replay import rerun_eval_case
+
+    recording = _recorded_reference_only(load_scenario(SHOP_REF), tmp_path)
+    scenario, run = recording["scenario"], recording["run"]
+    world = World.from_json(
+        json.loads((tmp_path / run["run_dir"] / "world.json").read_text("utf-8"))
+    )
+    result = rerun_eval_case(_exported(scenario, world, tmp_path, run), scenario)
+    assert result["reproduced"] is False and result["reason"] == "INVALID_WORLD"
+    assert "reference procedure" in result["detail"]
+    assert "during the run" not in result["detail"]
+
+
+def test_an_exported_case_invalid_in_the_run_and_the_reference_names_both(
+    tmp_path: Path,
+) -> None:
+    from isitright.packs.mcp.replay import rerun_eval_case
+
+    from .test_unjudged_evidence import _recorded
+
+    scenario, world, run = _recorded(load_scenario(SHOP_REF), tmp_path)
+    result = rerun_eval_case(_exported(scenario, world, tmp_path, run), scenario)
+    assert result["reason"] == "INVALID_WORLD"
+    assert "during the run" in result["detail"] and "reference procedure" in result["detail"]
+
+
+# -- the bound and exhaustive audits --------------------------------------------------------------
+
+
+def _stopped_report(run_reason: str | None = None, stratum_reason: str | None = None) -> Any:
+    from isitright.core.evidence import StoppingRecord, StratumRecord
+
+    strata = (
+        [
+            StratumRecord(
+                family="boundary",
+                target="state",
+                role="control",
+                worlds_total=5,
+                worlds_run=2,
+                worlds_not_run=3,
+                with_findings=0,
+                stopped=True,
+                stop_reason=stratum_reason,
+            )
+        ]
+        if stratum_reason
+        else []
+    )
+    stopping = StoppingRecord(run_stop_reason=run_reason, strata=strata)
+    search = SimpleNamespace(stopping=stopping, attempts=1, seed=0, screening=None)
+    return SimpleNamespace(cases=[SimpleNamespace(search=search, worlds=[])])
+
+
+@pytest.mark.parametrize(
+    ("run_reason", "stratum_reason"),
+    [
+        ("run stopped: 10 consecutive worlds had no judged run (unjudged rule: 10)", None),
+        (None, "unjudged rule: 10 worlds without a judged run"),
+    ],
+)
+def test_the_stopping_replay_refuses_a_run_the_unjudged_bound_ended(
+    run_reason: str | None, stratum_reason: str | None
+) -> None:
+    from isitright.packs.mcp.ordering import OrderingError, compare_stopping
+
+    report = _stopped_report(run_reason, stratum_reason)
+    with pytest.raises(OrderingError, match="unjudged-world bound") as raised:
+        compare_stopping(report, Path("."), None)  # type: ignore[arg-type]
+    assert "unjudged_patience=None" in str(raised.value)
+
+
+def test_the_stopping_replay_goes_on_for_a_run_ended_by_the_other_rules() -> None:
+    from isitright.packs.mcp.ordering import OrderingError, compare_stopping
+
+    report = _stopped_report(
+        "run stopped: 30 consecutive worlds added no uncovered feature and no finding"
+    )
+    with pytest.raises(OrderingError, match="executed no generated world"):
+        compare_stopping(report, Path("."), None)  # type: ignore[arg-type]
+
+
+def test_a_data_audit_can_disable_the_unjudged_bound_or_set_it(data_audit: Any) -> None:
+    off = {"run_patience": None, "run_patience_share": None, "stratum_patience": None}
+    bound = _live(data_audit, _ErrorsOnWorlds(), unjudged_patience=2, max_worlds=4, **off)
+    assert bound.search.stopping.worlds_run == 2
+    assert "no judged run" in (bound.search.stopping.run_stop_reason or "")
+    free = _live(data_audit, _ErrorsOnWorlds(), unjudged_patience=None, max_worlds=4, **off)
+    assert free.search.stopping.worlds_run == 4 and free.search.stopping.run_stop_reason is None

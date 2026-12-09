@@ -275,17 +275,24 @@ def rerun_eval_case(case: EvalCase, scenario: McpScenario | str | None = None) -
     ok, detail, final = replay_events(scenario, world, interferences, payload["trace"], runtime)
     if not ok or final is None:
         return {"reproduced": False, "detail": detail}
-    if runtime.invalid:
+    reference = reference_outcome(scenario, world, interferences, fixed)
+    if runtime.invalid or reference.invalid_world:
+        found = []
+        if runtime.invalid:
+            found.append(
+                "a change during the run makes the world invalid: " + "; ".join(runtime.invalid[:3])
+            )
+        if reference.invalid_world:
+            found.append("a change during the reference procedure makes the world invalid")
         return {
             "reproduced": False,
             "reason": "INVALID_WORLD",
-            "detail": "a change during the run makes the world invalid, so there is no "
-            "disagreement on a valid world: " + "; ".join(runtime.invalid[:3]),
+            "detail": "there is no disagreement on a valid world: " + " and ".join(found),
         }
     before = ServiceRuntime.for_world(scenario, world, interferences).service
     judgement = judge_run(
         scenario,
-        reference_outcome(scenario, world, interferences, fixed),
+        reference,
         before,
         final,
         payload["trace"],

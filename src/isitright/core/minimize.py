@@ -240,9 +240,17 @@ class NoisyStatus(StrEnum):
     NOT_REPRODUCED = "NOT_REPRODUCED"
     """The full path did not show a failure rate above the reference: nothing to minimize."""
     INCONSISTENT = "INCONSISTENT"
-    """Some step stayed between the boundaries: the path is returned unminimized."""
+    """Some step stayed between the boundaries, or the full path could not be run at all: the
+    path is returned unminimized."""
     OUT_OF_RUNS = "OUT_OF_RUNS"
 
+
+_NOT_RUN = {
+    "INDETERMINATE_WORLD": "the validity of the full path could not be established",
+    "INVALID_WORLD": "the full path is not a valid world",
+    "NOT_APPLICABLE": "the edits of the full path do not apply",
+}
+"""Why the full path was not run: nothing was executed, so nothing is said of its failure rate."""
 
 MAX_UNJUDGED_IN_A_ROW = 5
 """Runs of one subset in a row that give no judgment before the subset is given up."""
@@ -379,6 +387,14 @@ def minimize_path_noisy(
     full = tuple(range(len(original)))
     try:
         first = judge(full)
+        not_run = next(
+            (s.decision for s in steps if s.kept == full and s.decision in _NOT_RUN), None
+        )
+        if not_run is not None:
+            return unminimized(
+                NoisyStatus.INCONSISTENT,
+                f"{_NOT_RUN[not_run]}, so nothing was run: returned unminimized",
+            )
         if first is not RateDecision.ABOVE:
             return unminimized(
                 NoisyStatus.NOT_REPRODUCED

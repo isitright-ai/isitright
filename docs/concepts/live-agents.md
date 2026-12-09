@@ -120,6 +120,15 @@ read the table as run savings against the findings kept:
    isitright agents run --trust-code --scenario my_scenario.py:SCENARIO      --agent-command "..." --worlds generated --attempts 2000 --max-worlds 100 --trials 1      --no-sequential --stratum-patience 0 --run-patience 0 --max-money 20 --max-runs 150      --output-dir artifacts/tuning-run
    ```
 
+   `--stratum-patience 0 --run-patience 0` turn those two rules off. They do not turn off the
+   bound on worlds with no judged run, which ends a stratum or the run after ten such worlds in a
+   row, so they no longer guarantee that every world ran. An agent that fails to answer ten
+   worlds in a row cannot give a table; fix it first, and `agents stopping` refuses a report that
+   bound ended. To run every world regardless, call `run_scenario` from Python with
+   `rules=StoppingRules(stratum_patience=None, run_patience=None, run_patience_share=None,
+   unjudged_patience=None)` (`isitright.core.selection`); for `isitright.packs.data.live` the same
+   is `LiveConfig(unjudged_patience=None)`. The bound has no command-line option.
+
 2. **Replay the rules offline and free** over the worlds that run executed:
 
    ```console

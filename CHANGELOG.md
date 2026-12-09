@@ -21,6 +21,7 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - **Replay of older recordings.** A run is reproduced only if its recorded verdict is, also when only the reference procedure meets an invalid world.
 - **Stopping rules (breaking).** A world on which no run could be judged no longer counts as a world without a finding: it advances no patience and covers no feature. Ten such worlds in a row stop the stratum or the run (`StoppingRules.unjudged_patience`, no option). The stopping record gains `worlds_run`, `worlds_judged`, `unjudged_patience` and per stratum `worlds_unjudged`.
 - **Minimization.** A candidate whose validity could not be established is recorded apart from an invalid one and withholds the minimality or completeness claim. A step ended by the run limit or the budget keeps its counts.
+- A full path that could not be run (indeterminate, invalid, edits that do not apply) is returned by noisy minimization as `INCONSISTENT` with the reason, not `NOT_REPRODUCED`. `rerun_eval_case` gives `reason: INVALID_WORLD` also when only the reference procedure meets the invalid world. `agents stopping` refuses a report the unjudged-world bound ended; `--run-patience 0 --stratum-patience 0` no longer guarantees an exhaustive run, and Python callers disable the bound with `unjudged_patience=None` (`LiveConfig` has it too).
 - Research `max_findings` below 1 is refused. The research report states that its case validity is its first finding's.
 
 ### Review record and stand-in label
