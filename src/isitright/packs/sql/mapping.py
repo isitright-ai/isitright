@@ -13,8 +13,22 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, cast
 
-from isitright.core.constraints import Constraint, Domain, OneOf, Pattern, Range, Unique
-from isitright.core.entities import CollectionSpec, EntitySchema, FieldSpec, FieldType, RefSpec
+from isitright.core.constraints import (
+    Constraint,
+    Domain,
+    OneOf,
+    Pattern,
+    Range,
+    Unique,
+)
+from isitright.core.entities import (
+    NUMERIC_TYPES,
+    CollectionSpec,
+    EntitySchema,
+    FieldSpec,
+    FieldType,
+    RefSpec,
+)
 from isitright.core.values import UnsupportedPattern, nth_pattern_value
 from isitright.core.world import State
 from isitright.packs.sql.dialects import Dialect as DialectRules
@@ -373,6 +387,71 @@ def import_json_schema(model: SqlModel, schema: dict[str, Any]) -> list[Constrai
     return rules
 
 
+# Keywords with no declarative constraint here that the schema validator still enforces, by the
+# column types they apply to.
+_LENGTH_KEYWORDS = ("minLength", "maxLength")
+_BOUND_KEYWORDS = ("exclusiveMinimum", "exclusiveMaximum", "multipleOf")
+_ROW_KEYWORDS = ("minItems", "maxItems")
+
+
+def json_schema_reads(model: SqlModel, schema: dict[str, Any]) -> tuple[str, ...]:
+    """What the schema, enforced as a whole, covers beyond its declarative rules: a column with a
+    length or exclusive bound (``table.column``), and which rows a table holds when their number
+    is bounded (``table``). ``type``, annotations and ``format`` (not checked) cover nothing, and
+    neither does a proposed schema."""
+    tables = schema.get("properties", {})
+    if schema.get("x-status") == "proposed" or not isinstance(tables, dict):
+        return ()
+    out: list[str] = []
+    for table in model.db.tables:
+        declared = tables.get(table.name)
+        if not isinstance(declared, dict):
+            continue
+        if any(_can_reject(declared, keyword) for keyword in _ROW_KEYWORDS):
+            out.append(table.name)
+        items = declared.get("items", {})
+        columns = items.get("properties", {}) if isinstance(items, dict) else {}
+        for column in table.columns:
+            facts = columns.get(column.name) if isinstance(columns, dict) else None
+            if not isinstance(facts, dict):
+                continue
+            kind = _kind(model, table, column)
+            keywords = (
+                _LENGTH_KEYWORDS
+                if kind == "text"
+                else _BOUND_KEYWORDS
+                if kind in NUMERIC_TYPES
+                else ()
+            )
+            if any(_can_reject(facts, keyword) for keyword in keywords):
+                out.append(f"{table.name}.{column.name}")
+    return tuple(out)
+
+
+def _kind(model: SqlModel, table: TableSchema, column: ColumnSchema) -> str:
+    kind: str = model.schema.collection(table.name).field(column.name).type
+    if kind == "json":  # SQLite is dynamically typed: go by the declared type
+        return _sqlite_kind(column.declared_type)
+    return kind
+
+
+def _sqlite_kind(declared: str) -> str:
+    """``text``, ``float`` (any number) or ``""`` from a declared type, by SQLite's affinity
+    names. A column with no recognizable type is neither."""
+    name = declared.upper()
+    if any(part in name for part in ("CHAR", "TEXT", "CLOB")):
+        return "text"
+    if any(part in name for part in ("INT", "REAL", "FLOA", "DOUB", "NUMERIC", "DECIMAL")):
+        return "float"
+    return ""
+
+
+def _can_reject(facts: dict[str, Any], keyword: str) -> bool:
+    """Present with a value that rules something out (a minimum length or count of 0 does not)."""
+    value = facts.get(keyword)
+    return value is not None and not (keyword in ("minLength", "minItems") and value == 0)
+
+
 def _json_schema_rules(model: SqlModel, schema: dict[str, Any]) -> list[Constraint]:
     out: list[Constraint] = []
     tables = schema.get("properties", {})
@@ -401,7 +480,10 @@ def _json_schema_rules(model: SqlModel, schema: dict[str, Any]) -> list[Constrai
                         max=facts.get("maximum"),
                     )
                 )
-            if isinstance(facts.get("pattern"), str):
+            # a pattern says nothing about a number: it could never reject one
+            if isinstance(facts.get("pattern"), str) and _kind(model, table, column) not in (
+                NUMERIC_TYPES
+            ):
                 out.append(
                     Pattern(name=f"domain:{path}:pattern", path=path, regex=facts["pattern"])
                 )

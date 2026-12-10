@@ -56,13 +56,30 @@ New in 0.9. Holding every rule is not enough: a rule about one column says nothi
 |---|---|
 | sets or removes a field | a declared rule reads that field |
 | adds a row | declared rules read every field the new row carries |
-| removes a row | a declared rule is about that table: it reads one of its fields, or counts its rows (`RowCount`) |
+| removes a row | a declared rule is about that table: it reads one of its fields, or bounds its rows (`RowCount`, `minItems`) |
+| changes a parameter | a declared rule reads it (`@name`) |
 | changes nothing (the original data) | there is at least one declared domain rule |
+
+Fields of embedded entities count by their full path: a rule on `customers.payment_methods.type` covers that field and not `customers.payment_methods.label`. What is inside a `json` value is not told apart: a rule over the field covers any edit of it.
+
+Replacing all of a record's embedded entities, or one of them, counts every field they declare, since what they held before may be gone. A value that minimization shrank still counts as changed.
+
+### Exempt bookkeeping fields
+
+Some fields are not domain content: a note of what a mutation did that no tool shows, or a row key isitright made up for a table that has none. A rule for them would check nothing, so a world spec may list them in `coverage_exempt`:
+
+```python
+WorldSpec(..., coverage_exempt=("documents.provenance",))
+```
+
+The list is empty unless you write one, and each name must be a field of the schema. Use it only for bookkeeping. A field that could change what the subject does, such as a document's title or source, is domain content: give it a rule, or let the world be `STRUCTURAL`. An exemption gives no tier by itself and does not cover removing a row. The research pack exempts `documents.provenance`, and the SQL pack the synthetic row key of a table without a primary key.
+
+Removal is covered at the level of the table. A range on a price says nothing about whether the row may disappear, so a `DOMAIN_VALIDATED` world with a row removed is not proof that the removal is plausible.
 
 What counts as a declared domain rule:
 
 - A declarative rule (`Range`, `OneOf`, `Aggregate` and the others) at the domain tier. In a SQL constraints file these come from [some keywords only](../sql/domain-constraints.md#which-rules-cover-a-change).
-- A Python check-only rule, only for what it says it reads: `PythonConstraint(..., reads=("orders.total", "payments.amount"))`. isitright cannot look inside a function, so a rule with no `reads` is enforced and covers nothing.
+- A Python check-only rule, only for what it says it reads: `PythonConstraint(..., reads=("orders.total", "payments.amount"))`. A name is `collection.field`, `collection` (which rows it holds) or `@parameter`; a name the world does not have is an error. isitright cannot look inside a function, so a rule with no `reads` is enforced and covers nothing. `reads` says what a rule looks at, not that every value there is checked: the research pack's retraction rule reads a document's text and checks only that a retracted one says so.
 
 These do not count: rules from the schema itself (keys, types, SQL `CHECK`), and rules marked `proposed` (`status: proposed` on a rule, `x-status: proposed` on a SQL constraints file), such as rules a script mined. Both are still enforced.
 

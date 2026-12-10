@@ -25,11 +25,10 @@ def _spec():
     return world_spec("t")
 
 
-def test_the_constructed_corpus_is_valid_and_claims_no_domain_tier() -> None:
+def test_the_constructed_corpus_is_valid_to_the_domain_tier() -> None:
     validity = _spec().validate(corpus())
     assert validity.status is ValidityStatus.VALID
-    # the corpus rules are check-only functions that declare no fields they read
-    assert validity.tiers == (ValidityTier.STRUCTURAL,)
+    assert validity.tiers == (ValidityTier.STRUCTURAL, ValidityTier.DOMAIN_VALIDATED)
 
 
 def _with(state, **changes):

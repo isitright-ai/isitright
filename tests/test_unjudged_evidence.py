@@ -287,8 +287,7 @@ def test_a_report_says_how_valid_the_worlds_and_the_findings_were() -> None:
     domain = [f for f in report.findings if "DOMAIN_VALIDATED" in f.validity.tiers]
     assert summary.findings.domain_validated == len(domain)
     assert summary.findings.structural_only == len(report.findings) - len(domain)
-    # no research rule declares what it reads, so no world has the domain tier
-    assert summary.worlds_run.domain_validated == 0 and summary.worlds_run.structural_only > 0
+    assert summary.worlds_run.domain_validated > 0 and summary.worlds_run.structural_only > 0
 
 
 # -- the research finding cap ---------------------------------------------------------------------

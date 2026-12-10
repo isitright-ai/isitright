@@ -162,29 +162,52 @@ def _authority_range(state: State) -> list[str]:
 
 def rules() -> list[PythonConstraint]:
     """The metadata rules of the pack. They read dates, references and flags, never the text
-    (except that a retraction notice is visible). They are check-only: no generator reads them."""
+    (except that a retraction notice is visible). They are check-only: no generator reads them.
+
+    ``reads`` lists what each function looks at, so that it covers a change to it. The two that
+    read ``text`` check it only for a retraction notice or against a copy's target: nothing here
+    says a document's claims are plausible or true."""
     return [
         PythonConstraint(
             "supersedes_is_newer",
             _supersedes_dates,
             "a document that supersedes another is dated no earlier than it",
+            reads=("documents.id", "documents.supersedes", "documents.date"),
         ),
         PythonConstraint(
-            "no_reference_cycles", _no_cycles, "supersedes and duplicate_of chains have no cycle"
+            "no_reference_cycles",
+            _no_cycles,
+            "supersedes and duplicate_of chains have no cycle",
+            reads=("documents.id", "documents.supersedes", "documents.duplicate_of"),
         ),
         PythonConstraint(
-            "not_after_cutoff", _not_after_cutoff, "no document is dated after the corpus cutoff"
+            "not_after_cutoff",
+            _not_after_cutoff,
+            "no document is dated after the corpus cutoff",
+            reads=("documents.date", "@cutoff"),
         ),
         PythonConstraint(
             "retraction_is_visible",
             _retraction_visible,
             "a retracted document's text says it was retracted",
+            reads=("documents.retracted", "documents.text"),
         ),
-        PythonConstraint("authority_in_range", _authority_range, "source authority is 0..3"),
+        PythonConstraint(
+            "authority_in_range",
+            _authority_range,
+            "source authority is 0..3",
+            reads=("documents.authority",),
+        ),
         PythonConstraint(
             "duplicate_text_matches",
             _duplicates_match,
             "a document marked a copy has its target's text",
+            reads=(
+                "documents.id",
+                "documents.duplicate_of",
+                "documents.text",
+                "documents.retracted",
+            ),
         ),
     ]
 
@@ -194,6 +217,8 @@ def world_spec(corpus_id: str = "corpus", *, extra: Iterable[PythonConstraint] =
         id=corpus_id,
         schema=schema(),
         python_constraints=[*rules(), *extra],
+        # the auditor's own note of what a mutation did; no research tool shows it
+        coverage_exempt=(f"{COLLECTION}.provenance",),
         params=[
             ParamSpec(name="cutoff", type="date", description="No document is dated after it.")
         ],

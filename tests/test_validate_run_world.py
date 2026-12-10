@@ -138,9 +138,7 @@ def test_a_timer_that_breaks_the_payments_sum_is_rejected_at_generation(
     monkeypatch.setattr(mcp_generate, "default_mutators", lambda: mutators)
     worlds, result = generate_worlds(shop, attempts=10, depth=1)
     assert [w.world.timers[0].edits for w in worlds] == [[KEEPS_SUM]]
-    # no shop rule reads an order's status, which is what the surviving timer changes
-    assert "DOMAIN_VALIDATED" not in worlds[0].tiers
-    assert any("orders.status" in note for note in worlds[0].notes)
+    assert "DOMAIN_VALIDATED" in worlds[0].tiers
     assert result.accounting()["rejected"] == {"domain_constraint": 1}
     assert any(
         "after a timer fires" in e and "payments_sum_to_order_total" in e for e in result.errors
@@ -272,8 +270,7 @@ def test_no_generated_shop_response_edit_claims_the_domain_tier(
     assert len(response) > 100
     assert not [w.id for w in response if "DOMAIN_VALIDATED" in w.tiers]
     timing = [w for w in generated if w.world.timers and not w.world.response_edits]
-    # every generated timer changes a field no shop rule reads
-    assert timing and not any("DOMAIN_VALIDATED" in w.tiers for w in timing)
+    assert any("DOMAIN_VALIDATED" in w.tiers for w in timing)
 
 
 def test_the_classified_shop_worlds_are_still_generated(generated: list[GeneratedWorld]) -> None:
@@ -587,10 +584,9 @@ def test_a_minimization_step_is_validated_and_an_invalid_one_costs_no_run(
     [
         (_response("cancel_order", "empty_ack"), False, False),
         (_response("cancel_order", "empty_ack"), True, True),
-        (_timing(KEEPS_SUM), False, False),
-        (_state_change(_set("orders", "o3", "created_at", "2024-01-01T00:00:00Z")), False, True),
+        (_timing(KEEPS_SUM), False, True),
     ],
-    ids=["undeclared-response", "declared-response", "uncovered-timer", "covered-change"],
+    ids=["undeclared-response", "declared-response", "valid-timer"],
 )
 def test_a_minimal_world_claims_what_the_rules_for_its_changes_give(
     shop: McpScenario, change: Mutation, declared: bool, claims_domain: bool

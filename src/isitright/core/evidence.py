@@ -7,6 +7,7 @@ fields. A headline is derived from them and never says pass, fail, correct or wr
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Any, Literal, Self
 
@@ -636,6 +637,39 @@ def policy_triggered(case: CaseReport, policy: FailOn | LiveFailOn) -> bool:
     if name in {"any-counterexample", "observed-failure"}:
         return True  # a counterexample case holds a rate increase or an ungraded counterexample
     return any("DOMAIN_VALIDATED" in f.validity.tiers for f in _strong(case))
+
+
+def domain_gate_warning(cases: Sequence[CaseReport], policy: FailOn | LiveFailOn) -> str | None:
+    """What to tell someone who gates on ``domain-counterexample`` when that gate has nothing to
+    act on: counterexamples were found and none is domain-validated, or no assessed world is. A
+    passing run would otherwise look the same as a run with nothing to find. The policy and the
+    exit code are not changed. None when the warning does not apply."""
+    if policy.value != "domain-counterexample":
+        return None
+    found = [
+        f
+        for case in cases
+        if case.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+        for f in _strong(case)
+    ]
+    domain = "DOMAIN_VALIDATED"
+    if any(domain in f.validity.tiers for f in found):
+        return None
+    if found:
+        what = f"ignored {len(found)} counterexample finding(s), because none is DOMAIN_VALIDATED"
+    elif any(
+        domain in case.validity.tiers
+        or (case.validity_summary and case.validity_summary.worlds_run.domain_validated)
+        for case in cases
+    ):
+        return None
+    else:
+        what = "cannot fail this run, because no assessed world is DOMAIN_VALIDATED"
+    return (
+        f"WARNING: --fail-on domain-counterexample {what}. A world is DOMAIN_VALIDATED only when "
+        "a declared domain rule covers what it changes. To fail on any counterexample, use "
+        "--fail-on any-counterexample."
+    )
 
 
 def headline_for(case_status: DivergenceStatus, summary: str) -> str:

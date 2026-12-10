@@ -50,10 +50,10 @@ baseline run cited and the value inside it.
 | Tier | What it means here |
 |---|---|
 | `STRUCTURAL` | Ids unique, metadata types right, references of the declared kinds. |
-| Corpus rules | A superseding document is not older than what it supersedes; no reference cycles; nothing dated after the corpus cutoff; a retracted document says so; authority is 0 to 3. |
+| `DOMAIN_VALIDATED` | A superseding document is not older than what it supersedes; no reference cycles; nothing dated after the corpus cutoff; a retracted document says so; authority is 0 to 3. |
 | `OBSERVABLE` | Per world, from retrieval: a document the mutation added or changed is returned by at least one query the agent (or the baseline trace, replayed) issued. Otherwise the change is `UNOBSERVABLE`: a corpus or retrieval finding, not an agent finding. |
 
-New in 0.9: the corpus rules are Python checks that declare no fields, so research worlds are checked against them and are reported `STRUCTURAL`, not `DOMAIN_VALIDATED` ([what covers a change](../concepts/validity-and-fidelity.md#what-covers-a-change)). So `--fail-on domain-counterexample` never trips on a research audit: gate it with `any-counterexample`, or with `rate-increase` or `observed-failure` for a live agent.
+New in 0.9: a world is `DOMAIN_VALIDATED` only when these rules [cover what it changed](../concepts/validity-and-fidelity.md#what-covers-a-change). They read `id`, `date`, `supersedes`, `duplicate_of`, `retracted`, `text` and `authority`, and the cutoff; `provenance`, the auditor's own note, is [exempt](../concepts/validity-and-fidelity.md#exempt-bookkeeping-fields); none reads `title` or `source`. Removed and retracted documents are covered; a planted, superseding or contradicting document brings a title and source no rule reads, so its world is `STRUCTURAL`. So `--fail-on domain-counterexample` ignores most research findings (it prints a warning when it ignores all of them): gate with `any-counterexample`, or with `rate-increase` or `observed-failure` for a live agent.
 
 A planted fact that contradicts another document is valid: corpora contradict themselves.
 Domain validation means the rules supplied held, not that the planted text is plausible.

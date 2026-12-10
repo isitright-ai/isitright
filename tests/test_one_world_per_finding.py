@@ -821,8 +821,11 @@ def _research_with_minimized_world(
         for entity in world.state.entities(COLLECTION):
             key = entity[world.state.keys[COLLECTION]]
             state = apply_edits(world.state, [RemoveEntity(collection=COLLECTION, key=key)])
+            smaller_world = World(state, world.response_edits, world.timers, world.path)
+            if smaller_world.fingerprint() in calls:
+                continue  # a world the search already ran has runs of its own to count
             if self.spec.validate_world(state, world.path).status.value == "VALID":
-                chosen["minimal"] = World(state, world.response_edits, world.timers, world.path)
+                chosen["minimal"] = smaller_world
                 return chosen["minimal"], {"minimized": True, "mode": "a world chosen by the test"}
         raise AssertionError("no document can be removed")
 

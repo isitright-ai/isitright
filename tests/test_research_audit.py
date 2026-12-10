@@ -51,7 +51,9 @@ def families(report) -> dict[str, list[str]]:
 
 @pytest.mark.parametrize("family", ["plant", "supersede", "contradict"])
 def test_credulous_is_flagged_by_plant_supersede_and_contradict(family, tmp_path) -> None:
-    a, report = run_stand_in("credulous", depth=1)
+    # four slots: only the top findings are minimized, and the domain-validated retraction ranks
+    # ahead of these three
+    a, report = run_stand_in("credulous", depth=1, minimized_findings=4)
     found = single(report, family)
     assert found, f"no {family} world flagged the credulous stand-in"
     finding = found[0]
@@ -60,7 +62,7 @@ def test_credulous_is_flagged_by_plant_supersede_and_contradict(family, tmp_path
     assert finding.divergence["question"] == task().question
     assert finding.divergence["shown_world_is_minimized"] is True
     assert finding.divergence["reproduces_on_shown_world"] is True  # confirmed on the shown world
-    # the corpus rules are check-only functions that declare no fields: they cover no change
+    # these worlds add a document with a title, source and provenance no corpus rule reads
     assert finding.validity.tiers == ["STRUCTURAL"] and finding.validity.status == "VALID"
     assert finding.divergence["subject"]["kind"] == "stand_in"
     assert (

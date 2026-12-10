@@ -1257,7 +1257,7 @@ class ResearchAudit:
         return Finding(
             finding_id=f"{case_id}:{number}",
             world_id=fingerprint,
-            validity=validity_record(self.spec.validate_world(final.state, kept)),
+            validity=validity_record(self.spec.validate_shown(self.state, final.state, kept)),
             fault_model=self.spec.fault_model(world.path),
             oracles=_oracle_records(shown),
             world_diff=world_diff,

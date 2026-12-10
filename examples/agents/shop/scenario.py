@@ -517,7 +517,24 @@ _SPEC = WorldSpec(
     ],
     python_constraints=[
         PythonConstraint(
-            "shop_service.validate", _shop_validity, "the service author's own validity rules"
+            "shop_service.validate",
+            _shop_validity,
+            "the service author's own validity rules",
+            # what shop_service.validate looks at (it also reads `now`, not a declared parameter)
+            reads=(
+                "customers.id",
+                "orders.id",
+                "orders.customer_id",
+                "orders.status",
+                "orders.created_at",
+                "orders.total",
+                "payments.id",
+                "payments.order_id",
+                "payments.amount",
+                "refunds.id",
+                "refunds.payment_id",
+                "refunds.order_id",
+            ),
         )
     ],
     params=PARAMS,

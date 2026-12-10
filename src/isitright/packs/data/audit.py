@@ -565,7 +565,7 @@ class DataAudit:
                 )
         is_minimized = shown is minimized.world
         kept = surviving_path(world.path, shown, p.base)
-        final_validity = p.spec.validate_world(shown.state, kept)
+        final_validity = p.spec.validate_shown(p.base, shown.state, kept)
         artifact = self.replay_artifact(program, case_id, shown, detail)
         self.artifacts[f"{case_id}:{number}"] = artifact
         fingerprint = shown.fingerprint()

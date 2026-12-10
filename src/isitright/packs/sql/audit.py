@@ -25,6 +25,7 @@ from isitright.core.constraints import (
     Validity,
     ValidityStatus,
 )
+from isitright.core.entities import ModelError
 from isitright.core.evidence import (
     AuditReport,
     CaseReport,
@@ -84,6 +85,7 @@ from isitright.packs.sql.mapping import (
     generate_base_state,
     import_json_schema,
     import_sql_checks,
+    json_schema_reads,
     to_database_state,
     to_state,
 )
@@ -457,9 +459,17 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             python_rules.append(_json_schema_rule(model, domain_schema))
         if validator is not None:
             python_rules.append(_validator_rule(model, validator, engine))
-        spec = WorldSpec(
-            id="sql", schema=model.schema, constraints=constraints, python_constraints=python_rules
-        )
+        try:
+            spec = WorldSpec(
+                id="sql",
+                schema=model.schema,
+                constraints=constraints,
+                python_constraints=python_rules,
+                # the row key isitright adds to a table with no key of its own
+                coverage_exempt=tuple(f"{t}.{ROW_KEY}" for t in sorted(model.synthetic_keys)),
+            )
+        except ModelError as error:  # a validator that reads a column the database lacks
+            raise SqlInputError(str(error)) from error
         base_data: DatabaseState | None = data
         if self.dialect.warehouse:
             base_data = warehouse_base_state(
@@ -1456,7 +1466,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         fingerprint = shown.fingerprint()
         rows, reproducer = self._world_artifacts(case, shown.state, referenced)
         kept = surviving_path(world.path, shown, base)
-        shown_validity = p.spec.validate_world(shown.state, kept)
+        shown_validity = (
+            p.spec.validate_shown(base, shown.state, kept)
+            if base is not None
+            else p.spec.validate_world(shown.state, kept)  # the original data: nothing changed
+        )
         validity_record = _validity_record(shown_validity)
         if self.dialect.warehouse:
             validity_record.notes.extend(self._duplicate_notes(shown, reproduces))
@@ -1899,7 +1913,11 @@ def _json_schema_rule(model: SqlModel, schema: dict[str, Any]) -> PythonConstrai
             for e in domain_errors(snapshot, schema)[:1]
         ]
 
-    return PythonConstraint(f"json-schema:{schema.get('$id', 'anonymous')}", check)
+    return PythonConstraint(
+        f"json-schema:{schema.get('$id', 'anonymous')}",
+        check,
+        reads=json_schema_reads(model, schema),
+    )
 
 
 def _validator_rule(
@@ -1913,7 +1931,10 @@ def _validator_rule(
             return [result.findings[0].message if result.findings else "validator rejected state"]
         return []
 
-    return PythonConstraint(f"validator:{validator.name}", check)
+    reads = getattr(validator, "reads", ())
+    if not isinstance(reads, tuple | list) or not all(isinstance(n, str) for n in reads):
+        raise SqlInputError("a validator's reads must be a tuple of names")
+    return PythonConstraint(f"validator:{validator.name}", check, reads=tuple(reads))
 
 
 def _readable_file(path: str | PathLike[str], label: str) -> Path:

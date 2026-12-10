@@ -15,6 +15,8 @@ never fails.
 | Agents, research, data (live) | `--fail-on observed-failure` | Also a failure observed on a world that ran and was not found invalid, with no rate decision: status `OBSERVED_FAILURE` |
 | Both | `--fail-on none` (default) | Never |
 
+`domain-counterexample` can only act on findings whose world is [`DOMAIN_VALIDATED`](../concepts/validity-and-fidelity.md#what-covers-a-change), which needs rules that cover what changed. When counterexamples were found and none is, or no assessed world is, the command prints a `WARNING` to standard error, keeps your policy and its exit code, and suggests `any-counterexample`. It applies to `sql check`, `sql suite` and the data and research commands.
+
 An **emulated** SQL finding that no native run verified never fails CI. A finding that PostgreSQL
 confirmed (`verified_on: NATIVE_ISOLATED`) may. A divergence that does not reproduce natively is an
 emulation artifact and does not count. `--no-verify-native` turns verification off, and then

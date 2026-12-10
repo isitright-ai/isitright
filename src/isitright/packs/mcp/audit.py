@@ -163,13 +163,17 @@ def prepare_worlds(
     """
     base = World(scenario.base)
     base_reference = reference_outcome(scenario, base)
+    checked = scenario.spec.validate(scenario.base)  # no declared domain rule, no domain tier
     worlds = [
         RunWorld(
             "baseline",
             base,
             "the unmutated world",
             base_reference,
-            ValidityRecord(status="VALID", tiers=["STRUCTURAL", "DOMAIN_VALIDATED"]),
+            ValidityRecord(
+                status="VALID",
+                tiers=["STRUCTURAL", *(t.value for t in checked.tiers if t.value != "STRUCTURAL")],
+            ),
             baseline=True,
         )
     ]

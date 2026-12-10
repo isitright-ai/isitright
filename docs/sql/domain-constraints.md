@@ -47,9 +47,15 @@ in the constraints file when it is a convention the data follows.
 
 ## Which rules cover a change
 
-New in 0.9. These keywords on a column say something about its values, so they cover a change to it: `minimum`, `maximum`, `enum`, `const`, `pattern` and `x-unique`. A new row is covered only when every one of its columns has one; a removed row, when any column of its table has one.
+New in 0.9. These keywords on a column say something about its values, so they cover a change to it:
 
-Every other keyword (`type`, `required`, `minItems`, `minLength`, `format`, ...) is still enforced and covers nothing, and so does a Python validator. An empty file, or a file with only such keywords, gives no finding the tier. A finding without it names the columns nothing covered:
+- `minimum`, `maximum`, `enum`, `const`, `pattern`, `x-unique`
+- on a text column, `minLength` (above 0) and `maxLength`
+- on a numeric column, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`
+
+A new row is covered only when every one of its columns is. A removed row is covered when any column of its table is, or the table has `minItems` (above 0) or `maxItems`; those two never cover a change to a column.
+
+Other keywords (`type`, `required`, `format`, which is not checked, annotations) cover nothing. An empty file, or a file with only such keywords, gives no finding the tier. A finding without it names the columns nothing covered:
 
 ```text
 tribute.amount_collected changed with no declared rule over its content: STRUCTURAL only, not DOMAIN_VALIDATED
@@ -126,8 +132,16 @@ report = check(
 value from `.value`, which is `None` for SQL NULL. `state.engine` and `state.table_names()` are also
 available.
 
-A validator rejects worlds and never gives or extends the `DOMAIN_VALIDATED` tier: isitright cannot
-tell which columns it reads. For the tier, state a rule over those columns in the constraints file.
+A validator covers only the columns it says it reads, since isitright cannot look inside it. Give the
+class a `reads` attribute to let it count toward `DOMAIN_VALIDATED`:
+
+```python
+class CollectedWithinOwed:
+    name = "collected-within-owed"
+    reads = ("tribute.amount_owed", "tribute.amount_collected")
+```
+
+Without `reads` it still rejects worlds and gives no tier. A name the database does not have is an input error.
 
 A validator is arbitrary Python that runs on every candidate, so load it only from code you trust.
 It is check-only: it rejects worlds but cannot steer generation, so a tight validator wastes budget

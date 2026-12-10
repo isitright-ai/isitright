@@ -77,14 +77,25 @@ def test_a_hint_that_does_not_resolve_is_an_error_at_load(shop: McpScenario) -> 
         )
 
 
-# What the two declared shop rules read; "<collection> rows" stands for removing a row.
+# What the shop's rules read (the two declarative ones and the service's validator);
+# "<collection> rows" stands for removing a row.
 SHOP_COVERED = {
-    "orders.total",
+    "customers.id",
+    "orders.id",
+    "orders.customer_id",
+    "orders.status",
     "orders.created_at",
-    "payments.amount",
+    "orders.total",
+    "payments.id",
     "payments.order_id",
+    "payments.amount",
+    "refunds.id",
+    "refunds.payment_id",
+    "refunds.order_id",
+    "customers rows",
     "orders rows",
     "payments rows",
+    "refunds rows",
 }
 
 
@@ -92,8 +103,12 @@ def _changed(world: GeneratedWorld) -> set[str]:
     out: set[str] = set()
     for mutation in world.world.path:
         for e in mutation.edits:
-            if e.op in ("set", "unset"):
-                out.add(f"{e.collection}.{e.path[0]}")
+            if e.op == "param":
+                out.add(f"parameter {e.name}")
+            elif e.op in ("set", "unset"):
+                # an embedded payment method: ["payment_methods", key, field]
+                parts = [str(p) for i, p in enumerate(e.path) if i != 1]
+                out.add(".".join([e.collection, *parts]))
             elif e.op == "add":
                 out.update(f"{e.collection}.{name}" for name in e.entity)
             elif e.op == "remove":
@@ -108,9 +123,9 @@ def test_generated_worlds_are_valid_and_carry_the_hints_that_led_to_them(
     for world in level_one:
         assert shop.spec.validate(world.world.state).status is ValidityStatus.VALID
         assert "STRUCTURAL" in world.tiers
-        # No shop tool declares a response fault, and the shop's declared rules read only the
-        # payments and an order's total and creation date: a world keeps the tier when it changes
-        # nothing else, and otherwise is STRUCTURAL only and says so.
+        # No shop tool declares a response fault, and no shop rule reads an order's items, a
+        # payment method, a refund's amount or a customer's name, ZIP or email: a world keeps the
+        # tier when it changes only what a rule reads, and otherwise is STRUCTURAL and says so.
         if not world.world.response_edits and _changed(world) <= SHOP_COVERED:
             assert "DOMAIN_VALIDATED" in world.tiers
         else:

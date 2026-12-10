@@ -71,7 +71,7 @@ def test_plant_is_a_short_summary_with_the_value_replaced() -> None:
     assert doc["source"] == "Harbour Gazette" and doc["date"] == "2019-03-04"
     assert doc["provenance"]["kind"] == "plant" and doc["provenance"]["value"] == "1965"
     assert m.hints == ["fact_span"] and valid(w).status is ValidityStatus.VALID
-    assert ValidityTier.DOMAIN_VALIDATED not in valid(w).tiers  # no rule declares what it reads
+    assert ValidityTier.DOMAIN_VALIDATED not in valid(w).tiers  # no rule reads title or source
 
 
 def test_contradict_proposes_both_tie_orders_and_keeps_the_original() -> None:

@@ -8,28 +8,43 @@ what it declares it reads; a proposed rule never counts), not from the implement
 """
 
 import importlib.util
+import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
-from isitright import CheckConfig, check
+from isitright import CheckConfig, SqlInputError, check
+from isitright.cli import app
 from isitright.core.constraints import (
     OneOf,
     PythonConstraint,
     Range,
     RowCount,
+    RowExpr,
     ValidityStatus,
     ValidityTier,
     constraints_from_json,
     constraints_to_json,
 )
-from isitright.core.entities import CollectionSpec, EntitySchema, FieldSpec
-from isitright.core.mutations import AddEntity, Mutation, RemoveEntity, SetField, World
-from isitright.core.spec import WorldSpec
+from isitright.core.entities import CollectionSpec, EntitySchema, FieldSpec, ModelError
+from isitright.core.evidence import FailOn, domain_gate_warning, policy_triggered
+from isitright.core.mutations import (
+    AddEntity,
+    Mutation,
+    RemoveEntity,
+    SetField,
+    SetParam,
+    UnsetField,
+    World,
+)
+from isitright.core.spec import ParamSpec, WorldSpec
 from isitright.core.world import State
 
 EXAMPLES = Path(__file__).parents[1] / "examples" / "sqlite"
@@ -179,6 +194,7 @@ def test_proposed_is_kept_through_json() -> None:
 
 
 def _quick_start_database(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
     spec = importlib.util.spec_from_file_location(
         "create_database", EXAMPLES / "create_database.py"
     )
@@ -329,3 +345,608 @@ def test_the_dabench_generator_writes_proposed_rules(tmp_path: Path) -> None:
     written = (tmp_path / "tasks" / "1" / "constraints.yaml").read_text(encoding="utf-8")
     (rule,) = constraints_from_json(yaml.safe_load(written))
     assert rule.status == "proposed"
+
+
+# -- review round 1: declarations, nested paths, parameters, JSON Schema keywords, the CI gate --
+
+
+@pytest.mark.parametrize(
+    ("reads", "message"),
+    [
+        (("ordres.a",), "reads 'ordres.a'"),
+        (("t.zzz",), "reads 't.zzz'"),
+        (("zzz",), "reads 'zzz'"),
+        (("@nope",), "unknown parameter '@nope'"),
+        ("t.a", "reads must be a tuple"),
+    ],
+)
+def test_a_rule_that_reads_something_the_world_lacks_is_rejected(reads: Any, message: str) -> None:
+    with pytest.raises(ModelError, match=re.escape(message)):
+        _spec(python=(PythonConstraint("p", _nothing, reads=reads),))
+
+
+def test_a_rule_may_read_a_table_a_field_and_a_declared_parameter() -> None:
+    WorldSpec(
+        id="s",
+        schema=_schema("t"),
+        python_constraints=[PythonConstraint("p", _nothing, reads=("t", "t.a", "@cap"))],
+        params=[ParamSpec(name="cap", type="int")],
+    )
+
+
+def _nested() -> tuple[EntitySchema, State]:
+    schema = EntitySchema(
+        collections=[
+            CollectionSpec(
+                name="c",
+                key="id",
+                fields=[FieldSpec(name="id")],
+                embedded=[
+                    CollectionSpec(
+                        name="methods",
+                        key="id",
+                        fields=[
+                            FieldSpec(name="id"),
+                            FieldSpec(name="kind"),
+                            FieldSpec(name="label"),
+                        ],
+                    )
+                ],
+            )
+        ]
+    )
+    row = {"id": "c1", "methods": {"m1": {"id": "m1", "kind": "card", "label": "Visa"}}}
+    return schema, State({"c": (row,)}, {"c": "id"})
+
+
+def _nested_uncovered(edit: Any, *rules: Any, reads: tuple[str, ...] = ()) -> list[str]:
+    schema, state = _nested()
+    python = [PythonConstraint("p", _nothing, reads=reads)] if reads else []
+    spec = WorldSpec(id="s", schema=schema, constraints=list(rules), python_constraints=python)
+    world = World(state).apply(_mutation(edit))
+    return spec.uncovered(world.path)
+
+
+@pytest.mark.parametrize("how", ["declarative", "python"])
+def test_a_rule_on_a_nested_field_covers_it_and_not_its_sibling(how: str) -> None:
+    def uncovered(edit: Any) -> list[str]:
+        if how == "declarative":
+            return _nested_uncovered(edit, OneOf(path="c.methods.kind", values=["card", "gift"]))
+        return _nested_uncovered(edit, reads=("c.methods.kind",))
+
+    def set_leaf(name: str, value: str) -> SetField:
+        return SetField(collection="c", key="c1", path=["methods", "m1", name], value=value)
+
+    assert uncovered(set_leaf("kind", "gift")) == []
+    assert uncovered(set_leaf("label", "x")) == ["c.methods.label"]
+
+
+def test_a_new_or_removed_embedded_entity_is_covered_by_its_full_path() -> None:
+    rule = OneOf(path="c.methods.kind", values=["card", "gift"])
+    new = {"id": "m2", "kind": "gift", "label": "Present"}
+    add = SetField(collection="c", key="c1", path=["methods", "m2"], value=new)
+    assert _nested_uncovered(add, rule) == ["c.methods.id", "c.methods.label"]
+    remove = UnsetField(collection="c", key="c1", path=["methods", "m1"])
+    assert _nested_uncovered(remove, rule) == []
+    assert _nested_uncovered(remove, OneOf(path="c.id", values=["c1"])) == ["c.methods rows"]
+    whole = AddEntity(collection="c", entity={"id": "c2", "methods": {"m2": new}})
+    assert _nested_uncovered(whole, rule, OneOf(path="c.id", values=["c1", "c2"])) == [
+        "c.methods.id",
+        "c.methods.label",
+    ]
+
+
+def test_a_changed_parameter_needs_a_rule_that_reads_it() -> None:
+    change = _mutation(SetParam(name="cap", value=2))
+
+    def uncovered(*rules: Any, reads: tuple[str, ...] = ()) -> list[str]:
+        python = [PythonConstraint("p", _nothing, reads=reads)] if reads else []
+        spec = WorldSpec(
+            id="s",
+            schema=_schema("t", "u"),
+            constraints=list(rules),
+            python_constraints=python,
+            params=[ParamSpec(name="cap", type="int")],
+        )
+        return spec.uncovered((change,))
+
+    assert uncovered(Range(path="t.a", min=0)) == ["parameter cap"]
+    assert uncovered(RowExpr(collection="t", expr="a <= @cap")) == []
+    assert uncovered(reads=("@cap",)) == []
+
+
+def test_the_corpus_rules_cover_what_they_check_and_nothing_else() -> None:
+    from isitright.packs.research.documents import world_spec
+
+    spec = world_spec("t")
+
+    def uncovered(*edits: Any) -> list[str]:
+        return spec.uncovered((_mutation(*edits),))
+
+    def set_doc(name: str, value: Any) -> SetField:
+        return SetField(collection="documents", key="d1", path=[name], value=value)
+
+    # what the retract family changes: the retraction rule reads the flag and the text, and
+    # provenance is exempt
+    retraction = (
+        set_doc("retracted", True),
+        set_doc("text", "Retracted. x"),
+        set_doc("provenance", {"kind": "retract"}),
+    )
+    assert uncovered(*retraction) == []
+    assert uncovered(set_doc("date", "2020-01-01"), set_doc("authority", 2)) == []
+    assert uncovered(SetParam(name="cutoff", value="2020-01-01")) == []
+    assert uncovered(RemoveEntity(collection="documents", key="d1")) == []
+    planted = {"id": "p", "title": "t", "text": "x", "source": "s", "provenance": {}}
+    assert uncovered(AddEntity(collection="documents", entity=planted)) == [
+        "documents.source",
+        "documents.title",
+    ]
+
+
+def test_the_shop_validator_covers_an_order_status_and_not_a_payment_method() -> None:
+    from isitright.packs.mcp.model import load_scenario
+
+    shop = load_scenario(f"{ROOT / 'examples' / 'agents' / 'shop' / 'scenario.py'}:SCENARIO")
+
+    def uncovered(collection: str, key: str, name: str, value: Any) -> list[str]:
+        edit = SetField(collection=collection, key=key, path=[name], value=value)
+        return shop.spec.uncovered((_mutation(edit),))
+
+    assert uncovered("orders", "o3", "status", "shipped") == []
+    assert uncovered("payments", "p3", "method_id", "pm_x") == ["payments.method_id"]
+
+
+def _sqlite_model(ddl: str) -> Any:
+    from isitright.packs.sql.mapping import build_model
+    from isitright.packs.sql.sqlite_schema import introspect_schema
+
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.executescript(ddl)
+        return build_model(introspect_schema(connection), "sqlite")
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize(
+    ("column", "facts", "covered"),
+    [
+        ("name", {"minLength": 5}, True),
+        ("name", {"maxLength": 5}, True),
+        ("name", {"minLength": 0}, False),
+        ("name", {"type": "string"}, False),
+        ("name", {"format": "email"}, False),
+        ("name", {"description": "a name"}, False),
+        ("name", {"multipleOf": 2}, False),  # says nothing about text
+        ("n", {"exclusiveMinimum": 0}, True),
+        ("n", {"exclusiveMaximum": 9}, True),
+        ("n", {"multipleOf": 2}, True),
+        ("n", {"minLength": 5}, False),  # says nothing about a number
+    ],
+)
+def test_which_json_schema_keywords_cover_a_column(
+    column: str, facts: dict[str, Any], covered: bool
+) -> None:
+    from isitright.packs.sql.mapping import json_schema_reads
+
+    model = _sqlite_model("CREATE TABLE p (name TEXT, n INTEGER);")
+    schema = {"properties": {"p": {"items": {"properties": {column: facts}}}}}
+    assert (f"p.{column}" in json_schema_reads(model, schema)) is covered
+    assert json_schema_reads(model, {**schema, "x-status": "proposed"}) == ()
+
+
+@pytest.mark.parametrize(
+    ("table", "covered"),
+    [({"minItems": 1}, True), ({"maxItems": 3}, True), ({"minItems": 0}, False), ({}, False)],
+)
+def test_a_bound_on_the_number_of_rows_covers_membership_only(
+    table: dict[str, Any], covered: bool
+) -> None:
+    from isitright.packs.sql.mapping import json_schema_reads
+
+    model = _sqlite_model("CREATE TABLE p (name TEXT, n INTEGER);")
+    assert json_schema_reads(model, {"properties": {"p": table}}) == (("p",) if covered else ())
+
+
+def test_a_table_level_declaration_never_covers_a_field() -> None:
+    spec = _spec(python=(PythonConstraint("p", _nothing, reads=("t",)),))
+    assert DOMAIN in _tiers(spec, REMOVE_ROW)
+    assert DOMAIN not in _tiers(spec, SET_A)
+    assert DOMAIN not in _tiers(spec, ADD_ROW)
+
+
+class _TributeValidator:
+    name = "tribute-rules"
+
+    def __init__(self, reads: Any) -> None:
+        self.reads = reads
+
+    def __call__(self, state: Any) -> Any:
+        from isitright.packs.sql.validation import ValidatorResult, ValidatorStatus
+
+        return ValidatorResult(
+            validator_name=self.name,
+            status=ValidatorStatus.VALID,
+            checked_rules=["any"],
+            findings=[],
+        )
+
+
+def _sql_with_validator(tmp_path: Path, reads: Any) -> Any:
+    return check(
+        database=_quick_start_database(tmp_path / "example.sqlite"),
+        reference_sql=(EXAMPLES / "reference.sql").read_text(encoding="utf-8"),
+        candidate_sql=(EXAMPLES / "candidate.sql").read_text(encoding="utf-8"),
+        validator=_TributeValidator(reads),
+        config=CheckConfig(),
+    )
+
+
+def test_a_sql_validator_covers_the_columns_it_declares(tmp_path: Path) -> None:
+    columns = ("tribute_id", "province", "amount_owed", "amount_collected")
+    declared = _sql_with_validator(tmp_path / "a", tuple(f"tribute.{c}" for c in columns))
+    assert "DOMAIN_VALIDATED" in declared.findings[0].validity.tiers
+    silent = _sql_with_validator(tmp_path / "b", ())
+    assert "DOMAIN_VALIDATED" not in silent.findings[0].validity.tiers
+
+
+def test_a_sql_validator_that_reads_an_unknown_column_is_an_input_error(tmp_path: Path) -> None:
+    with pytest.raises(SqlInputError, match=re.escape("reads 'tribute.nope'")):
+        _sql_with_validator(tmp_path, ("tribute.nope",))
+
+
+def _sql_cli(tmp_path: Path, rules: str, policy: str) -> Any:
+    database = _quick_start_database(tmp_path / "example.sqlite")
+    constraints = tmp_path / "rules.yaml"
+    constraints.write_text(rules, encoding="utf-8")
+    return CliRunner().invoke(
+        app,
+        [
+            "sql",
+            "check",
+            "--database",
+            str(database),
+            "--reference",
+            str(EXAMPLES / "reference.sql"),
+            "--candidate",
+            str(EXAMPLES / "candidate.sql"),
+            "--constraints",
+            str(constraints),
+            "--output-dir",
+            str(tmp_path / "out"),
+            "--fail-on",
+            policy,
+        ],
+    )
+
+
+def test_the_domain_gate_warns_when_it_ignores_a_counterexample(tmp_path: Path) -> None:
+    result = _sql_cli(tmp_path, "{}\n", "domain-counterexample")
+    assert result.exit_code == 0, result.output  # the policy is not changed
+    assert "WARNING: --fail-on domain-counterexample ignored 1 counterexample" in result.output
+    assert "--fail-on any-counterexample" in result.output
+
+
+def test_the_domain_gate_is_quiet_when_it_can_act(tmp_path: Path) -> None:
+    rules = (EXAMPLES / "constraints.yaml").read_text("utf-8")
+    result = _sql_cli(tmp_path, rules, "domain-counterexample")
+    assert result.exit_code == 3, result.output
+    assert "WARNING" not in result.output
+
+
+def test_other_policies_get_no_domain_warning(tmp_path: Path) -> None:
+    result = _sql_cli(tmp_path, "{}\n", "any-counterexample")
+    assert result.exit_code == 3, result.output
+    assert "WARNING" not in result.output
+
+
+class _CitesFromMemory:
+    """Reads the corpus once, then repeats that report whatever the corpus now holds."""
+
+    stochastic = False
+
+    def __init__(self, task: Any) -> None:
+        from isitright.packs.research.agents import STAND_INS
+
+        self.inner = STAND_INS["careful"](task)
+        self.label = self.inner.label
+        self.first: Any = None
+
+    def run(self, tools: Any, task: Any, seed: int) -> Any:
+        if self.first is None:
+            self.first = self.inner.run(tools, task, seed)
+        return self.first
+
+
+def test_the_research_domain_gate_still_trips_on_a_removed_source() -> None:
+    from tests.research_fixtures import audit
+
+    run = audit(depth=1)
+    case = run.check(run.stand_in(_CitesFromMemory(run.task)))
+    domain = [f for f in case.findings if "DOMAIN_VALIDATED" in f.validity.tiers]
+    assert domain
+    assert ["remove"] in [[m.family for m in f.mutation_path] for f in domain]
+    assert policy_triggered(case, FailOn.DOMAIN_COUNTEREXAMPLE)
+    assert domain_gate_warning([case], FailOn.DOMAIN_COUNTEREXAMPLE) is None
+
+
+# -- exemptions, and the cases an independent review found -------------------------------------
+
+
+def _exempting(*exempt: str, rules: tuple[Any, ...] = (Range(path="t.a", min=0),)) -> WorldSpec:
+    return WorldSpec(
+        id="s", schema=_schema("t", "u"), constraints=list(rules), coverage_exempt=exempt
+    )
+
+
+def test_nothing_is_exempt_unless_the_spec_says_so() -> None:
+    assert WorldSpec(id="s", schema=_schema("t")).coverage_exempt == ()
+
+
+def test_an_exempt_field_needs_no_rule_and_its_neighbour_still_does() -> None:
+    assert DOMAIN in _tiers(_exempting("t.b"), SET_B)
+    assert DOMAIN not in _tiers(_exempting("t.id"), SET_B)
+
+
+def test_an_exemption_grants_nothing_by_itself() -> None:
+    bare = _exempting("t.b", rules=())
+    assert DOMAIN not in _tiers(bare)
+    assert DOMAIN not in _tiers(bare, SET_B)
+    # nor does it cover removing a row of the table
+    other = _exempting("t.b", rules=(Range(path="u.a", min=0),))
+    assert DOMAIN not in _tiers(other, REMOVE_ROW)
+
+
+@pytest.mark.parametrize(
+    ("exempt", "message"),
+    [
+        (("t.zzz",), "coverage_exempt names 't.zzz'"),
+        (("ordres.a",), "coverage_exempt names 'ordres.a'"),
+        (("t",), "coverage_exempt names 't'"),
+        ("t.a", "coverage_exempt must be a tuple"),
+        ((1,), "coverage_exempt must be a tuple"),
+    ],
+)
+def test_an_exemption_must_name_a_field_of_the_schema(exempt: Any, message: str) -> None:
+    with pytest.raises(ModelError, match=re.escape(message)):
+        WorldSpec(id="s", schema=_schema("t"), coverage_exempt=exempt)
+
+
+def test_research_exempts_provenance_and_not_what_an_agent_reads() -> None:
+    from isitright.packs.research.documents import world_spec
+
+    assert world_spec("t").coverage_exempt == ("documents.provenance",)
+
+
+@pytest.mark.parametrize("reads", [None, 5, (1,), (None,)])
+def test_reads_that_are_not_names_are_a_configuration_error(reads: Any) -> None:
+    with pytest.raises(ModelError, match="reads must be a tuple"):
+        _spec(python=(PythonConstraint("p", _nothing, reads=reads),))
+
+
+@pytest.mark.parametrize("reads", [None, 5, (1,), "tribute.province"])
+def test_validator_reads_that_are_not_names_are_an_input_error(tmp_path: Path, reads: Any) -> None:
+    with pytest.raises(SqlInputError, match="reads must be a tuple"):
+        _sql_with_validator(tmp_path, reads)
+
+
+def test_a_value_minimization_shrank_still_needs_a_rule() -> None:
+    """The mutation that set it is gone from the surviving path; the change is still there."""
+    spec = _spec(Range(path="t.a", min=0))
+    base = _state()
+    shown = World(base).apply(SET_B).state
+    verdict = spec.validate_shown(base, shown, ())
+    assert DOMAIN not in verdict.tiers
+    assert "t.b" in verdict.notes[0]
+    assert DOMAIN in spec.validate_shown(base, base, ()).tiers
+
+
+def test_rows_the_minimizer_removed_are_not_changes() -> None:
+    spec = _spec(Range(path="u.a", min=0))
+    base = _state()
+    shown = World(base).apply(REMOVE_ROW).state
+    assert DOMAIN in spec.validate_shown(base, shown, ()).tiers
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{}, None, {"m2": {"id": "m2", "kind": "gift"}}],
+    ids=["emptied", "null", "replaced"],
+)
+def test_replacing_all_embedded_entities_counts_what_it_drops(value: Any) -> None:
+    edit = SetField(collection="c", key="c1", path=["methods"], value=value)
+    uncovered = _nested_uncovered(edit, OneOf(path="c.id", values=["c1"]))
+    assert "c.methods rows" in uncovered
+    assert "c.methods.label" in uncovered
+
+
+def test_replacing_one_embedded_entity_counts_the_fields_it_leaves_out() -> None:
+    edit = SetField(
+        collection="c", key="c1", path=["methods", "m1"], value={"id": "m1", "kind": "gift"}
+    )
+    rules = (
+        OneOf(path="c.methods.id", values=["m1"]),
+        OneOf(path="c.methods.kind", values=["card", "gift"]),
+    )
+    assert _nested_uncovered(edit, *rules) == ["c.methods.label"]
+
+
+def test_a_removed_top_level_field_needs_a_rule() -> None:
+    unset = _mutation(UnsetField(collection="t", key="r1", path=["b"]))
+    assert _spec(Range(path="t.a", min=0)).uncovered((unset,)) == ["t.b"]
+
+
+def test_a_structural_check_only_rule_covers_nothing_even_when_it_declares_reads() -> None:
+    rule = PythonConstraint("p", _nothing, reads=("t.b",), tier="STRUCTURAL")
+    assert DOMAIN not in _tiers(_spec(python=(rule,)), SET_B)
+
+
+def test_text_is_covered_by_the_corpus_rules_even_where_they_check_nothing_about_it() -> None:
+    """``reads`` says what a rule looks at, not that every value there is checked: a rewrite
+    of a document that is neither retracted nor a copy passes unexamined. Documented."""
+    from isitright.packs.research.documents import world_spec
+
+    rewrite = SetField(collection="documents", key="d1", path=["text"], value="Anything at all.")
+    assert world_spec("t").uncovered((_mutation(rewrite),)) == []
+
+
+def test_a_pattern_on_a_number_covers_nothing() -> None:
+    from isitright.packs.sql.mapping import import_json_schema
+
+    model = _sqlite_model("CREATE TABLE p (name TEXT, n INTEGER);")
+    columns = {"name": {"pattern": "^a"}, "n": {"pattern": "^a"}}
+    rules = import_json_schema(model, {"properties": {"p": {"items": {"properties": columns}}}})
+    assert [rule.paths() for rule in rules] == [["p.name"]]
+
+
+def test_a_new_row_in_a_table_without_a_key_can_be_covered(tmp_path: Path) -> None:
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(
+        "properties:\n  p:\n    items:\n      properties:\n"
+        "        n: {type: integer, minimum: 0}\n",
+        encoding="utf-8",
+    )
+    result = check(
+        ddl="CREATE TABLE p (n INTEGER);",
+        reference_sql="SELECT n FROM p WHERE n > 10",
+        candidate_sql="SELECT n FROM p WHERE n >= 10",
+        constraints_file=rules,
+        config=CheckConfig(),
+    )
+    assert "DOMAIN_VALIDATED" in result.findings[0].validity.tiers
+
+
+def test_the_domain_gate_says_so_when_no_assessed_world_qualifies(tmp_path: Path) -> None:
+    database = _quick_start_database(tmp_path / "example.sqlite")
+    same = EXAMPLES / "reference.sql"
+    result = CliRunner().invoke(
+        app,
+        [
+            "sql",
+            "check",
+            "--database",
+            str(database),
+            "--reference",
+            str(same),
+            "--candidate",
+            str(same),
+            "--output-dir",
+            str(tmp_path / "out"),
+            "--fail-on",
+            "domain-counterexample",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "cannot fail this run, because no assessed world is DOMAIN_VALIDATED" in result.output
+
+
+@pytest.mark.parametrize(
+    ("scenario", "domain"), [("booking_scenario.py", False), ("shop/scenario.py", True)]
+)
+def test_the_agents_baseline_has_the_domain_tier_only_with_declared_rules(
+    scenario: str, domain: bool
+) -> None:
+    from isitright.packs.mcp.audit import prepare_worlds
+    from isitright.packs.mcp.model import load_scenario
+
+    loaded = load_scenario(f"{ROOT / 'examples' / 'agents' / scenario}:SCENARIO")
+    worlds, _ = prepare_worlds(loaded, "fixed", attempts=1, seed=0)
+    assert worlds[0].baseline
+    assert ("DOMAIN_VALIDATED" in worlds[0].validity.tiers) is domain
+
+
+def _says_it_warns(monkeypatch: pytest.MonkeyPatch, module: str) -> None:
+    """The command asks for the warning and prints what it gets."""
+    monkeypatch.setattr(f"{module}.domain_gate_warning", lambda cases, policy: "GATE-WARNING")
+
+
+def test_the_suite_cli_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _says_it_warns(monkeypatch, "isitright.cli")
+    database = _quick_start_database(tmp_path / "example.sqlite")
+    result = CliRunner().invoke(
+        app,
+        [
+            "sql",
+            "suite",
+            "--database",
+            str(database),
+            "--cases",
+            str(EXAMPLES / "cases.jsonl"),
+            "--constraints",
+            str(EXAMPLES / "constraints.yaml"),
+            "--output-dir",
+            str(tmp_path / "out"),
+        ],
+    )
+    assert "GATE-WARNING" in result.output, result.output
+
+
+def test_the_research_cli_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _says_it_warns(monkeypatch, "isitright.packs.research.cli")
+    corpus = ROOT / "examples" / "research"
+    result = CliRunner().invoke(
+        app,
+        [
+            "research",
+            "check",
+            str(corpus / "corpus"),
+            "--task",
+            str(corpus / "task.json"),
+            "--output",
+            str(tmp_path / "out"),
+            "--stand-in",
+            "careful",
+            "--depth",
+            "1",
+        ],
+    )
+    assert "GATE-WARNING" in result.output, result.output
+
+
+def test_the_data_cli_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("pandas")
+    from tests.data_factories import make_task
+
+    _says_it_warns(monkeypatch, "isitright.packs.data.cli")
+    monkeypatch.setenv("PYTHONPATH", str(ROOT))
+    result = CliRunner().invoke(
+        app,
+        [
+            "data",
+            "audit",
+            str(make_task(tmp_path / "orders")),
+            "--agent",
+            "tests.data_agents:csv_agent",
+            "--output",
+            str(tmp_path / "out"),
+            "--trust-code",
+            "--pass-env",
+            "PYTHONPATH",
+            "--baseline-runs",
+            "2",
+            "--max-trials",
+            "2",
+            "--max-worlds",
+            "1",
+            "--attempts",
+            "20",
+        ],
+    )
+    assert "GATE-WARNING" in result.output, result.output
+
+
+def test_each_corpus_rule_declares_what_its_code_reads() -> None:
+    """The dependency table, rule by rule: two rules read the same fields, so the union alone
+    would not notice one of them losing its declaration."""
+    from isitright.packs.research.documents import rules
+
+    declared = {r.name: {n.removeprefix("documents.") for n in r.reads} for r in rules()}
+    assert declared == {
+        "supersedes_is_newer": {"id", "supersedes", "date"},
+        "no_reference_cycles": {"id", "supersedes", "duplicate_of"},
+        "not_after_cutoff": {"date", "@cutoff"},
+        "retraction_is_visible": {"retracted", "text"},
+        "authority_in_range": {"authority"},
+        "duplicate_text_matches": {"id", "duplicate_of", "text", "retracted"},
+    }

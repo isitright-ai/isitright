@@ -133,6 +133,14 @@ class Expression:
             and n.id not in _FUNCTIONS
         }
 
+    def param_refs(self) -> set[str]:
+        """State parameters the expression reads (``@name``)."""
+        return {
+            n.id[4:]
+            for n in ast.walk(self._tree)
+            if isinstance(n, ast.Name) and n.id.startswith("__p_")
+        }
+
     def hint_refs(self) -> set[str]:
         return {
             n.id[4:]
@@ -297,8 +305,13 @@ class _Base(BaseModel):
         return []
 
     def collections(self) -> set[str]:
-        """Collections whose rows the rule is declared over."""
-        return {p.split(".", 1)[0] for p in self.paths()}
+        """Collections whose rows the rule is declared over (``orders``, or
+        ``customers.payment_methods`` for an embedded one)."""
+        return {p.rsplit(".", 1)[0] for p in self.paths()}
+
+    def params_read(self) -> set[str]:
+        """State parameters the rule reads."""
+        return set()
 
     def is_domain_rule(self) -> bool:
         """Whether the rule counts as a declared domain rule: for the tier and as coverage."""
@@ -662,6 +675,9 @@ class RowExpr(_Base):
     def paths(self) -> list[str]:
         return [f"{self.collection}.{n}" for n in Expression(self.expr).names()]
 
+    def params_read(self) -> set[str]:
+        return Expression(self.expr).param_refs()
+
     def check(self, schema: EntitySchema, state: State) -> list[Violation]:
         spec = schema.collection(self.collection)
         expression = Expression(self.expr)
@@ -714,8 +730,10 @@ class PythonConstraint:
     description: str = ""
     tier: str = "DOMAIN_VALIDATED"
     reads: tuple[str, ...] = ()
-    """``collection.field`` paths the rule reads (or ``collection`` for its rows). A rule that
-    declares none grants no tier and covers no change: the library cannot inspect a function."""
+    """What the rule checks: ``collection.field`` (``collection.embedded.field``), ``collection``
+    for which rows it holds, ``@name`` for a state parameter. ``WorldSpec`` rejects a name the
+    world does not have. A rule that declares nothing grants no tier and covers no change: the
+    library cannot inspect a function."""
 
     def is_domain_rule(self) -> bool:
         return self.tier == "DOMAIN_VALIDATED" and bool(self.reads)

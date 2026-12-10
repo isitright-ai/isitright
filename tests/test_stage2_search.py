@@ -168,9 +168,7 @@ properties:
 
     assert result.original_state["outputs_match"] is True
     assert result.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
-    # child.label has only minLength, which is not a rule coverage can read
-    assert result.validity.tiers == ["STRUCTURAL"]
-    assert result.validity.notes[0].startswith("child.label changed")
+    assert "DOMAIN_VALIDATED" in result.validity.tiers
     (finding,) = result.findings
     assert finding.divergence["generator"] == "boundary"
     state = finding.divergence["candidate_state"]
