@@ -21,7 +21,7 @@ from isitright.core.constraints import (
 )
 from isitright.core.entities import CollectionSpec, EntitySchema, ModelError
 from isitright.core.values import unsupported_pattern
-from isitright.core.world import Atom, State, canonical_json
+from isitright.core.world import Atom, Entity, State, canonical_json
 
 if TYPE_CHECKING:
     from isitright.core.mutations import Mutation, ResponseEdit
@@ -103,6 +103,30 @@ def _is_names(value: object) -> bool:
     return isinstance(value, tuple | list) and all(isinstance(n, str) for n in value)
 
 
+def _examined(
+    conditional: dict[str, list[Callable[[Entity, State], bool]]],
+    name: str,
+    collection: str,
+    key: Any,
+    state: State | None,
+) -> bool:
+    """Whether a rule that examines ``name`` only on some entities examines it on this one. A
+    condition that raises, an entity that is not there, or no state to ask: it does not."""
+    conditions = conditional.get(name)
+    if not conditions or state is None:
+        return False
+    entity = state.get((collection, key))
+    if entity is None:
+        return False
+    for applies in conditions:
+        try:
+            if applies(entity, state):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _without_domain(validity: Validity, note: str) -> Validity:
     tiers = tuple(t for t in validity.tiers if t is not ValidityTier.DOMAIN_VALIDATED)
     return replace(validity, tiers=tiers, notes=(*validity.notes, note))
@@ -148,6 +172,9 @@ class WorldSpec:
         if not _is_names(rule.reads):
             raise ModelError(f"rule {rule.name!r}: reads must be a tuple of names")
         params = {p.name for p in self.params}
+        extra = sorted(set(rule.reads_when) - set(rule.reads))
+        if extra:
+            raise ModelError(f"rule {rule.name!r}: reads_when names {extra[0]!r}, not in reads")
         for name in rule.reads:
             if name.startswith("@"):
                 if name[1:] not in params:
@@ -183,7 +210,8 @@ class WorldSpec:
         carries; a removed row, by a rule over its table's rows; a parameter, by a rule that
         reads it. Embedded entities count by their full path. Only declared domain rules cover
         (not structural or proposed ones), and a check-only Python rule covers what it says it
-        reads (``PythonConstraint.reads``), nothing when it says nothing."""
+        reads (``PythonConstraint.reads``), nothing when it says nothing; where it examines a name
+        only on some entities (``reads_when``), only on those."""
         validity = self.validate(state)
         if validity.status is not ValidityStatus.VALID:
             return validity
@@ -198,7 +226,7 @@ class WorldSpec:
                 f"response edit(s) the tool's contract does not declare ({names}): STRUCTURAL "
                 "only, not DOMAIN_VALIDATED",
             )
-        uncovered = self.uncovered(path)
+        uncovered = self.uncovered(path, state)
         if not uncovered:
             return validity
         return _without_domain(
@@ -207,10 +235,11 @@ class WorldSpec:
             "only, not DOMAIN_VALIDATED",
         )
 
-    def uncovered(self, path: Sequence[Mutation]) -> list[str]:
+    def uncovered(self, path: Sequence[Mutation], state: State | None = None) -> list[str]:
         """What the path changes that no declared domain rule covers: ``collection.field`` for a
         field, ``collection rows`` for rows removed with no rule over their table,
-        ``parameter name`` for a parameter."""
+        ``parameter name`` for a parameter. ``state`` is the world the path leads to: without it a
+        rule that examines a field only on some entities covers it on none."""
         from isitright.core.mutations import (  # mutations imports this module
             AddEntity,
             RemoveEntity,
@@ -222,6 +251,7 @@ class WorldSpec:
         fields: set[str] = set()
         tables: set[str] = set()
         params: set[str] = set()
+        conditional: dict[str, list[Callable[[Entity, State], bool]]] = {}
         for rule in self.constraints:
             if rule.is_domain_rule():
                 fields.update(rule.paths())
@@ -236,7 +266,10 @@ class WorldSpec:
                 elif self._is_collection_name(name):
                     tables.add(name)
                 else:
-                    fields.add(name)
+                    if name in check_only.reads_when:
+                        conditional.setdefault(name, []).append(check_only.reads_when[name])
+                    else:
+                        fields.add(name)
                     tables.add(name.rsplit(".", 1)[0])
         fields.update(self.coverage_exempt)
         out: set[str] = set()
@@ -246,15 +279,25 @@ class WorldSpec:
                     if edit.name not in params:
                         out.add(f"parameter {edit.name}")
                 elif isinstance(edit, AddEntity):
-                    changed = self._fields_of(edit.collection, edit.entity)
-                    out.update(changed - fields)
+                    changed = self._fields_of(edit.collection, edit.entity) - fields
+                    key = edit.entity.get(self.schema.collection(edit.collection).key)
+                    # a timer fires later: what a rule would examine then is not known here
+                    seen = None if mutation.target == "timing" else state
+                    out.update(
+                        n
+                        for n in changed
+                        if not _examined(conditional, n, edit.collection, key, seen)
+                    )
                 elif isinstance(edit, RemoveEntity):
                     if edit.collection not in tables:
                         out.add(f"{edit.collection} rows")
                 elif isinstance(edit, SetField | UnsetField):
                     name, embedded, whole = self._target(edit.collection, edit.path)
                     if not embedded:
-                        if name not in fields:
+                        seen = None if mutation.target == "timing" else state
+                        if name not in fields and not _examined(
+                            conditional, name, edit.collection, edit.key, seen
+                        ):
                             out.add(name)
                     elif isinstance(edit, UnsetField):
                         if name not in tables:
@@ -319,21 +362,14 @@ class WorldSpec:
 
     def validate_shown(self, base: State, state: State, path: Sequence[Mutation]) -> Validity:
         """Validity of the world a finding shows. Coverage is asked of the path's mutations and of
-        every value that still differs from ``base``: minimization can shrink a value a mutation
-        set, and that mutation then no longer appears in the surviving path. Rows the minimizer
-        removed are not changes."""
-        from isitright.core.mutations import (  # mutations imports this module
-            Edit,
-            Mutation,
-            RemoveEntity,
-            edits_between,
-        )
+        every difference between ``base`` and the world: minimization removes rows, which change
+        what the subject sees as much as a mutation does, and can shrink a value so that the
+        mutation which set it no longer appears in the surviving path."""
+        from isitright.core.mutations import Mutation, edits_between  # mutations imports this
 
-        left: list[Edit] = [
-            e for e in edits_between(base, state) if not isinstance(e, RemoveEntity)
-        ]
+        left = edits_between(base, state)
         if left:
-            kept = Mutation(family="minimization", description="values still changed", edits=left)
+            kept = Mutation(family="minimization", description="differences shown", edits=left)
             path = (*path, kept)
         return self.validate_world(state, path)
 

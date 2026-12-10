@@ -52,7 +52,7 @@ from isitright.core.selection import (
     rank_worlds,
 )
 from isitright.core.sequential import PairedSprt, SprtConfig
-from isitright.core.shown import built_from, world_json_fingerprint
+from isitright.core.shown import built_from, surviving_path, world_json_fingerprint
 from isitright.core.stochastic import (
     Budget,
     EvidenceGrade,
@@ -402,7 +402,11 @@ def _verify_minimized(
         LiveWorld(
             "minimized",
             world,
-            audit.prepared.spec.validate_world(world.state, world.path),
+            audit.prepared.spec.validate_shown(
+                audit.prepared.base,
+                world.state,
+                surviving_path(world.path, world, audit.prepared.base),
+            ),
             Screened(ScreeningClass.WRONG_IF_UNCHANGED, "the minimized frozen counterexample"),
             Verdict.DISAGREE,
             gold,

@@ -734,6 +734,13 @@ class PythonConstraint:
     for which rows it holds, ``@name`` for a state parameter. ``WorldSpec`` rejects a name the
     world does not have. A rule that declares nothing grants no tier and covers no change: the
     library cannot inspect a function."""
+    reads_when: Mapping[str, Callable[[Entity, State], bool]] = dataclass_field(
+        default_factory=dict
+    )
+    """For a name in ``reads`` the rule examines only on some entities (a retraction notice is
+    looked for only in a retracted document): given the entity as it is in the world and that
+    world's state, whether the rule examines it there. A change elsewhere is not covered by this
+    rule."""
 
     def is_domain_rule(self) -> bool:
         return self.tier == "DOMAIN_VALIDATED" and bool(self.reads)

@@ -1466,10 +1466,9 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         fingerprint = shown.fingerprint()
         rows, reproducer = self._world_artifacts(case, shown.state, referenced)
         kept = surviving_path(world.path, shown, base)
-        shown_validity = (
-            p.spec.validate_shown(base, shown.state, kept)
-            if base is not None
-            else p.spec.validate_world(shown.state, kept)  # the original data: nothing changed
+        # a finding on the original data is minimized from that data: what was removed counts
+        shown_validity = p.spec.validate_shown(
+            base if base is not None else p.original, shown.state, kept
         )
         validity_record = _validity_record(shown_validity)
         if self.dialect.warehouse:

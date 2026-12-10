@@ -164,7 +164,7 @@ from isitright.packs.sql.replaying import export_eval_cases, rerun_eval_case
 | `Host` | `fidelity`, `prepare(spec, world)` (a context manager) | `isitright.core.hosts` |
 | `Subject` | `kind`, `run(handle, task)` | `isitright.core.subjects` |
 | `Oracle` | `kind`, `name`, `description`, `judge(task, before, run)` | `isitright.core.oracles` |
-| `Constraint` kinds | `Range`, `OneOf`, `NotNull`, `Unique`, `FunctionalDependency`, `Aggregate`, `RowExpr`, `JsonSum`, `Pattern`; `PythonConstraint` is check-only and covers only the paths in its `reads`; `WorldSpec.coverage_exempt` lists [bookkeeping fields](../concepts/validity-and-fidelity.md#exempt-bookkeeping-fields) that need no rule; declarative kinds take `status="proposed"` ([what covers a change](../concepts/validity-and-fidelity.md#what-covers-a-change)) | `isitright.core.constraints` |
+| `Constraint` kinds | `Range`, `OneOf`, `NotNull`, `Unique`, `FunctionalDependency`, `Aggregate`, `RowExpr`, `JsonSum`, `Pattern`; `PythonConstraint` is check-only and covers only the paths in its `reads`, narrowed by `reads_when` where it examines one only on some entities; `WorldSpec.coverage_exempt` lists [bookkeeping fields](../concepts/validity-and-fidelity.md#exempt-bookkeeping-fields) that need no rule; declarative kinds take `status="proposed"` ([what covers a change](../concepts/validity-and-fidelity.md#what-covers-a-change)) | `isitright.core.constraints` |
 | `register_hint_kind` | Add a [hint](../concepts/hints.md) kind | `isitright.core.hints` |
 | `search` | `search(spec, base, hints, mutators, evaluate, *, budget, seed=0, depth=2, ...)` | `isitright.core.search` |
 

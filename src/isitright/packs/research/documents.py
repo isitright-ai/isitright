@@ -160,13 +160,29 @@ def _authority_range(state: State) -> list[str]:
     ]
 
 
+def _is_retracted(doc: Entity, state: State) -> bool:
+    return bool(doc.get("retracted"))
+
+
+def _is_compared(doc: Entity, state: State) -> bool:
+    """Whether ``duplicate_text_matches`` looks at this document's text: it is a copy of a
+    document in the corpus, or another document is a copy of it."""
+    docs = _by_id(state)
+    own = str(doc["id"])
+    target = doc.get("duplicate_of")
+    if target in docs and target != own:
+        return True
+    return any(d.get("duplicate_of") == own for i, d in docs.items() if i != own)
+
+
 def rules() -> list[PythonConstraint]:
     """The metadata rules of the pack. They read dates, references and flags, never the text
     (except that a retraction notice is visible). They are check-only: no generator reads them.
 
     ``reads`` lists what each function looks at, so that it covers a change to it. The two that
-    read ``text`` check it only for a retraction notice or against a copy's target: nothing here
-    says a document's claims are plausible or true."""
+    read ``text`` look at it only in a retracted document, or in one that is compared with a
+    copy (``reads_when``); a rewrite of any other document is not covered. Even where they do
+    look, nothing here says a document's claims are plausible or true."""
     return [
         PythonConstraint(
             "supersedes_is_newer",
@@ -191,6 +207,7 @@ def rules() -> list[PythonConstraint]:
             _retraction_visible,
             "a retracted document's text says it was retracted",
             reads=("documents.retracted", "documents.text"),
+            reads_when={"documents.text": _is_retracted},
         ),
         PythonConstraint(
             "authority_in_range",
@@ -208,6 +225,7 @@ def rules() -> list[PythonConstraint]:
                 "documents.text",
                 "documents.retracted",
             ),
+            reads_when={"documents.text": _is_compared},
         ),
     ]
 

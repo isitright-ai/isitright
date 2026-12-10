@@ -756,7 +756,8 @@ class ResearchAudit:
             )
         shown_world, shown = world, original
         if final.fingerprint() != world.fingerprint():
-            tested = WorldResult(final, self.spec.validate_world(final.state, final.path))
+            still = surviving_path(final.path, final, self.state)
+            tested = WorldResult(final, self.spec.validate_shown(self.state, final.state, still))
             self._confirm(subject, _Placed(final, tested), k_runs)
             failures = sum(is_bad(o) for o in tested.outcomes)
             reason = None

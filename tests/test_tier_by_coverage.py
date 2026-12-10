@@ -7,6 +7,7 @@ covered; a removed row needs a declared rule over its table; a check-only Python
 what it declares it reads; a proposed rule never counts), not from the implementation.
 """
 
+import dataclasses
 import importlib.util
 import re
 import shutil
@@ -41,6 +42,7 @@ from isitright.core.mutations import (
     RemoveEntity,
     SetField,
     SetParam,
+    Trigger,
     UnsetField,
     World,
 )
@@ -459,9 +461,10 @@ def test_the_corpus_rules_cover_what_they_check_and_nothing_else() -> None:
     from isitright.packs.research.documents import world_spec
 
     spec = world_spec("t")
+    retracted = _documents({"id": "d1", "retracted": True})
 
     def uncovered(*edits: Any) -> list[str]:
-        return spec.uncovered((_mutation(*edits),))
+        return spec.uncovered((_mutation(*edits),), retracted)
 
     def set_doc(name: str, value: Any) -> SetField:
         return SetField(collection="documents", key="d1", path=[name], value=value)
@@ -478,8 +481,10 @@ def test_the_corpus_rules_cover_what_they_check_and_nothing_else() -> None:
     assert uncovered(SetParam(name="cutoff", value="2020-01-01")) == []
     assert uncovered(RemoveEntity(collection="documents", key="d1")) == []
     planted = {"id": "p", "title": "t", "text": "x", "source": "s", "provenance": {}}
+    # a new document that is neither retracted nor a copy: nothing looks at its text either
     assert uncovered(AddEntity(collection="documents", entity=planted)) == [
         "documents.source",
+        "documents.text",
         "documents.title",
     ]
 
@@ -742,11 +747,13 @@ def test_a_value_minimization_shrank_still_needs_a_rule() -> None:
     assert DOMAIN in spec.validate_shown(base, base, ()).tiers
 
 
-def test_rows_the_minimizer_removed_are_not_changes() -> None:
-    spec = _spec(Range(path="u.a", min=0))
+def test_rows_the_minimizer_removed_need_a_rule_over_their_table() -> None:
     base = _state()
-    shown = World(base).apply(REMOVE_ROW).state
-    assert DOMAIN in spec.validate_shown(base, shown, ()).tiers
+    shown = World(base).apply(REMOVE_ROW).state  # a row of t is gone; no mutation is credited
+    elsewhere = _spec(Range(path="u.a", min=0)).validate_shown(base, shown, ())
+    assert DOMAIN not in elsewhere.tiers
+    assert elsewhere.notes[0].startswith("t rows changed")
+    assert DOMAIN in _spec(Range(path="t.a", min=0)).validate_shown(base, shown, ()).tiers
 
 
 @pytest.mark.parametrize(
@@ -782,13 +789,212 @@ def test_a_structural_check_only_rule_covers_nothing_even_when_it_declares_reads
     assert DOMAIN not in _tiers(_spec(python=(rule,)), SET_B)
 
 
-def test_text_is_covered_by_the_corpus_rules_even_where_they_check_nothing_about_it() -> None:
-    """``reads`` says what a rule looks at, not that every value there is checked: a rewrite
-    of a document that is neither retracted nor a copy passes unexamined. Documented."""
+def _documents(*docs: dict[str, Any]) -> State:
+    rows = tuple({"title": "t", "text": "x", **d} for d in docs)
+    return State({"documents": rows}, {"documents": "id"})
+
+
+REWRITE = SetField(collection="documents", key="d1", path=["text"], value="Anything at all.")
+
+
+@pytest.mark.parametrize(
+    ("docs", "examined"),
+    [
+        ([{"id": "d1"}], False),
+        ([{"id": "d1", "retracted": False}], False),
+        ([{"id": "d1", "retracted": True}], True),
+        ([{"id": "d1", "duplicate_of": "d2"}, {"id": "d2"}], True),
+        ([{"id": "d1"}, {"id": "d2", "duplicate_of": "d1"}], True),
+        ([{"id": "d1", "duplicate_of": "gone"}], False),  # nothing to compare it with
+        ([{"id": "d1", "duplicate_of": "d1"}], False),
+        ([{"id": "d1"}, {"id": "d2", "retracted": True}], False),  # another document's flag
+    ],
+    ids=[
+        "ordinary",
+        "not-retracted",
+        "retracted",
+        "copy",
+        "copied",
+        "dangling-copy",
+        "copy-of-itself",
+        "other-retracted",
+    ],
+)
+def test_a_rewritten_text_is_covered_only_where_a_rule_examines_it(
+    docs: list[dict[str, Any]], examined: bool
+) -> None:
     from isitright.packs.research.documents import world_spec
 
-    rewrite = SetField(collection="documents", key="d1", path=["text"], value="Anything at all.")
-    assert world_spec("t").uncovered((_mutation(rewrite),)) == []
+    uncovered = world_spec("t").uncovered((_mutation(REWRITE),), _documents(*docs))
+    assert uncovered == ([] if examined else ["documents.text"])
+
+
+def test_a_conditional_read_covers_nothing_without_a_world_to_ask() -> None:
+    from isitright.packs.research.documents import world_spec
+
+    assert world_spec("t").uncovered((_mutation(REWRITE),)) == ["documents.text"]
+
+
+def test_a_conditional_read_covers_nothing_a_timer_changes() -> None:
+    from isitright.packs.research.documents import world_spec
+
+    later = Mutation(
+        family="timing",
+        target="timing",
+        description="later",
+        edits=[REWRITE],
+        trigger=Trigger(tool="search"),
+    )
+    state = _documents({"id": "d1", "retracted": True})
+    assert world_spec("t").uncovered((later,), state) == ["documents.text"]
+
+
+def test_a_condition_covers_where_it_holds_and_not_where_it_raises() -> None:
+    def positive(row: Any, state: State) -> bool:
+        return bool(row["a"] > 0)
+
+    def broken(row: Any, state: State) -> bool:
+        raise KeyError("no such thing")
+
+    def tiers(condition: Any, mutation: Mutation) -> tuple[ValidityTier, ...]:
+        rule = PythonConstraint("p", _nothing, reads=("t.b",), reads_when={"t.b": condition})
+        return _tiers(_spec(python=(rule,)), mutation)
+
+    assert DOMAIN in tiers(positive, SET_B)
+    assert DOMAIN not in tiers(broken, SET_B)
+    negative = _mutation(
+        SetField(collection="t", key="r1", path=["a"], value=-1.0),
+        SetField(collection="t", key="r1", path=["b"], value=5.0),
+    )
+    assert DOMAIN not in tiers(positive, negative)
+
+
+def test_a_condition_must_be_for_something_the_rule_reads() -> None:
+    rule = PythonConstraint("p", _nothing, reads=("t.a",), reads_when={"t.b": lambda r, s: True})
+    with pytest.raises(ModelError, match=re.escape("reads_when names 't.b', not in reads")):
+        _spec(python=(rule,))
+
+
+def _two_tables(tmp_path: Path, amount: int, rules_for_u: bool) -> Any:
+    """Queries read table t only; minimization empties table u, which they never touch."""
+    database = tmp_path / "two.sqlite"
+    connection = sqlite3.connect(database)
+    try:
+        connection.executescript(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER);"
+            "CREATE TABLE u (id INTEGER PRIMARY KEY, m INTEGER);"
+            f"INSERT INTO t VALUES (1, {amount});"
+            "INSERT INTO u VALUES (1, 1), (2, 2);"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    columns = {"id": {"minimum": 1}, "n": {"minimum": 0}}
+    properties: dict[str, Any] = {"t": {"items": {"properties": columns}}}
+    if rules_for_u:
+        properties["u"] = {"items": {"properties": {"m": {"minimum": 0}}}}
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(yaml.safe_dump({"properties": properties}), encoding="utf-8")
+    return check(
+        database=database,
+        reference_sql="SELECT id FROM t WHERE n > 10",
+        candidate_sql="SELECT id FROM t WHERE n >= 10",
+        constraints_file=rules,
+        config=CheckConfig(),
+    )
+
+
+@pytest.mark.parametrize("amount", [1, 10], ids=["mutated-world", "original-data-mismatch"])
+@pytest.mark.parametrize("rules_for_u", [False, True], ids=["u-unruled", "u-ruled"])
+def test_sql_rows_minimized_away_count(tmp_path: Path, amount: int, rules_for_u: bool) -> None:
+    (finding,) = _two_tables(tmp_path, amount, rules_for_u).findings
+    assert not finding.divergence["candidate_state"].get("u")  # minimization emptied it
+    assert ("DOMAIN_VALIDATED" in finding.validity.tiers) is rules_for_u
+    if not rules_for_u:
+        assert any("u rows" in note for note in finding.validity.notes)
+
+
+# -- every pack asks about the world it shows ---------------------------------------------------
+
+SHOWN = "checked as the world shown"
+
+
+@pytest.fixture
+def marks_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every validity that ``validate_shown`` gives carries a note, so a finding built from
+    another check is caught. (An agents minimal world is built from the base by some of the
+    mutations of its path, so it has no change that its path does not name.)"""
+    original = WorldSpec.validate_shown
+
+    def marked(self: WorldSpec, base: State, state: State, path: Any) -> Any:
+        verdict = original(self, base, state, path)
+        return dataclasses.replace(verdict, notes=(*verdict.notes, SHOWN))
+
+    monkeypatch.setattr(WorldSpec, "validate_shown", marked)
+
+
+def test_sql_findings_are_validated_as_shown(tmp_path: Path, marks_shown: None) -> None:
+    for amount in (1, 10):  # a mutated world, and a mismatch on the original data
+        (tmp_path / str(amount)).mkdir()
+        (finding,) = _two_tables(tmp_path / str(amount), amount, True).findings
+        assert SHOWN in finding.validity.notes
+
+
+def test_data_findings_frozen_and_live_are_validated_as_shown(
+    tmp_path: Path, marks_shown: None
+) -> None:
+    pytest.importorskip("pandas")
+    from isitright.packs.data.audit import AuditConfig, DataAudit
+    from isitright.packs.data.live import LiveConfig, run_live
+    from isitright.packs.data.task import load_task
+    from tests.data_agents import FixedProgramAgent
+    from tests.data_factories import DROPNA_FORGOTTEN, make_task, program
+    from tests.test_data_live import _world
+
+    config = AuditConfig(attempts=60, trust_code=True, reuse=30, timeout_seconds=20.0)
+    with DataAudit(load_task(make_task(tmp_path / "task")), config) as audit:
+        recorded = program(DROPNA_FORGOTTEN, "dropna_forgotten")
+        frozen = audit.check_frozen(recorded)
+        live = run_live(
+            audit,
+            FixedProgramAgent(audit.host, DROPNA_FORGOTTEN),
+            program=recorded,
+            config=LiveConfig(
+                baseline_runs=2, max_trials=3, attempts=40, max_worlds=1, verify_minimized_runs=2
+            ),
+            frozen_finding=frozen.findings[0],
+            frozen_world=_world(audit, frozen),
+        )
+    assert frozen.findings and all(SHOWN in f.validity.notes for f in frozen.findings)
+    minimized = next(f for f in live.findings if f.world_id == "minimized")
+    assert SHOWN in minimized.validity.notes
+
+
+def test_research_findings_of_a_recorded_run_are_validated_as_shown(marks_shown: None) -> None:
+    from tests.test_research_evidence import frozen, recorded_careful
+
+    _, run = recorded_careful()
+    _, case = frozen(run)
+    assert case.findings and all(SHOWN in f.validity.notes for f in case.findings)
+
+
+def test_research_findings_on_minimized_worlds_are_validated_as_shown(marks_shown: None) -> None:
+    from tests.research_fixtures import run_stand_in
+
+    _, case = run_stand_in("credulous", depth=1)
+    minimized = [f for f in case.findings if f.divergence["shown_world_is_minimized"]]
+    assert minimized and all(SHOWN in f.validity.notes for f in minimized)
+
+
+def test_a_live_research_finding_on_a_minimized_world_is_validated_as_shown(
+    marks_shown: None,
+) -> None:
+    from tests.test_one_world_per_finding import _research_with_minimized_world
+
+    _, case, _, minimal = _research_with_minimized_world(lambda is_minimal, call: True)
+    (finding,) = case.findings
+    assert minimal is not None and finding.world_id == minimal.fingerprint()
+    assert SHOWN in finding.validity.notes
 
 
 def test_a_pattern_on_a_number_covers_nothing() -> None:
@@ -949,4 +1155,9 @@ def test_each_corpus_rule_declares_what_its_code_reads() -> None:
         "retraction_is_visible": {"retracted", "text"},
         "authority_in_range": {"authority"},
         "duplicate_text_matches": {"id", "duplicate_of", "text", "retracted"},
+    }
+    conditional = {r.name: set(r.reads_when) for r in rules() if r.reads_when}
+    assert conditional == {
+        "retraction_is_visible": {"documents.text"},
+        "duplicate_text_matches": {"documents.text"},
     }
