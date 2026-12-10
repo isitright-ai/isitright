@@ -151,5 +151,6 @@ Make a directory with `task.yaml` (an id, the question, the data files), `gold.p
 a mapping from answer names to values, as the example does) and the data. Record the programs your
 agent executed as JSONL in the format shown in [Data analysis](../data.md#a-recorded-program), then
 run step 2. To tell isitright what is plausible, add `constraints.yaml`: a finding then reaches the
-`DOMAIN_VALIDATED` tier only if the world obeys your rules. Without rules every finding is
-`STRUCTURAL` and you read the minimized table yourself, as above.
+`DOMAIN_VALIDATED` tier only if the world obeys your rules and they
+[cover what it changed](../concepts/validity-and-fidelity.md#what-covers-a-change). Without rules every
+finding is `STRUCTURAL` and you read the minimized table yourself, as above.

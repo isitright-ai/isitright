@@ -320,7 +320,9 @@ either means the oracle's assumptions or the `exposes` lists need work.
   [`REACHABLE`](../concepts/validity-and-fidelity.md#validity-tiers) tier. See `examples/agents/shop/scenario.py`.
 - **Constraints.** `Aggregate`, `RowExpr` and friends on the `WorldSpec` encode domain rules such as
   "payments sum to the order total", and `python_constraints` wraps your service's own validity
-  function (check-only).
+  function (check-only). A world is `DOMAIN_VALIDATED` only when these rules
+  [cover what it changed](../concepts/validity-and-fidelity.md#what-covers-a-change); give a wrapped
+  function `reads=("orders.total", ...)` to say which fields it checks, or it covers none.
 - **A service you did not write.** [Third-party servers](external-servers.md).
 
 !!! warning "Semantic fixtures need an owner"

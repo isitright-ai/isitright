@@ -114,7 +114,8 @@ def test_multitable_minimization_preserves_domain_rules_and_foreign_keys() -> No
         constraints=constraints,
     )
     assert report.divergence_status.value == "COUNTEREXAMPLE_FOUND", report
-    assert "DOMAIN_VALIDATED" in report.validity.tiers
+    # a minItems rule reads no column, so it covers no change
+    assert report.validity.tiers == ["STRUCTURAL"]
     assert sum(report.search.rejected.values()) > 0
     assert report.findings[0].minimization["complete"] is True
     assert report.findings[0].divergence["candidate_state"]["child"]

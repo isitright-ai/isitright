@@ -1455,11 +1455,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     left, right, difference = rerun.outputs
         fingerprint = shown.fingerprint()
         rows, reproducer = self._world_artifacts(case, shown.state, referenced)
-        shown_validity = p.spec.validate(shown.state)
+        kept = surviving_path(world.path, shown, base)
+        shown_validity = p.spec.validate_world(shown.state, kept)
         validity_record = _validity_record(shown_validity)
         if self.dialect.warehouse:
             validity_record.notes.extend(self._duplicate_notes(shown, reproduces))
-        kept = surviving_path(world.path, shown, base)
         path = [
             MutationRecord(
                 family=m.family,

@@ -5,3 +5,4 @@ properties:
       properties:
         days_to_initial_pathologic_diagnosis:
           minimum: 0
+x-status: proposed

@@ -6,3 +6,4 @@ properties:
   incidents_2016:
     x-unique:
     - - unique_key
+x-status: proposed

@@ -7,6 +7,13 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N3: the domain tier needs a rule over what changed (breaking: far fewer findings are domain-validated)
+
+- **`DOMAIN_VALIDATED` is granted by coverage.** Before, any rules file, even an empty one, gave it to every valid world. Now each field a world sets or removes needs a declared domain rule that reads it, an added row needs one over every field it carries, and a removed row needs one over its table. A finding without the tier names what was uncovered. `--fail-on domain-counterexample` and suite ranking follow; on the research pack that gate no longer trips at all, so use `any-counterexample` there.
+- **No declared rule, no tier.** An empty constraints file, or one with only keywords such as `type`, `minItems` or `minLength`, gives `STRUCTURAL`. In a SQL constraints file `minimum`, `maximum`, `enum`, `const`, `pattern` and `x-unique` cover a column. Rules taken from the schema (including SQL `CHECK`) never give the tier.
+- **Python rules declare what they read.** New `PythonConstraint.reads`. A rule without it is still enforced and covers nothing; this includes SQL validators, the research corpus rules (so research findings are now `STRUCTURAL`) and the shop example's service validator (so most of its generated worlds are).
+- **Proposed rules.** New `status: proposed` on declarative constraints and `x-status: proposed` on a SQL constraints file: enforced, never the tier. The DABench and Spider 2.0 example generators write it, and their constraint files carry it.
+
 ### N4: validate the world that runs (breaking: fewer worlds are domain-validated)
 
 - **Timers are validated.** The state each timing mutation leaves is checked by the scenario's rules, in every order several timers can fire in; a world whose timer can break a rule is rejected at generation. After a timer or interference fires during a run, a problem it introduced marks the run (`invalid_world`): the run is not judged and enters no finding or paired test.

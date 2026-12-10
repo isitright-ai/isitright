@@ -360,8 +360,20 @@ def import_json_schema(model: SqlModel, schema: dict[str, Any]) -> list[Constrai
 
     Reads ``properties.<table>.items.properties.<column>`` with ``minimum``, ``maximum``,
     ``enum`` and ``const``. The whole schema is still checked as a rule that generation cannot
-    read; these constraints only steer value generation and boundary choice.
+    read; these constraints steer value generation and boundary choice, and they are the rules
+    that can give a finding the domain tier. ``x-status: proposed`` at the top of the schema marks
+    all of them proposed (checked, but never a tier).
     """
+    status = schema.get("x-status", "declared")
+    if status not in ("declared", "proposed"):
+        raise ValueError(f"x-status must be 'declared' or 'proposed', not {status!r}")
+    rules = _json_schema_rules(model, schema)
+    if status == "proposed":  # mined or generated rules: checked, never a tier or coverage
+        return [rule.model_copy(update={"status": "proposed"}) for rule in rules]
+    return rules
+
+
+def _json_schema_rules(model: SqlModel, schema: dict[str, Any]) -> list[Constraint]:
     out: list[Constraint] = []
     tables = schema.get("properties", {})
     if not isinstance(tables, dict):

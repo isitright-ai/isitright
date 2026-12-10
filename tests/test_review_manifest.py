@@ -20,6 +20,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).parents[1]
 MANIFEST = ROOT / "tests" / "fixtures" / "review_manifest.json"
@@ -261,6 +262,7 @@ def test_the_spider_generator_writes_the_status_line(tmp_path: Path) -> None:
     subprocess.run([sys.executable, str(script), str(tmp_path)], check=True)
     written = (tmp_path / "constraints" / "t1.yaml").read_text(encoding="utf-8")
     assert written.splitlines()[0] == SPIDER_LINE
+    assert yaml.safe_load(written)["x-status"] == "proposed"
 
 
 def test_the_dabench_generator_writes_the_status_line(tmp_path: Path) -> None:

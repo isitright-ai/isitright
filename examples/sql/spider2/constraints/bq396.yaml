@@ -6,3 +6,4 @@ properties:
   accident_2016:
     x-unique:
     - - consecutive_number
+x-status: proposed

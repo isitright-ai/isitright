@@ -5,7 +5,9 @@ These are the rules a person reading the column documentation would write: count
 negative, a rate is between 0 and 1, a flag is 0 or 1, a categorical column has the values the
 data shows and the question names. Every rule is checked against the original data first; a rule
 the data itself breaks is dropped and printed (the rule was wrong, not the data). The result is
-``tasks/<id>/constraints.yaml`` for every selected question that reads the file.
+``tasks/<id>/constraints.yaml`` for every selected question that reads the file. Each rule is
+written with ``status: proposed``: it rejects the worlds that break it and never makes a finding
+``DOMAIN_VALIDATED``.
 
     python make_constraints.py <dabench data dir>
 """
@@ -151,7 +153,8 @@ def build(frame: pd.DataFrame, file: str) -> tuple[list[dict[str, object]], list
             ok = bool(series.is_unique)
             item = {"kind": "unique", "collection": table, "fields": [field_name(column)]}
         if ok:
-            out.append(item)
+            # mined, not reviewed: checked, but never grants the domain tier
+            out.append({"kind": item.pop("kind"), "status": "proposed", **item})
         else:
             dropped.append(f"{file}: rule {rule} is broken by the original data")
     return out, dropped

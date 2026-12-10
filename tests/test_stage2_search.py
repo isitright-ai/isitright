@@ -27,7 +27,9 @@ def _constraints() -> Path:
     return Path("tests/fixtures/proposals/constraints.yaml")
 
 
-def test_boundary_search_finds_domain_validated_counterexample(tmp_path: Path) -> None:
+def test_boundary_search_finds_a_counterexample_and_names_what_no_rule_covers(
+    tmp_path: Path,
+) -> None:
     database = _logistics_database(tmp_path / "logistics.sqlite")
     arguments = {
         "database": database,
@@ -41,7 +43,11 @@ def test_boundary_search_finds_domain_validated_counterexample(tmp_path: Path) -
 
     assert result.original_state["outputs_match"] is True
     assert result.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
-    assert "DOMAIN_VALIDATED" in result.validity.tiers
+    # the added row carries columns the rules file gives a type and nothing else
+    assert result.validity.tiers == ["STRUCTURAL"]
+    assert result.validity.notes[0].startswith(
+        "shipments.delivered_at, shipments.shipped_at, shipments.tracking_code changed"
+    )
     (finding,) = result.findings
     assert finding.divergence["generator"] == "boundary"
     assert finding.minimization["complete"] is True
@@ -162,7 +168,9 @@ properties:
 
     assert result.original_state["outputs_match"] is True
     assert result.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
-    assert "DOMAIN_VALIDATED" in result.validity.tiers
+    # child.label has only minLength, which is not a rule coverage can read
+    assert result.validity.tiers == ["STRUCTURAL"]
+    assert result.validity.notes[0].startswith("child.label changed")
     (finding,) = result.findings
     assert finding.divergence["generator"] == "boundary"
     state = finding.divergence["candidate_state"]

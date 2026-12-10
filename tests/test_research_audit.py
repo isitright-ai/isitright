@@ -60,7 +60,8 @@ def test_credulous_is_flagged_by_plant_supersede_and_contradict(family, tmp_path
     assert finding.divergence["question"] == task().question
     assert finding.divergence["shown_world_is_minimized"] is True
     assert finding.divergence["reproduces_on_shown_world"] is True  # confirmed on the shown world
-    assert "DOMAIN_VALIDATED" in finding.validity.tiers and finding.validity.status == "VALID"
+    # the corpus rules are check-only functions that declare no fields: they cover no change
+    assert finding.validity.tiers == ["STRUCTURAL"] and finding.validity.status == "VALID"
     assert finding.divergence["subject"]["kind"] == "stand_in"
     assert (
         finding.divergence["subject"]["written_by"]

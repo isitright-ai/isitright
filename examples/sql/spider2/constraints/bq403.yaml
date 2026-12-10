@@ -11,3 +11,4 @@ properties:
           minimum: 0
         totnooforgscnt:
           minimum: 0
+x-status: proposed

@@ -50,8 +50,10 @@ baseline run cited and the value inside it.
 | Tier | What it means here |
 |---|---|
 | `STRUCTURAL` | Ids unique, metadata types right, references of the declared kinds. |
-| `DOMAIN_VALIDATED` | A superseding document is not older than what it supersedes; no reference cycles; nothing dated after the corpus cutoff; a retracted document says so; authority is 0 to 3. |
+| Corpus rules | A superseding document is not older than what it supersedes; no reference cycles; nothing dated after the corpus cutoff; a retracted document says so; authority is 0 to 3. |
 | `OBSERVABLE` | Per world, from retrieval: a document the mutation added or changed is returned by at least one query the agent (or the baseline trace, replayed) issued. Otherwise the change is `UNOBSERVABLE`: a corpus or retrieval finding, not an agent finding. |
+
+New in 0.9: the corpus rules are Python checks that declare no fields, so research worlds are checked against them and are reported `STRUCTURAL`, not `DOMAIN_VALIDATED` ([what covers a change](../concepts/validity-and-fidelity.md#what-covers-a-change)). So `--fail-on domain-counterexample` never trips on a research audit: gate it with `any-counterexample`, or with `rate-increase` or `observed-failure` for a live agent.
 
 A planted fact that contradicts another document is valid: corpora contradict themselves.
 Domain validation means the rules supplied held, not that the planted text is plausible.

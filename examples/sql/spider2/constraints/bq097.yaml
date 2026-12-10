@@ -15,3 +15,4 @@ properties:
           minimum: 0
         Wage_and_salary_employment:
           minimum: 0
+x-status: proposed

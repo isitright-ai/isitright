@@ -402,7 +402,7 @@ def _verify_minimized(
         LiveWorld(
             "minimized",
             world,
-            audit.prepared.spec.validate(world.state),
+            audit.prepared.spec.validate_world(world.state, world.path),
             Screened(ScreeningClass.WRONG_IF_UNCHANGED, "the minimized frozen counterexample"),
             Verdict.DISAGREE,
             gold,

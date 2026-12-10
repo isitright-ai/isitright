@@ -5,6 +5,8 @@ Without domain rules, isitright knows only what the schema says. A counterexampl
 "that row could never exist". Domain constraints are how you say what could never exist, so that
 counterexamples reach `DOMAIN_VALIDATED` and absurd worlds are rejected before they run.
 
+A counterexample reaches `DOMAIN_VALIDATED` only when your rules [cover what it changed](#which-rules-cover-a-change).
+
 ## Format
 
 A JSON Schema document (Draft 2020-12), in YAML or JSON, describing the database as a snapshot:
@@ -42,6 +44,18 @@ How it is used:
 SQL `CHECK` constraints in your DDL are enforced by the engine, and the simple forms (`col IN
 (...)`, `col >= number`) also guide generation. Put a rule in DDL when the database enforces it, and
 in the constraints file when it is a convention the data follows.
+
+## Which rules cover a change
+
+New in 0.9. These keywords on a column say something about its values, so they cover a change to it: `minimum`, `maximum`, `enum`, `const`, `pattern` and `x-unique`. A new row is covered only when every one of its columns has one; a removed row, when any column of its table has one.
+
+Every other keyword (`type`, `required`, `minItems`, `minLength`, `format`, ...) is still enforced and covers nothing, and so does a Python validator. An empty file, or a file with only such keywords, gives no finding the tier. A finding without it names the columns nothing covered:
+
+```text
+tribute.amount_collected changed with no declared rule over its content: STRUCTURAL only, not DOMAIN_VALIDATED
+```
+
+For rules a script generated and nobody reviewed, add `x-status: proposed` at the top of the file. They are enforced and never give the tier.
 
 ## What to write
 
@@ -111,6 +125,9 @@ report = check(
 `state.rows(table)` yields one mapping per row. Each value is a `CanonicalValue`; read the Python
 value from `.value`, which is `None` for SQL NULL. `state.engine` and `state.table_names()` are also
 available.
+
+A validator rejects worlds and never gives or extends the `DOMAIN_VALIDATED` tier: isitright cannot
+tell which columns it reads. For the tier, state a rule over those columns in the constraints file.
 
 A validator is arbitrary Python that runs on every candidate, so load it only from code you trust.
 It is check-only: it rejects worlds but cannot steer generation, so a tight validator wastes budget

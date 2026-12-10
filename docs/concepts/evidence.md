@@ -49,13 +49,14 @@ A counterexample in an absurd world is not worth acting on. `validity` lists the
 passed, from weakest to strongest:
 
 - [`STRUCTURAL`](validity-and-fidelity.md#validity-tiers): the database or service accepts it (keys, types, references hold).
-- `DOMAIN_VALIDATED`: it also obeys every domain rule *you gave isitright*.
+- `DOMAIN_VALIDATED`: it also obeys every domain rule *you gave isitright*, and those rules
+  [cover what was changed](validity-and-fidelity.md#what-covers-a-change).
 - `REACHABLE`, `TASK_CONSISTENT`, `OBSERVABLE`: for agents, the state can arise through the service's
   own operations, the task's story still makes sense, and the agent could see the change through some
   tool.
 
-`DOMAIN_VALIDATED` means "passed the rules provided", not "realistic". A world is only as believable
-as your rules. [Validity and fidelity](validity-and-fidelity.md) has the full table.
+`DOMAIN_VALIDATED` means "passed the rules provided, which cover what changed", not "realistic". A
+world is only as believable as your rules. [Validity and fidelity](validity-and-fidelity.md) has the full table.
 
 ### `execution_fidelity`: where did the outputs come from?
 
@@ -105,8 +106,8 @@ names, for each part, the world that part was built from; a report where they di
 Ask in this order:
 
 1. **Fidelity.** Native, or verified natively? An unverified `EMULATED` finding never fails CI.
-2. **Validity.** `DOMAIN_VALIDATED` means your rules held. `STRUCTURAL` only means the engine accepts
-   it, and a domain expert may still call it absurd.
+2. **Validity.** `DOMAIN_VALIDATED` means your rules held and cover what changed. `STRUCTURAL` only
+   means the engine accepts it, and a domain expert may still call it absurd.
 3. **Oracle.** Is the reference one you trust, and did its own assumptions cover this world?
 4. **Stability** (agents). Counts against the [baseline](live-agents.md#baseline-first). A rate claim names its test and decision.
 5. **Observability** (agents). Could the agent see the change? If not, the finding is about your tool

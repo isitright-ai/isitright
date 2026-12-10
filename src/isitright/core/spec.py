@@ -128,9 +128,12 @@ class WorldSpec:
         """Validity of a mutated world: its state, the states its timers can leave, and its edits.
 
         The states after the timers fire are checked like the state itself. Two things withhold
-        DOMAIN_VALIDATED: a response edit its tool does not declare, and a mutation of a ``json``
-        field that no declared rule reads, since nothing checked what the edit did to the content.
-        A check-only Python rule cannot be inspected, so it does not count as coverage."""
+        DOMAIN_VALIDATED: a response edit its tool does not declare, and a change that no declared
+        rule covers, since nothing checked what the change did to the content. A field set or
+        unset is covered by a rule that reads it; an added row, by rules over every field it
+        carries; a removed row, by a rule over its table's rows. Only declared domain rules cover
+        (not structural or proposed ones), and a check-only Python rule covers what it says it
+        reads (``PythonConstraint.reads``), nothing when it says nothing."""
         validity = self.validate(state)
         if validity.status is not ValidityStatus.VALID:
             return validity
@@ -145,24 +148,51 @@ class WorldSpec:
                 f"response edit(s) the tool's contract does not declare ({names}): STRUCTURAL "
                 "only, not DOMAIN_VALIDATED",
             )
-        covered = {p for rule in self.constraints for p in rule.paths()}
-        uncovered = sorted(
-            {
-                f"{edit.collection}.{edit.path[0]}"
-                for mutation in path
-                for edit in mutation.edits
-                if edit.op in ("set", "unset")
-                and f"{edit.collection}.{edit.path[0]}" not in covered
-                and self._is_json(f"{edit.collection}.{edit.path[0]}")
-            }
-        )
+        uncovered = self.uncovered(path)
         if not uncovered:
             return validity
         return _without_domain(
             validity,
-            f"{', '.join(uncovered)} edited with no declared rule over its content: STRUCTURAL "
+            f"{', '.join(uncovered)} changed with no declared rule over its content: STRUCTURAL "
             "only, not DOMAIN_VALIDATED",
         )
+
+    def uncovered(self, path: Sequence[Mutation]) -> list[str]:
+        """What the path changes that no declared domain rule covers: ``collection.field`` for a
+        field, ``collection rows`` for rows added or removed with no rule over their table."""
+        from isitright.core.mutations import (  # mutations imports this module
+            AddEntity,
+            RemoveEntity,
+            SetField,
+            UnsetField,
+        )
+
+        fields: set[str] = set()
+        tables: set[str] = set()
+        for rule in self.constraints:
+            if rule.is_domain_rule():
+                fields.update(rule.paths())
+                tables.update(rule.collections())
+        for check_only in self.python_constraints:
+            if check_only.is_domain_rule():
+                fields.update(r for r in check_only.reads if "." in r)
+                tables.update(r.split(".", 1)[0] for r in check_only.reads)
+        out: set[str] = set()
+        for mutation in path:
+            for edit in mutation.edits:
+                if isinstance(edit, SetField | UnsetField):
+                    name = f"{edit.collection}.{edit.path[0]}"
+                    if name not in fields:
+                        out.add(name)
+                elif isinstance(edit, AddEntity):
+                    out.update(
+                        f"{edit.collection}.{name}"
+                        for name in edit.entity
+                        if f"{edit.collection}.{name}" not in fields
+                    )
+                elif isinstance(edit, RemoveEntity) and edit.collection not in tables:
+                    out.add(f"{edit.collection} rows")
+        return sorted(out)
 
     def permits(self, edit: ResponseEdit) -> bool:
         """Whether the contract of the edited tool declares this fault, by operation and field."""
@@ -233,12 +263,6 @@ class WorldSpec:
                     seen.add(key)
                     stack.append((after, rest))
         return None
-
-    def _is_json(self, path: str) -> bool:
-        try:
-            return self.schema.resolve(path)[1].type == "json"
-        except ModelError:
-            return False
 
     def unsupported_patterns(self) -> list[str]:
         """Patterns that checking handles but generation cannot honor, with the reason."""

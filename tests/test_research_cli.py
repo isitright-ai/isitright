@@ -69,9 +69,21 @@ def test_fail_on_gives_a_distinct_exit_code(tmp_path: Path) -> None:
         "--depth",
         "1",
         "--fail-on",
-        "domain-counterexample",
+        "any-counterexample",
     )
     assert result.exit_code == 3
+    # no corpus rule reads what these worlds change, so no research finding is domain-validated
+    # and the domain gate does not trip on the same counterexamples
+    domain = invoke(
+        *base_args(tmp_path / "c"),
+        "--stand-in",
+        "credulous",
+        "--depth",
+        "1",
+        "--fail-on",
+        "domain-counterexample",
+    )
+    assert domain.exit_code == 0
     careful = invoke(
         *base_args(tmp_path / "b"),
         "--stand-in",

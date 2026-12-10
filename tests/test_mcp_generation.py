@@ -77,6 +77,30 @@ def test_a_hint_that_does_not_resolve_is_an_error_at_load(shop: McpScenario) -> 
         )
 
 
+# What the two declared shop rules read; "<collection> rows" stands for removing a row.
+SHOP_COVERED = {
+    "orders.total",
+    "orders.created_at",
+    "payments.amount",
+    "payments.order_id",
+    "orders rows",
+    "payments rows",
+}
+
+
+def _changed(world: GeneratedWorld) -> set[str]:
+    out: set[str] = set()
+    for mutation in world.world.path:
+        for e in mutation.edits:
+            if e.op in ("set", "unset"):
+                out.add(f"{e.collection}.{e.path[0]}")
+            elif e.op == "add":
+                out.update(f"{e.collection}.{name}" for name in e.entity)
+            elif e.op == "remove":
+                out.add(f"{e.collection} rows")
+    return out
+
+
 def test_generated_worlds_are_valid_and_carry_the_hints_that_led_to_them(
     shop: McpScenario, level_one: list[GeneratedWorld]
 ) -> None:
@@ -84,13 +108,14 @@ def test_generated_worlds_are_valid_and_carry_the_hints_that_led_to_them(
     for world in level_one:
         assert shop.spec.validate(world.world.state).status is ValidityStatus.VALID
         assert "STRUCTURAL" in world.tiers
-        # A JSON edit has no rule over the content in the shop, and no shop tool declares a
-        # response fault: both are STRUCTURAL only and say so; every other generated world keeps
-        # the tier.
-        if "json_edit" in world.families or world.world.response_edits:
-            assert "DOMAIN_VALIDATED" not in world.tiers and world.notes
-        else:
+        # No shop tool declares a response fault, and the shop's declared rules read only the
+        # payments and an order's total and creation date: a world keeps the tier when it changes
+        # nothing else, and otherwise is STRUCTURAL only and says so.
+        if not world.world.response_edits and _changed(world) <= SHOP_COVERED:
             assert "DOMAIN_VALIDATED" in world.tiers
+        else:
+            assert "DOMAIN_VALIDATED" not in world.tiers and world.notes
+    assert any("DOMAIN_VALIDATED" in w.tiers for w in level_one)
     hinted = [w for w in level_one if w.group == "hinted"]
     assert hinted and all(m.hints for w in hinted for m in w.world.path[:1])
     # Collection sizes at the schema's page size, a status next to the gate, ties on the ordering.
