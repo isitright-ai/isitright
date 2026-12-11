@@ -1340,3 +1340,117 @@ def test_the_final_check_counts_removed_rows_whatever_the_minimizer_did(
     assert _rows_of_u(finding) == 0
     assert finding.validity.tiers == ["STRUCTURAL"]
     assert any("u rows" in note for note in finding.validity.notes)
+
+
+# -- a smaller path must not be weaker evidence -------------------------------------------------
+
+
+@pytest.mark.parametrize("conditional", [True, False], ids=["conditional", "unconditional"])
+def test_an_agents_minimal_world_that_would_lose_the_tier_is_not_adopted(
+    conditional: bool,
+) -> None:
+    """A rule looks at the order status only where the customer's address was changed too. A
+    minimal path that drops the address change leaves the status change unexamined."""
+    from isitright.core.minimize import LOST_TIER, NoisyMinimization, NoisyStatus
+    from isitright.core.oracles import Outcome
+    from isitright.core.sequential import SprtConfig
+    from isitright.core.stochastic import RunOutcome
+    from isitright.packs.mcp import audit as mcp_audit
+    from isitright.packs.mcp.model import load_scenario
+    from isitright.packs.mcp.oracle import reference_outcome
+
+    shop = load_scenario(f"{ROOT / 'examples' / 'agents' / 'shop' / 'scenario.py'}:SCENARIO")
+
+    def address_changed(order: Any, state: State) -> bool:
+        customer = state.get(("customers", "c1"))
+        return customer is not None and customer["email"] == "new@example.com"
+
+    rule = PythonConstraint(
+        "p",
+        _nothing,
+        reads=("orders.status", "customers.email"),
+        reads_when={"orders.status": address_changed} if conditional else {},
+    )
+    spec = dataclasses.replace(shop.spec, constraints=[], python_constraints=[rule])
+    shop = dataclasses.replace(shop, spec=spec)
+    status = _mutation(SetField(collection="orders", key="o3", path=["status"], value="shipped"))
+    address = _mutation(
+        SetField(collection="customers", key="c1", path=["email"], value="new@example.com")
+    )
+    world = World(shop.base).apply(status).apply(address)
+    assert DOMAIN in spec.validate_world(world.state, world.path).tiers
+    rw = mcp_audit.RunWorld(
+        "w",
+        world,
+        "d",
+        reference_outcome(shop, world),
+        mcp_audit.ValidityRecord(status="VALID", tiers=["STRUCTURAL", "DOMAIN_VALIDATED"]),
+    )
+    result = mcp_audit.WorldResult(rw)
+    result.minimization = NoisyMinimization((status,), True, NoisyStatus.MINIMIZED, 1, (), {}, "")
+    ran: list[Any] = []
+
+    class Runner:
+        def run_repeated(self, target: Any, *args: Any, **kwargs: Any) -> None:
+            ran.append(target)
+            target.result.outcomes.append(RunOutcome(Outcome.NOT_MET))
+
+    base = mcp_audit.RunTarget(rw, mcp_audit.WorldResult(rw))
+    mcp_audit._confirm_minimal(
+        shop,
+        rw,
+        result,
+        Runner(),  # type: ignore[arg-type]
+        base,
+        base,
+        SprtConfig(min_pairs=1, max_pairs=1),
+        1,
+        False,
+        [],
+    )
+    if conditional:
+        assert result.adopted is None and not ran  # no run is spent on it
+        assert result.not_adopted is not None and result.not_adopted["reason"] == LOST_TIER
+    else:
+        assert result.adopted is not None, result.not_adopted
+
+
+def test_a_research_minimum_that_drops_the_retraction_is_not_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The retraction flag is what makes a rule look at the rewritten text."""
+    from isitright.core.minimize import LOST_TIER
+    from isitright.packs.research.audit import ResearchAudit
+    from tests.research_fixtures import run_stand_in
+
+    def without_the_flag(self: Any, world: World, *args: Any, **kwargs: Any) -> Any:
+        if [m.family for m in world.path] != ["retract"]:
+            return world, {"minimized": False}
+        (retract,) = world.path
+        rest = [e for e in retract.edits if e.path != ["retracted"]]
+        smaller = self.base.apply(retract.model_copy(update={"edits": rest}))
+        return smaller, {"minimized": True, "mode": "a world chosen by the test"}
+
+    monkeypatch.setattr(ResearchAudit, "_minimize", without_the_flag)
+    _, case = run_stand_in("credulous", depth=1, minimized_findings=5)
+    retraction = next(
+        f for f in case.findings if [m.family for m in f.mutation_path] == ["retract"]
+    )
+    assert "DOMAIN_VALIDATED" in retraction.validity.tiers
+    assert retraction.divergence["shown_world_is_minimized"] is False
+    assert retraction.minimization["adopted"] is False
+    assert retraction.minimization["not_adopted"]["reason"] == LOST_TIER
+
+
+def test_both_minimization_counts_are_of_the_whole_world() -> None:
+    """With rows of an unread table kept, counting only the read ones before and all of them
+    after would report more rows after minimizing than before."""
+    state = _rows(unruled=20, ruled=3)
+    result = minimize_world(
+        _spec(Range(path="t.a", min=0)),
+        World(state),
+        state,
+        _needs_the_first_row,
+        referenced=["t"],
+    )
+    assert (result.atoms_before, result.atoms_after) == (23, 21)

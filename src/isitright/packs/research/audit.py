@@ -36,7 +36,7 @@ from isitright.core.evidence import (
     summarize_validity,
 )
 from isitright.core.hints import Hint, Hints
-from isitright.core.minimize import minimize_path_noisy, minimize_world
+from isitright.core.minimize import LOST_TIER, minimize_path_noisy, minimize_world
 from isitright.core.mutations import Candidate, Mutation, Mutator, World
 from isitright.core.oracles import Outcome, Role, controls_status
 from isitright.core.replay import ReplayArtifact
@@ -758,10 +758,16 @@ class ResearchAudit:
         if final.fingerprint() != world.fingerprint():
             still = surviving_path(final.path, final, self.state)
             tested = WorldResult(final, self.spec.validate_shown(self.state, final.state, still))
-            self._confirm(subject, _Placed(final, tested), k_runs)
+            # a dropped mutation can be what made a rule examine another one's change
+            domain = ValidityTier.DOMAIN_VALIDATED
+            lost_tier = domain in original.validity.tiers and domain not in tested.validity.tiers
+            if not lost_tier:
+                self._confirm(subject, _Placed(final, tested), k_runs)
             failures = sum(is_bad(o) for o in tested.outcomes)
             reason = None
-            if not tested.runs:
+            if lost_tier:
+                reason = LOST_TIER
+            elif not tested.runs:
                 reason = "the run budget was spent before the minimized world was run"
             elif failures == 0:
                 reason = "no run of the minimized world failed"

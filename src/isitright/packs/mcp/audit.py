@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from isitright import __version__
-from isitright.core.constraints import ValidityStatus
+from isitright.core.constraints import ValidityStatus, ValidityTier
 from isitright.core.evidence import (
     CASE_VALIDITY_ALL_WORLDS,
     AuditReport,
@@ -43,7 +43,7 @@ from isitright.core.evidence import (
     summarize_validity,
     totals_of,
 )
-from isitright.core.minimize import NoisyMinimization, minimize_path_noisy
+from isitright.core.minimize import LOST_TIER, NoisyMinimization, minimize_path_noisy
 from isitright.core.mutations import World
 from isitright.core.oracles import Judgement, Outcome, Role, controls_status
 from isitright.core.paths import contained_path, replay_placeholder
@@ -716,6 +716,11 @@ def _confirm_minimal(
         result.not_adopted = {"reason": "the minimal path gives a world that is not valid"}
         return
     minimal = annotate(scenario, world, validity, f"{rw.id}.minimal", "minimal", len(world.path))
+    domain = ValidityTier.DOMAIN_VALIDATED.value
+    if domain in rw.validity.tiers and domain not in minimal.tiers:
+        # a dropped mutation can be what made a rule examine another one's change
+        result.not_adopted = {"reason": LOST_TIER, "world": world.fingerprint()}
+        return
     if minimal.role is Role.UNJUDGEABLE:
         result.not_adopted = {
             "reason": f"the oracle cannot judge the minimal world: {minimal.role_basis}"

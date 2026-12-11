@@ -69,10 +69,15 @@ def ddmin(
     return Reduction(kept, attempts, not exhausted)
 
 
+LOST_TIER = "the minimal world is not DOMAIN_VALIDATED, and the world found is"
+"""Why a live finding stays on the searched world rather than a smaller, weaker one."""
+
+
 @dataclass(frozen=True)
 class MinimizeResult:
     world: World
     atoms_before: int
+    """Atoms of the whole world found; ``atoms_after`` counts the whole minimized one."""
     atoms_after: int
     attempts: int
     complete: bool
@@ -154,9 +159,7 @@ def minimize_world(
 
     state = world.state
     names = None if referenced is None else set(referenced)
-    atoms_before = (
-        state.size() if names is None else sum(1 for atom in state.atoms() if atom[0] in names)
-    )
+    atoms_before = state.size()  # the whole world, as ``atoms_after`` counts it
     complete = True
     if names is not None:
         drop = [a for a in state.atoms() if a[0] not in names and a[0] not in fixed]
