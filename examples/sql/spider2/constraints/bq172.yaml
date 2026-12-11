@@ -15,3 +15,4 @@ properties:
           minimum: 0
         total_day_supply_ge65:
           minimum: 0
+x-status: proposed

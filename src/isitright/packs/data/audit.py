@@ -564,11 +564,11 @@ class DataAudit:
                     "the disagreement did not reproduce when the world it was found on was rerun"
                 )
         is_minimized = shown is minimized.world
-        final_validity = p.spec.validate_world(shown.state, world.path)
+        kept = surviving_path(world.path, shown, p.base)
+        final_validity = p.spec.validate_shown(p.base, shown.state, kept)
         artifact = self.replay_artifact(program, case_id, shown, detail)
         self.artifacts[f"{case_id}:{number}"] = artifact
         fingerprint = shown.fingerprint()
-        kept = surviving_path(world.path, shown, p.base)
         world_diff = diff_states(p.base, shown.state)
         return Finding(
             finding_id=f"{case_id}:{number}",
@@ -608,6 +608,7 @@ class DataAudit:
                 if is_minimized
                 else changed_atoms(shown.state, p.base),
                 "shown": "minimized" if is_minimized else "unminimized",
+                **({"kept_domain_tier": True} if minimized.kept_domain_tier else {}),
                 **searched_path_record(world.path, kept),
             },
             world_fingerprint=fingerprint,

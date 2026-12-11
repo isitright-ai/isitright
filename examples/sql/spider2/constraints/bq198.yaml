@@ -9,3 +9,4 @@ properties:
           minimum: 0
         wins:
           minimum: 0
+x-status: proposed

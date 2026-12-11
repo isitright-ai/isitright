@@ -67,7 +67,7 @@ evidence this is:
 | Field | Value | Meaning |
 |---|---|---|
 | Divergence status | [`COUNTEREXAMPLE_FOUND`](../concepts/evidence.md#divergence_status) | The queries disagree on a tested world |
-| Validity | `STRUCTURAL, DOMAIN_VALIDATED` | Keys and types hold, and so does every rule in `constraints.yaml` |
+| Validity | `STRUCTURAL, DOMAIN_VALIDATED` | Keys and types hold, so does every rule in `constraints.yaml`, and its rules [cover what changed](../sql/domain-constraints.md#which-rules-cover-a-change) |
 | [Execution fidelity](../concepts/validity-and-fidelity.md#execution-fidelity) | `NATIVE_ISOLATED` | Run in a real SQLite, on an in-memory copy |
 | Review classification | `UNDETERMINED` | isitright does not say which query is wrong |
 

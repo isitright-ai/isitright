@@ -45,9 +45,10 @@ These come from how audits fail. Follow them and a draft is a head start, not a 
 3. **Mark drafts.** Start each drafted file with a comment such as
    `# Proposed fixture: pending owner review`, and remove it only when you have reviewed it.
 4. **Proposed is not declared.** Hints from `agents hints` carry a `proposed` status. They prioritize
-   the search and never grant a [validity tier](../concepts/validity-and-fidelity.md#validity-tiers). SQL constraints have **no** such status: a rule
-   in your constraints file is enforced, and `DOMAIN_VALIDATED` then means "your rules held". A
-   drafted rule that is wrong either hides real counterexamples or invents false ones.
+   the search and never grant a [validity tier](../concepts/validity-and-fidelity.md#validity-tiers). Constraints take the same status: mark
+   drafted ones `proposed` (`x-status: proposed` at the top of a SQL constraints file, `status: proposed`
+   on a rule elsewhere) until you have reviewed them. A proposed rule is enforced and never gives
+   `DOMAIN_VALIDATED`. A drafted rule that is wrong either hides real counterexamples or invents false ones.
 5. **Run it.** A draft that does not load, or that a scripted careful agent fails, is wrong. See
    [calibrate](../agents/write-a-scenario.md#calibrate-before-you-spend-money).
 6. **Keep secrets and data out of prompts.** Paste schemas, tool definitions, task text and

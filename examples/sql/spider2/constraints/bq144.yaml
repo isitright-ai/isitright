@@ -5,3 +5,4 @@ properties:
       properties:
         num_ot:
           minimum: 0
+x-status: proposed

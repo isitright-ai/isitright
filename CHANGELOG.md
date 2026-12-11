@@ -7,6 +7,19 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N3: the domain tier needs a rule over what changed (breaking: far fewer findings are domain-validated)
+
+- **`DOMAIN_VALIDATED` is granted by coverage.** Before, any rules file, even an empty one, gave it to every valid world. Now each field a world sets or removes needs a declared domain rule that reads it, an added row needs one over every field it carries, and a removed row needs one over its table. A finding without the tier names what was uncovered. `--fail-on domain-counterexample` and suite ranking follow.
+- **The domain gate says when it has nothing to act on.** `--fail-on domain-counterexample` prints a warning when it ignored counterexamples because none is domain-validated, or no assessed world is, and suggests `any-counterexample`. Exit codes are unchanged. Most research findings are not domain-validated.
+- **No declared rule, no tier.** An empty constraints file, or one with only keywords such as `type`, `minItems` or `minLength`, gives `STRUCTURAL`. In a SQL constraints file `minimum`, `maximum`, `enum`, `const`, `pattern`, `x-unique`, `minLength`, `maxLength`, `exclusiveMinimum`, `exclusiveMaximum` and `multipleOf` cover a column; `minItems` and `maxItems` cover which rows a table holds. Rules taken from the schema (including SQL `CHECK`) never give the tier.
+- **Python rules declare what they read.** New `PythonConstraint.reads`, and a `reads` attribute on a SQL validator; an unknown name is an error. A rule without it is still enforced and covers nothing. The research corpus rules and the shop example's service validator declare theirs.
+- **What minimization did counts, and it keeps the tier.** Coverage is asked of everything that differs in the shown world, including rows minimization removed. A domain-validated counterexample is only reduced in ways that keep it so, so its reproducer can be larger (`minimization.kept_domain_tier`); rules for unrelated tables are not needed. The SQL finding for a mismatch on the original data now reports what minimization removed in `world_diff`. A live agent's minimal path that would lose the tier is not adopted. `rows_before` and `rows_after` both count the whole world; before, `rows_before` left out tables the queries do not read.
+- **Conditional rules.** New `PythonConstraint.reads_when`: a rule that examines a field only on some entities covers it only there. A rewritten research document is covered only if it is retracted or compared with a copy.
+- **Parameters and embedded entities.** A changed parameter needs a rule that reads it. Embedded fields are covered by their full path.
+- **Exempt bookkeeping fields.** New `WorldSpec.coverage_exempt`, empty by default, for fields that are not domain content. The research pack exempts `documents.provenance`, the SQL pack the synthetic row key of a table with no primary key.
+- The baseline world of an agents audit is domain-validated only when the scenario declares a domain rule; before, it always said so. A `pattern` on a numeric column no longer becomes a rule.
+- **Proposed rules.** New `status: proposed` on declarative constraints and `x-status: proposed` on a SQL constraints file: enforced, never the tier. The DABench and Spider 2.0 example generators write it, and their constraint files carry it.
+
 ### N4: validate the world that runs (breaking: fewer worlds are domain-validated)
 
 - **Timers are validated.** The state each timing mutation leaves is checked by the scenario's rules, in every order several timers can fire in; a world whose timer can break a rule is rejected at generation. After a timer or interference fires during a run, a problem it introduced marks the run (`invalid_world`): the run is not judged and enters no finding or paired test.

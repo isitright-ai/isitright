@@ -9,3 +9,4 @@ properties:
           minimum: 0
     x-unique:
     - - unique_report_id
+x-status: proposed

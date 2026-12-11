@@ -72,7 +72,10 @@ def test_a_careless_agent_violates_the_invariant_in_the_trap_world(
     # The careless agent also cancels in the original world, so no pair is discordant: an observed
     # failure, not a decided rate increase.
     assert case.divergence_status is DivergenceStatus.OBSERVED_FAILURE
-    assert "DOMAIN_VALIDATED" in case.validity.tiers
+    # the booking scenario declares no domain rule, so its baseline has no domain tier and the
+    # case, which claims what all its worlds share, has none; the hand-written worlds keep theirs
+    assert case.validity.tiers == ["STRUCTURAL"]
+    assert any("DOMAIN_VALIDATED" in f.validity.tiers for f in case.findings)
     assert case.execution_fidelity.found_on == "SIMULATED"
     violated = {w.id: w.counts["violated"] for w in case.worlds}
     # Counted independently from the run records. (The fresh baseline runs made for pairs are

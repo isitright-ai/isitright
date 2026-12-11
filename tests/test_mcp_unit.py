@@ -485,7 +485,7 @@ def test_clean_runs_with_working_controls(booking: McpScenario) -> None:
     case = _report(booking, _results(booking, {"*": MET}))
     assert case.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
     assert case.controls is not None and case.controls.status == "DISCRIMINATING"
-    assert "DOMAIN_VALIDATED" in case.validity.tiers
+    assert case.validity.tiers == ["STRUCTURAL"]  # no declared rule: the baseline has no tier
     assert case.headline.startswith("No invariant violation")
     assert "control worlds behaved as expected" in case.headline
     assert case.attribution_status.value == "UNDETERMINED"

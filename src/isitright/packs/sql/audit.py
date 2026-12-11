@@ -25,6 +25,7 @@ from isitright.core.constraints import (
     Validity,
     ValidityStatus,
 )
+from isitright.core.entities import ModelError
 from isitright.core.evidence import (
     AuditReport,
     CaseReport,
@@ -42,7 +43,7 @@ from isitright.core.evidence import (
 )
 from isitright.core.families import default_mutators
 from isitright.core.hints import Hints
-from isitright.core.minimize import changed_atoms, minimize_world
+from isitright.core.minimize import changed_atoms, keeping_tier, minimize_world
 from isitright.core.mutations import Candidate, World
 from isitright.core.search import Evaluation, SearchResult, Verdict, search
 from isitright.core.shown import (
@@ -84,6 +85,7 @@ from isitright.packs.sql.mapping import (
     generate_base_state,
     import_json_schema,
     import_sql_checks,
+    json_schema_reads,
     to_database_state,
     to_state,
 )
@@ -457,9 +459,17 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             python_rules.append(_json_schema_rule(model, domain_schema))
         if validator is not None:
             python_rules.append(_validator_rule(model, validator, engine))
-        spec = WorldSpec(
-            id="sql", schema=model.schema, constraints=constraints, python_constraints=python_rules
-        )
+        try:
+            spec = WorldSpec(
+                id="sql",
+                schema=model.schema,
+                constraints=constraints,
+                python_constraints=python_rules,
+                # the row key isitright adds to a table with no key of its own
+                coverage_exempt=tuple(f"{t}.{ROW_KEY}" for t in sorted(model.synthetic_keys)),
+            )
+        except ModelError as error:  # a validator that reads a column the database lacks
+            raise SqlInputError(str(error)) from error
         base_data: DatabaseState | None = data
         if self.dialect.warehouse:
             base_data = warehouse_base_state(
@@ -1394,7 +1404,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         trees = nested_trees(p.model.db) if self.dialect.warehouse else {}
         if trees:
             final_world, nested_before, nested_after = shrink_nested(
-                p.spec, minimized.world, trees, reproduces
+                p.spec,
+                minimized.world,
+                trees,
+                # shrinking a nested value must not cost the tier either
+                keeping_tier(p.spec, world, base, reproduces),
             )
         shown = final_world
         why_unminimized: str | None = None
@@ -1455,11 +1469,14 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     left, right, difference = rerun.outputs
         fingerprint = shown.fingerprint()
         rows, reproducer = self._world_artifacts(case, shown.state, referenced)
-        shown_validity = p.spec.validate(shown.state)
+        kept = surviving_path(world.path, shown, base)
+        # a finding on the original data is minimized from that data: what was removed counts
+        shown_validity = p.spec.validate_shown(
+            base if base is not None else p.original, shown.state, kept
+        )
         validity_record = _validity_record(shown_validity)
         if self.dialect.warehouse:
             validity_record.notes.extend(self._duplicate_notes(shown, reproduces))
-        kept = surviving_path(world.path, shown, base)
         path = [
             MutationRecord(
                 family=m.family,
@@ -1470,7 +1487,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             )
             for m in kept
         ]
-        world_diff = diff_states(base, shown.state) if base is not None else {}
+        # on the original data the difference is what minimization took out of it
+        world_diff = diff_states(base if base is not None else p.original, shown.state)
         minimized_world: dict[str, Any] = {}
         if attached is not None:
             attached_rows, attached_script = self._world_artifacts(
@@ -1524,6 +1542,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 else changed_atoms(shown.state, base),
                 "shown": "minimized" if is_minimized else "unminimized",
                 **({"reason": why_unminimized} if why_unminimized else {}),
+                **({"kept_domain_tier": True} if minimized.kept_domain_tier else {}),
                 **searched_path_record(world.path, kept),
                 **(
                     {"nested_elements_before": nested_before, "nested_elements_after": nested_after}
@@ -1899,7 +1918,11 @@ def _json_schema_rule(model: SqlModel, schema: dict[str, Any]) -> PythonConstrai
             for e in domain_errors(snapshot, schema)[:1]
         ]
 
-    return PythonConstraint(f"json-schema:{schema.get('$id', 'anonymous')}", check)
+    return PythonConstraint(
+        f"json-schema:{schema.get('$id', 'anonymous')}",
+        check,
+        reads=json_schema_reads(model, schema),
+    )
 
 
 def _validator_rule(
@@ -1913,7 +1936,10 @@ def _validator_rule(
             return [result.findings[0].message if result.findings else "validator rejected state"]
         return []
 
-    return PythonConstraint(f"validator:{validator.name}", check)
+    reads = getattr(validator, "reads", ())
+    if not isinstance(reads, tuple | list) or not all(isinstance(n, str) for n in reads):
+        raise SqlInputError("a validator's reads must be a tuple of names")
+    return PythonConstraint(f"validator:{validator.name}", check, reads=tuple(reads))
 
 
 def _readable_file(path: str | PathLike[str], label: str) -> Path:

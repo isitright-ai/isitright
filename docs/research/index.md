@@ -53,6 +53,8 @@ baseline run cited and the value inside it.
 | `DOMAIN_VALIDATED` | A superseding document is not older than what it supersedes; no reference cycles; nothing dated after the corpus cutoff; a retracted document says so; authority is 0 to 3. |
 | `OBSERVABLE` | Per world, from retrieval: a document the mutation added or changed is returned by at least one query the agent (or the baseline trace, replayed) issued. Otherwise the change is `UNOBSERVABLE`: a corpus or retrieval finding, not an agent finding. |
 
+New in 0.9: a world is `DOMAIN_VALIDATED` only when these rules [cover what it changed](../concepts/validity-and-fidelity.md#what-covers-a-change). They read `id`, `date`, `supersedes`, `duplicate_of`, `retracted`, `text` and `authority`, and the cutoff (`text` only in a retracted document or one compared with a copy, so rewriting any other document is not covered); `provenance`, the auditor's own note, is [exempt](../concepts/validity-and-fidelity.md#exempt-bookkeeping-fields); none reads `title` or `source`. Removed and retracted documents are covered; a planted, superseding or contradicting document brings a title and source no rule reads, so its world is `STRUCTURAL`. So `--fail-on domain-counterexample` ignores most research findings (it prints a warning when it ignores all of them): gate with `any-counterexample`, or with `rate-increase` or `observed-failure` for a live agent.
+
 A planted fact that contradicts another document is valid: corpora contradict themselves.
 Domain validation means the rules supplied held, not that the planted text is plausible.
 

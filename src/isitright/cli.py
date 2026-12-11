@@ -18,6 +18,7 @@ from isitright.core.evidence import (
     EvidenceGrade,
     FailOn,
     describe_graded_findings,
+    domain_gate_warning,
     policy_triggered,
 )
 from isitright.core.paths import UnsafePathError
@@ -467,6 +468,8 @@ def check_command(
         _print_case_summary(result, output_dir)
     for path in written:
         typer.echo(f"Wrote {path}")
+    if warning := domain_gate_warning([result], fail_on):
+        typer.echo(warning, err=True)
     if result.divergence_status is DivergenceStatus.INCONCLUSIVE and engine is not Engine.SQLITE:
         raise typer.Exit(EXIT_INTERNAL_ERROR)
     if policy_triggered(result, fail_on):
@@ -675,6 +678,8 @@ def suite_command(
     )
     if engine is Engine.DUCKDB:
         typer.echo("DuckDB is an approximation; findings have not been checked on PostgreSQL.")
+    if warning := domain_gate_warning(result.cases, fail_on):
+        typer.echo(warning, err=True)
     if any(policy_triggered(case, fail_on) for case in result.cases):
         raise typer.Exit(EXIT_POLICY_TRIGGERED)
 

@@ -39,3 +39,4 @@ properties:
           minimum: 0
         count_visib:
           minimum: 0
+x-status: proposed

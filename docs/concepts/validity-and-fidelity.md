@@ -40,13 +40,52 @@ it passed. A candidate passes the tiers that apply to it, and the report lists t
 | Tier | Meaning | Example |
 |---|---|---|
 | `STRUCTURAL` | Keys, types, references and engine constraints hold | A foreign key points to an existing row |
-| `DOMAIN_VALIDATED` | Every domain rule you provided holds, and no reply was edited in a way its tool does not declare | `income >= 0`; payments sum to the order total |
+| `DOMAIN_VALIDATED` | Every domain rule you provided holds, [a declared rule covers everything the world changed](#what-covers-a-change), and no reply was edited in a way its tool does not declare | `income >= 0`; payments sum to the order total |
 | `REACHABLE` | The state can arise through the service's own operations | Built by the `prior_operation` family |
 | `TASK_CONSISTENT` | The task's story still makes sense in this world | The customer named in the task exists, unless the [mutation](worlds-and-mutations.md#mutations) tests exactly that |
 | `OBSERVABLE` | The agent can see the change through some read tool | A refund that no tool exposes is unobservable |
 | `SIMULATOR_CONSISTENT` | A simulated user's knowledge matches the world | Reserved; there is no simulated user yet |
 
 Other values are `INVALID` (rejected before execution), `INDETERMINATE` and `NOT_ASSESSED`.
+
+### What covers a change
+
+New in 0.9. Holding every rule is not enough: a rule about one column says nothing about a change to another. A world is `DOMAIN_VALIDATED` only when a declared domain rule covers each thing its mutations changed:
+
+| The world | Is covered when |
+|---|---|
+| sets or removes a field | a declared rule reads that field |
+| adds a row | declared rules read every field the new row carries |
+| removes a row | a declared rule is about that table: it reads one of its fields, or bounds its rows (`RowCount`, `minItems`) |
+| changes a parameter | a declared rule reads it (`@name`) |
+| changes nothing (the original data) | there is at least one declared domain rule |
+
+Fields of embedded entities count by their full path: a rule on `customers.payment_methods.type` covers that field and not `customers.payment_methods.label`. What is inside a `json` value is not told apart: a rule over the field covers any edit of it.
+
+Replacing all of a record's embedded entities, or one of them, counts every field they declare, since what they held before may be gone.
+
+What counts as changed is everything that differs in the world shown, including what [minimization](minimization-and-replay.md) did: a value it shrank, and every row it removed. For that reason minimization does not remove what would cost a finding the tier: you only need rules for what the eval is about, not for every table in the database.
+
+### Exempt bookkeeping fields
+
+Some fields are not domain content: a note of what a mutation did that no tool shows, or a row key isitright made up for a table that has none. A rule for them would check nothing, so a world spec may list them in `coverage_exempt`:
+
+```python
+WorldSpec(..., coverage_exempt=("documents.provenance",))
+```
+
+The list is empty unless you write one, and each name must be a field of the schema. Use it only for bookkeeping. A field that could change what the subject does, such as a document's title or source, is domain content: give it a rule, or let the world be `STRUCTURAL`. An exemption gives no tier by itself and does not cover removing a row. The research pack exempts `documents.provenance`, and the SQL pack the synthetic row key of a table without a primary key.
+
+Removal is covered at the level of the table. A range on a price says nothing about whether the row may disappear, so a `DOMAIN_VALIDATED` world with a row removed is not proof that the removal is plausible.
+
+What counts as a declared domain rule:
+
+- A declarative rule (`Range`, `OneOf`, `Aggregate` and the others) at the domain tier. In a SQL constraints file these come from [some keywords only](../sql/domain-constraints.md#which-rules-cover-a-change).
+- A Python check-only rule, only for what it says it reads: `PythonConstraint(..., reads=("orders.total", "payments.amount"))`. A name is `collection.field`, `collection` (which rows it holds) or `@parameter`; a name the world does not have is an error. isitright cannot look inside a function, so a rule with no `reads` is enforced and covers nothing. A rule that looks at a field only on some entities says so with `reads_when`, a function of the entity and the world that returns whether the rule examines it there (for a field of a top-level collection only): `reads_when={"documents.text": lambda doc, state: bool(doc.get("retracted"))}`. A change anywhere else is not covered by that rule. The research pack uses it for document text, which its rules look at only in a retracted document or in one compared with a copy.
+
+These do not count: rules from the schema itself (keys, types, SQL `CHECK`), and rules marked `proposed` (`status: proposed` on a rule, `x-status: proposed` on a SQL constraints file), such as rules a script mined. Both are still enforced.
+
+A world that holds every rule but changes something uncovered is `STRUCTURAL`, and its validity notes name what was uncovered, for example `tribute.amount_collected changed with no declared rule over its content`. An [agents](../agents/write-a-scenario.md) hand-written world is the exception: it takes the tier from its own `validate` function.
 
 ### Timers, response edits and the world that runs
 
@@ -60,8 +99,8 @@ New in 0.9. The tiers describe the world as it runs, not only the state it start
 - **Minimization.** Every subset that minimization tries is validated first. One that is not valid is not run.
 - **Case tiers.** The tiers of an agents case are what all of its searched worlds share. They are not the strength of the best finding: read each finding's validity, and `validity_summary`. A research case's tiers are its first finding's.
 
-`DOMAIN_VALIDATED` means "passed the rules you provided", not "plausible in the real world". The
-quality of this tier is the quality of your rules. With no [domain rules](../sql/domain-constraints.md) a SQL counterexample is
+`DOMAIN_VALIDATED` means "passed the rules you provided, and they cover what changed", not
+"plausible in the real world". The quality of this tier is the quality of your rules. With no [domain rules](../sql/domain-constraints.md) a SQL counterexample is
 `STRUCTURAL` only, and the report says so. See [Domain constraints](../sql/domain-constraints.md).
 
 !!! note "Unobservable changes"

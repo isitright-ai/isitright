@@ -19,6 +19,7 @@ from isitright.core.evidence import (
     EvidenceGrade,
     LiveFailOn,
     describe_graded_findings,
+    domain_gate_warning,
     policy_triggered,
 )
 from isitright.core.paths import UnsafePathError, contained_path
@@ -231,6 +232,8 @@ def check_command(
         typer.echo(support_line)
     for path in written:
         typer.echo(f"Wrote {path}")
+    if warning := domain_gate_warning([case], fail_on):
+        typer.echo(warning, err=True)
     if policy_triggered(case, fail_on):
         raise typer.Exit(EXIT_POLICY_TRIGGERED)
 

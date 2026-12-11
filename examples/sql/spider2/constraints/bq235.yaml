@@ -20,3 +20,4 @@ properties:
       properties:
         outpatient_services:
           minimum: 0
+x-status: proposed

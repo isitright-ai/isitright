@@ -19,6 +19,7 @@ from isitright.core.evidence import (
     EvidenceGrade,
     LiveFailOn,
     describe_graded_findings,
+    domain_gate_warning,
     policy_triggered,
 )
 from isitright.core.paths import UnsafePathError, contained_path
@@ -462,6 +463,8 @@ def audit_command(
     for line in describe_graded_findings(case):
         if line and not line.startswith("#"):
             typer.echo(line)
+    if warning := domain_gate_warning([case], fail_on):
+        typer.echo(warning, err=True)
     if policy_triggered(case, fail_on):
         raise typer.Exit(EXIT_POLICY_TRIGGERED)
 

@@ -5,3 +5,4 @@ properties:
       properties:
         number:
           minimum: 0
+x-status: proposed

@@ -77,6 +77,45 @@ def test_a_hint_that_does_not_resolve_is_an_error_at_load(shop: McpScenario) -> 
         )
 
 
+# What the shop's rules read (the two declarative ones and the service's validator);
+# "<collection> rows" stands for removing a row.
+SHOP_COVERED = {
+    "customers.id",
+    "orders.id",
+    "orders.customer_id",
+    "orders.status",
+    "orders.created_at",
+    "orders.total",
+    "payments.id",
+    "payments.order_id",
+    "payments.amount",
+    "refunds.id",
+    "refunds.payment_id",
+    "refunds.order_id",
+    "customers rows",
+    "orders rows",
+    "payments rows",
+    "refunds rows",
+}
+
+
+def _changed(world: GeneratedWorld) -> set[str]:
+    out: set[str] = set()
+    for mutation in world.world.path:
+        for e in mutation.edits:
+            if e.op == "param":
+                out.add(f"parameter {e.name}")
+            elif e.op in ("set", "unset"):
+                # an embedded payment method: ["payment_methods", key, field]
+                parts = [str(p) for i, p in enumerate(e.path) if i != 1]
+                out.add(".".join([e.collection, *parts]))
+            elif e.op == "add":
+                out.update(f"{e.collection}.{name}" for name in e.entity)
+            elif e.op == "remove":
+                out.add(f"{e.collection} rows")
+    return out
+
+
 def test_generated_worlds_are_valid_and_carry_the_hints_that_led_to_them(
     shop: McpScenario, level_one: list[GeneratedWorld]
 ) -> None:
@@ -84,13 +123,14 @@ def test_generated_worlds_are_valid_and_carry_the_hints_that_led_to_them(
     for world in level_one:
         assert shop.spec.validate(world.world.state).status is ValidityStatus.VALID
         assert "STRUCTURAL" in world.tiers
-        # A JSON edit has no rule over the content in the shop, and no shop tool declares a
-        # response fault: both are STRUCTURAL only and say so; every other generated world keeps
-        # the tier.
-        if "json_edit" in world.families or world.world.response_edits:
-            assert "DOMAIN_VALIDATED" not in world.tiers and world.notes
-        else:
+        # No shop tool declares a response fault, and no shop rule reads an order's items, a
+        # payment method, a refund's amount or a customer's name, ZIP or email: a world keeps the
+        # tier when it changes only what a rule reads, and otherwise is STRUCTURAL and says so.
+        if not world.world.response_edits and _changed(world) <= SHOP_COVERED:
             assert "DOMAIN_VALIDATED" in world.tiers
+        else:
+            assert "DOMAIN_VALIDATED" not in world.tiers and world.notes
+    assert any("DOMAIN_VALIDATED" in w.tiers for w in level_one)
     hinted = [w for w in level_one if w.group == "hinted"]
     assert hinted and all(m.hints for w in hinted for m in w.world.path[:1])
     # Collection sizes at the schema's page size, a status next to the gate, ties on the ordering.

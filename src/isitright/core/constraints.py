@@ -133,6 +133,14 @@ class Expression:
             and n.id not in _FUNCTIONS
         }
 
+    def param_refs(self) -> set[str]:
+        """State parameters the expression reads (``@name``)."""
+        return {
+            n.id[4:]
+            for n in ast.walk(self._tree)
+            if isinstance(n, ast.Name) and n.id.startswith("__p_")
+        }
+
     def hint_refs(self) -> set[str]:
         return {
             n.id[4:]
@@ -279,6 +287,9 @@ class _Base(BaseModel):
 
     name: str | None = None
     tier: Literal["STRUCTURAL", "DOMAIN_VALIDATED"] = "DOMAIN_VALIDATED"
+    status: Literal["declared", "proposed"] = "declared"
+    """A proposed rule (mined or generated, not reviewed by the owner) still rejects the states it
+    forbids, but it never grants DOMAIN_VALIDATED and never counts as coverage of a change."""
 
     def label(self) -> str:
         return self.name or self.describe()
@@ -292,6 +303,19 @@ class _Base(BaseModel):
     def paths(self) -> list[str]:
         """Field paths the rule reads, so loading can reject a rule that does not resolve."""
         return []
+
+    def collections(self) -> set[str]:
+        """Collections whose rows the rule is declared over (``orders``, or
+        ``customers.payment_methods`` for an embedded one)."""
+        return {p.rsplit(".", 1)[0] for p in self.paths()}
+
+    def params_read(self) -> set[str]:
+        """State parameters the rule reads."""
+        return set()
+
+    def is_domain_rule(self) -> bool:
+        """Whether the rule counts as a declared domain rule: for the tier and as coverage."""
+        return self.tier == "DOMAIN_VALIDATED" and self.status == "declared"
 
     def value_domain(self, path: str) -> Domain | None:
         return None
@@ -536,6 +560,9 @@ class RowCount(_Base):
             raise ValueError(f"row_count: min {self.min} is above max {self.max}")
         return self
 
+    def collections(self) -> set[str]:
+        return {self.collection}
+
     def describe(self) -> str:
         if self.min is not None and self.max is not None:
             return f"{self.collection} has {self.min} to {self.max} rows"
@@ -648,6 +675,9 @@ class RowExpr(_Base):
     def paths(self) -> list[str]:
         return [f"{self.collection}.{n}" for n in Expression(self.expr).names()]
 
+    def params_read(self) -> set[str]:
+        return Expression(self.expr).param_refs()
+
     def check(self, schema: EntitySchema, state: State) -> list[Violation]:
         spec = schema.collection(self.collection)
         expression = Expression(self.expr)
@@ -684,7 +714,11 @@ def constraints_from_json(data: list[dict[str, Any]]) -> list[Constraint]:
 
 
 def constraints_to_json(constraints: list[Constraint]) -> list[dict[str, Any]]:
-    return list(_CONSTRAINTS.dump_python(constraints, mode="json", exclude_none=True))
+    out = list(_CONSTRAINTS.dump_python(constraints, mode="json", exclude_none=True))
+    for item in out:
+        if item.get("status") == "declared":  # only the exception is written
+            del item["status"]
+    return out
 
 
 @dataclass(frozen=True)
@@ -695,6 +729,21 @@ class PythonConstraint:
     check_fn: Callable[[State], list[str]]
     description: str = ""
     tier: str = "DOMAIN_VALIDATED"
+    reads: tuple[str, ...] = ()
+    """What the rule checks: ``collection.field`` (``collection.embedded.field``), ``collection``
+    for which rows it holds, ``@name`` for a state parameter. ``WorldSpec`` rejects a name the
+    world does not have. A rule that declares nothing grants no tier and covers no change: the
+    library cannot inspect a function."""
+    reads_when: Mapping[str, Callable[[Entity, State], bool]] = dataclass_field(
+        default_factory=dict
+    )
+    """For a name in ``reads`` the rule examines only on some entities (a retraction notice is
+    looked for only in a retracted document): given the entity as it is in the world and that
+    world's state, whether the rule examines it there. A change elsewhere is not covered by this
+    rule."""
+
+    def is_domain_rule(self) -> bool:
+        return self.tier == "DOMAIN_VALIDATED" and bool(self.reads)
 
 
 @dataclass(frozen=True)
@@ -722,11 +771,11 @@ def check_constraints(
         checked.append(constraint.label())
         violations = constraint.check(schema, state)
         problems.extend(f"{v.rule}: {v.message}" for v in violations)
-        domain_rules += constraint.tier == "DOMAIN_VALIDATED"
+        domain_rules += constraint.is_domain_rule()
     undecided: list[str] = []
     for rule in python_constraints:
         checked.append(rule.name)
-        domain_rules += rule.tier == "DOMAIN_VALIDATED"
+        domain_rules += rule.is_domain_rule()
         try:
             problems.extend(f"{rule.name}: {message}" for message in rule.check_fn(state))
         except Exception as error:  # a check-only rule that cannot decide is not a pass
