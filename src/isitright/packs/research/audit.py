@@ -963,6 +963,7 @@ class ResearchAudit:
             "documents_before": minimized.atoms_before,
             "documents_after": minimized.atoms_after,
             "changed_documents": minimized.changed_atoms,
+            **({"kept_domain_tier": True} if minimized.kept_domain_tier else {}),
         }
 
     def _artifact(

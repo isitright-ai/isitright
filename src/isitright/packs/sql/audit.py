@@ -43,7 +43,7 @@ from isitright.core.evidence import (
 )
 from isitright.core.families import default_mutators
 from isitright.core.hints import Hints
-from isitright.core.minimize import changed_atoms, minimize_world
+from isitright.core.minimize import changed_atoms, keeping_tier, minimize_world
 from isitright.core.mutations import Candidate, World
 from isitright.core.search import Evaluation, SearchResult, Verdict, search
 from isitright.core.shown import (
@@ -1404,7 +1404,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         trees = nested_trees(p.model.db) if self.dialect.warehouse else {}
         if trees:
             final_world, nested_before, nested_after = shrink_nested(
-                p.spec, minimized.world, trees, reproduces
+                p.spec,
+                minimized.world,
+                trees,
+                # shrinking a nested value must not cost the tier either
+                keeping_tier(p.spec, world, base, reproduces),
             )
         shown = final_world
         why_unminimized: str | None = None
@@ -1483,7 +1487,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             )
             for m in kept
         ]
-        world_diff = diff_states(base, shown.state) if base is not None else {}
+        # on the original data the difference is what minimization took out of it
+        world_diff = diff_states(base if base is not None else p.original, shown.state)
         minimized_world: dict[str, Any] = {}
         if attached is not None:
             attached_rows, attached_script = self._world_artifacts(
@@ -1537,6 +1542,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 else changed_atoms(shown.state, base),
                 "shown": "minimized" if is_minimized else "unminimized",
                 **({"reason": why_unminimized} if why_unminimized else {}),
+                **({"kept_domain_tier": True} if minimized.kept_domain_tier else {}),
                 **searched_path_record(world.path, kept),
                 **(
                     {"nested_elements_before": nested_before, "nested_elements_after": nested_after}

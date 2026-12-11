@@ -53,7 +53,7 @@ New in 0.9. These keywords on a column say something about its values, so they c
 - on a text column, `minLength` (above 0) and `maxLength`
 - on a numeric column, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`
 
-A new row is covered only when every one of its columns is. A removed row is covered when any column of its table is, or the table has `minItems` (above 0) or `maxItems`; those two never cover a change to a column. Rows that minimization removed count too, so give **every table of the database** at least one rule: a finding usually comes with the tables the queries never read emptied.
+A new row is covered only when every one of its columns is. A removed row is covered when any column of its table is, or the table has `minItems` (above 0) or `maxItems`; those two never cover a change to a column. Rows that minimization removed count too. You do not need rules for tables the queries never read: when a finding has the tier, minimization leaves rows of tables without a rule in place rather than lose it, so its reproducer can be larger.
 
 Other keywords (`type`, `required`, `format`, which is not checked, annotations) cover nothing. An empty file, or a file with only such keywords, gives no finding the tier. A finding without it names the columns nothing covered:
 

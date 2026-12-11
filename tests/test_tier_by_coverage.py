@@ -34,8 +34,15 @@ from isitright.core.constraints import (
     constraints_from_json,
     constraints_to_json,
 )
-from isitright.core.entities import CollectionSpec, EntitySchema, FieldSpec, ModelError
+from isitright.core.entities import (
+    CollectionSpec,
+    EntitySchema,
+    FieldSpec,
+    ModelError,
+    RefSpec,
+)
 from isitright.core.evidence import FailOn, domain_gate_warning, policy_triggered
+from isitright.core.minimize import keeping_tier, minimize_world
 from isitright.core.mutations import (
     AddEntity,
     Mutation,
@@ -875,8 +882,8 @@ def test_a_condition_must_be_for_something_the_rule_reads() -> None:
         _spec(python=(rule,))
 
 
-def _two_tables(tmp_path: Path, amount: int, rules_for_u: bool) -> Any:
-    """Queries read table t only; minimization empties table u, which they never touch."""
+def _two_tables(tmp_path: Path, amount: int, rules_for_u: bool, rules_for_t: bool = True) -> Any:
+    """Queries read table t only. Minimization would empty table u, which they never touch."""
     database = tmp_path / "two.sqlite"
     connection = sqlite3.connect(database)
     try:
@@ -890,7 +897,7 @@ def _two_tables(tmp_path: Path, amount: int, rules_for_u: bool) -> Any:
     finally:
         connection.close()
     columns = {"id": {"minimum": 1}, "n": {"minimum": 0}}
-    properties: dict[str, Any] = {"t": {"items": {"properties": columns}}}
+    properties: dict[str, Any] = {"t": {"items": {"properties": columns}}} if rules_for_t else {}
     if rules_for_u:
         properties["u"] = {"items": {"properties": {"m": {"minimum": 0}}}}
     rules = tmp_path / "rules.yaml"
@@ -904,14 +911,119 @@ def _two_tables(tmp_path: Path, amount: int, rules_for_u: bool) -> Any:
     )
 
 
-@pytest.mark.parametrize("amount", [1, 10], ids=["mutated-world", "original-data-mismatch"])
-@pytest.mark.parametrize("rules_for_u", [False, True], ids=["u-unruled", "u-ruled"])
-def test_sql_rows_minimized_away_count(tmp_path: Path, amount: int, rules_for_u: bool) -> None:
-    (finding,) = _two_tables(tmp_path, amount, rules_for_u).findings
-    assert not finding.divergence["candidate_state"].get("u")  # minimization emptied it
-    assert ("DOMAIN_VALIDATED" in finding.validity.tiers) is rules_for_u
-    if not rules_for_u:
-        assert any("u rows" in note for note in finding.validity.notes)
+BOTH_WAYS = pytest.mark.parametrize(
+    "amount", [1, 10], ids=["mutated-world", "original-data-mismatch"]
+)
+
+
+def _rows_of_u(finding: Any) -> int:
+    return len(finding.divergence["candidate_state"].get("u") or [])
+
+
+@BOTH_WAYS
+def test_minimization_keeps_the_rows_whose_removal_would_cost_the_tier(
+    tmp_path: Path, amount: int
+) -> None:
+    """The rules cover the table the queries read; nothing is said about the other one."""
+    (finding,) = _two_tables(tmp_path, amount, rules_for_u=False).findings
+    assert "DOMAIN_VALIDATED" in finding.validity.tiers
+    assert _rows_of_u(finding) == 2
+    assert finding.minimization["kept_domain_tier"] is True
+    assert not [r for r in finding.world_diff["removed"] if r["atom"][0] == "u"]
+    assert len(finding.divergence["candidate_state"]["t"]) == 1  # t is still minimized
+
+
+@BOTH_WAYS
+def test_rows_a_rule_covers_are_still_minimized_away(tmp_path: Path, amount: int) -> None:
+    (finding,) = _two_tables(tmp_path, amount, rules_for_u=True).findings
+    assert "DOMAIN_VALIDATED" in finding.validity.tiers
+    assert _rows_of_u(finding) == 0
+    assert "kept_domain_tier" not in finding.minimization
+    # the difference shown names what minimization removed, also from the original data
+    removed = sorted(r["atom"][1] for r in finding.world_diff["removed"] if r["atom"][0] == "u")
+    assert removed == [1, 2]
+
+
+@BOTH_WAYS
+def test_a_structural_counterexample_is_minimized_as_before(tmp_path: Path, amount: int) -> None:
+    (finding,) = _two_tables(tmp_path, amount, rules_for_u=False, rules_for_t=False).findings
+    assert finding.validity.tiers == ["STRUCTURAL"]
+    assert _rows_of_u(finding) == 0
+    assert "kept_domain_tier" not in finding.minimization
+
+
+def _rows(unruled: int, ruled: int) -> State:
+    def rows(n: int) -> tuple[dict[str, Any], ...]:
+        return tuple({"id": f"r{i}", "a": 1.0, "b": 2.0} for i in range(n))
+
+    return State({"t": rows(ruled), "u": rows(unruled)}, {"t": "id", "u": "id"})
+
+
+def _needs_the_first_row(world: World) -> bool:
+    return any(row["id"] == "r0" for row in world.state.entities("t"))
+
+
+def test_rows_that_cannot_go_do_not_use_up_the_attempts() -> None:
+    state = _rows(unruled=200, ruled=16)
+    result = minimize_world(
+        _spec(Range(path="t.a", min=0)),
+        World(state),
+        state,
+        _needs_the_first_row,
+        max_attempts=30,
+    )
+    assert len(result.world.state.entities("t")) == 1
+    assert len(result.world.state.entities("u")) == 200
+    assert result.complete and result.kept_domain_tier
+
+
+def test_without_the_tier_everything_unneeded_goes() -> None:
+    state = _rows(unruled=3, ruled=3)
+    result = minimize_world(_spec(), World(state), state, _needs_the_first_row)
+    assert result.world.state.size() == 1
+    assert not result.kept_domain_tier
+
+
+def test_a_reducer_beside_the_minimizer_also_keeps_the_tier() -> None:
+    spec = _spec(Range(path="t.a", min=0))
+    state = _rows(unruled=1, ruled=2)
+    without_u = World(state.without({("u", "r0")}))
+    without_a_t_row = World(state.without({("t", "r1")}))
+    keeps = keeping_tier(spec, World(state), state, lambda w: True)
+    assert not keeps(without_u)
+    assert keeps(without_a_t_row)
+    assert keeping_tier(_spec(), World(state), state, lambda w: True)(without_u)
+
+
+@pytest.mark.parametrize(
+    ("reads", "reads_when", "message"),
+    [
+        (("t",), {"t": _nothing}, "only a field of a top-level collection"),
+        (("@cap",), {"@cap": _nothing}, "only a field of a top-level collection"),
+        (("t.a",), {"t.a": True}, "reads_when 't.a' is not a function"),
+        (("t.a",), ["t.a"], "reads_when must map names to functions"),
+    ],
+    ids=["collection", "parameter", "not-callable", "not-a-mapping"],
+)
+def test_only_a_top_level_field_can_be_conditional(
+    reads: tuple[str, ...], reads_when: Any, message: str
+) -> None:
+    rule = PythonConstraint("p", _nothing, reads=reads, reads_when=reads_when)
+    with pytest.raises(ModelError, match=re.escape(message)):
+        WorldSpec(
+            id="s",
+            schema=_schema("t"),
+            python_constraints=[rule],
+            params=[ParamSpec(name="cap", type="int")],
+        )
+
+
+def test_an_embedded_field_cannot_be_conditional() -> None:
+    schema, _ = _nested()
+    name = "c.methods.kind"
+    rule = PythonConstraint("p", _nothing, reads=(name,), reads_when={name: lambda r, s: True})
+    with pytest.raises(ModelError, match="only a field of a top-level collection"):
+        WorldSpec(id="s", schema=schema, python_constraints=[rule])
 
 
 # -- every pack asks about the world it shows ---------------------------------------------------
@@ -1161,3 +1273,70 @@ def test_each_corpus_rule_declares_what_its_code_reads() -> None:
         "retraction_is_visible": {"documents.text"},
         "duplicate_text_matches": {"documents.text"},
     }
+
+
+def test_a_removal_that_takes_unruled_rows_with_it_is_refused() -> None:
+    """u rows exist only because of their t row: removing it removes them, which no rule covers."""
+    schema = EntitySchema(
+        collections=[
+            CollectionSpec(
+                name="t", key="id", fields=[FieldSpec(name="id"), FieldSpec(name="a", type="float")]
+            ),
+            CollectionSpec(
+                name="u",
+                key="id",
+                fields=[FieldSpec(name="id"), FieldSpec(name="t_id")],
+                references=[RefSpec(field="t_id", to="t", owned=True)],
+            ),
+        ]
+    )
+    state = State(
+        {
+            "t": ({"id": "r0", "a": 1.0}, {"id": "r1", "a": 1.0}, {"id": "r2", "a": 1.0}),
+            "u": ({"id": "u1", "t_id": "r1"},),
+        },
+        {"t": "id", "u": "id"},
+    )
+    spec = WorldSpec(id="s", schema=schema, constraints=[Range(path="t.a", min=0)])
+    result = minimize_world(spec, World(state), state, _needs_the_first_row)
+    assert [r["id"] for r in result.world.state.entities("t")] == ["r0", "r1"]
+    assert len(result.world.state.entities("u")) == 1
+    assert result.kept_domain_tier
+
+
+def test_the_sql_nested_shrinker_is_told_to_keep_the_tier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("duckdb")
+    import isitright.packs.sql.audit as sql_audit
+
+    asked: list[Any] = []
+
+    def spy(spec: Any, found: Any, base: Any, reproduces: Any) -> Any:
+        asked.append(found)
+        return keeping_tier(spec, found, base, reproduces)
+
+    monkeypatch.setattr(sql_audit, "keeping_tier", spy)
+    result = check(
+        engine="duckdb",
+        dialect="bigquery",
+        ddl="CREATE TABLE `p.d.t` (id INT64, tags ARRAY<STRING>)",
+        reference_sql="SELECT id FROM `p.d.t` WHERE id > 10",
+        candidate_sql="SELECT id FROM `p.d.t` WHERE id >= 10",
+        config=CheckConfig(),
+    )
+    assert result.findings, result.headline
+    assert asked
+
+
+@BOTH_WAYS
+def test_the_final_check_counts_removed_rows_whatever_the_minimizer_did(
+    tmp_path: Path, amount: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With preservation switched off the minimizer empties the unruled table, and the finding's
+    own validity has to say so."""
+    monkeypatch.setattr("isitright.core.minimize.domain_tier_of", lambda *a: None)
+    (finding,) = _two_tables(tmp_path, amount, rules_for_u=False).findings
+    assert _rows_of_u(finding) == 0
+    assert finding.validity.tiers == ["STRUCTURAL"]
+    assert any("u rows" in note for note in finding.validity.notes)

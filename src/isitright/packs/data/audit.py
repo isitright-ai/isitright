@@ -608,6 +608,7 @@ class DataAudit:
                 if is_minimized
                 else changed_atoms(shown.state, p.base),
                 "shown": "minimized" if is_minimized else "unminimized",
+                **({"kept_domain_tier": True} if minimized.kept_domain_tier else {}),
                 **searched_path_record(world.path, kept),
             },
             world_fingerprint=fingerprint,

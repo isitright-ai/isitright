@@ -64,7 +64,7 @@ Fields of embedded entities count by their full path: a rule on `customers.payme
 
 Replacing all of a record's embedded entities, or one of them, counts every field they declare, since what they held before may be gone.
 
-What counts as changed is everything that differs in the world shown, including what [minimization](minimization-and-replay.md) did: a value it shrank, and every row it removed. Minimization often empties tables the subject never reads, so with several tables **each of them needs a rule**, or a minimized finding is `STRUCTURAL` and its note names the table (`customers rows changed with no declared rule over its content`).
+What counts as changed is everything that differs in the world shown, including what [minimization](minimization-and-replay.md) did: a value it shrank, and every row it removed. For that reason minimization does not remove what would cost a finding the tier: you only need rules for what the eval is about, not for every table in the database.
 
 ### Exempt bookkeeping fields
 
@@ -81,7 +81,7 @@ Removal is covered at the level of the table. A range on a price says nothing ab
 What counts as a declared domain rule:
 
 - A declarative rule (`Range`, `OneOf`, `Aggregate` and the others) at the domain tier. In a SQL constraints file these come from [some keywords only](../sql/domain-constraints.md#which-rules-cover-a-change).
-- A Python check-only rule, only for what it says it reads: `PythonConstraint(..., reads=("orders.total", "payments.amount"))`. A name is `collection.field`, `collection` (which rows it holds) or `@parameter`; a name the world does not have is an error. isitright cannot look inside a function, so a rule with no `reads` is enforced and covers nothing. A rule that looks at a field only on some entities says so with `reads_when`, a function of the entity and the world that returns whether the rule examines it there: `reads_when={"documents.text": lambda doc, state: bool(doc.get("retracted"))}`. A change anywhere else is not covered by that rule. The research pack uses it for document text, which its rules look at only in a retracted document or in one compared with a copy.
+- A Python check-only rule, only for what it says it reads: `PythonConstraint(..., reads=("orders.total", "payments.amount"))`. A name is `collection.field`, `collection` (which rows it holds) or `@parameter`; a name the world does not have is an error. isitright cannot look inside a function, so a rule with no `reads` is enforced and covers nothing. A rule that looks at a field only on some entities says so with `reads_when`, a function of the entity and the world that returns whether the rule examines it there (for a field of a top-level collection only): `reads_when={"documents.text": lambda doc, state: bool(doc.get("retracted"))}`. A change anywhere else is not covered by that rule. The research pack uses it for document text, which its rules look at only in a retracted document or in one compared with a copy.
 
 These do not count: rules from the schema itself (keys, types, SQL `CHECK`), and rules marked `proposed` (`status: proposed` on a rule, `x-status: proposed` on a SQL constraints file), such as rules a script mined. Both are still enforced.
 

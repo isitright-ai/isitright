@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -172,9 +172,6 @@ class WorldSpec:
         if not _is_names(rule.reads):
             raise ModelError(f"rule {rule.name!r}: reads must be a tuple of names")
         params = {p.name for p in self.params}
-        extra = sorted(set(rule.reads_when) - set(rule.reads))
-        if extra:
-            raise ModelError(f"rule {rule.name!r}: reads_when names {extra[0]!r}, not in reads")
         for name in rule.reads:
             if name.startswith("@"):
                 if name[1:] not in params:
@@ -185,6 +182,24 @@ class WorldSpec:
                     self.schema.resolve(name)
             except ModelError as error:
                 raise ModelError(f"rule {rule.name!r} reads {name!r}: {error}") from error
+        self._check_conditions(rule)
+
+    def _check_conditions(self, rule: PythonConstraint) -> None:
+        """``reads_when`` narrows a field of a top-level entity the rule reads, with a function.
+        Nothing else is evaluated per entity, so nothing else is accepted."""
+        if not isinstance(rule.reads_when, Mapping):
+            raise ModelError(f"rule {rule.name!r}: reads_when must map names to functions")
+        for name, applies in rule.reads_when.items():
+            if name not in rule.reads:
+                raise ModelError(f"rule {rule.name!r}: reads_when names {name!r}, not in reads")
+            parts = name.split(".")
+            if name.startswith("@") or len(parts) != 2 or self._is_collection_name(name):
+                raise ModelError(
+                    f"rule {rule.name!r}: reads_when {name!r}: only a field of a top-level "
+                    "collection can be conditional"
+                )
+            if not callable(applies):
+                raise ModelError(f"rule {rule.name!r}: reads_when {name!r} is not a function")
 
     def _is_collection(self, path: str) -> bool:
         """Whether the path names a collection, top-level or embedded."""
@@ -372,6 +387,14 @@ class WorldSpec:
             kept = Mutation(family="minimization", description="differences shown", edits=left)
             path = (*path, kept)
         return self.validate_world(state, path)
+
+    def covers_removal(self, collection: str) -> bool:
+        """Whether a declared domain rule covers removing a row of the collection."""
+        from isitright.core.mutations import Mutation, RemoveEntity  # mutations imports this
+
+        removal = RemoveEntity(collection=collection, key=None)
+        probe = Mutation(family="minimization", description="a removed row", edits=[removal])
+        return not self.uncovered((probe,))
 
     def permits(self, edit: ResponseEdit) -> bool:
         """Whether the contract of the edited tool declares this fault, by operation and field."""

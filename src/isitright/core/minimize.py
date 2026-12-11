@@ -15,10 +15,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Generic, TypeVar
 
-from isitright.core.constraints import ValidityStatus
+from isitright.core.constraints import ValidityStatus, ValidityTier
 from isitright.core.entities import ModelError
 from isitright.core.mutations import EditError, Mutation, World
 from isitright.core.sequential import RateDecision, RateSprt, RateSprtConfig
+from isitright.core.shown import surviving_path
 from isitright.core.spec import WorldSpec
 from isitright.core.world import Atom, State
 
@@ -77,6 +78,37 @@ class MinimizeResult:
     complete: bool
     changed_atoms: int
     """Atoms of the minimized world that differ from the base world."""
+    kept_domain_tier: bool = False
+    """The world found is domain-validated, and something was left in it to keep it so."""
+
+
+def domain_tier_of(
+    spec: WorldSpec, found: World, base: State | None
+) -> Callable[[World], bool] | None:
+    """None when the world found is not domain-validated; else whether a reduction of it still is.
+
+    A reduction removes and reverts things, and each of those is a difference a rule has to cover
+    too, so a smaller world can be weaker evidence than the one found. ``base`` is None when the
+    world found is the original data, which the reductions are then compared with."""
+    original = found.state if base is None else base
+
+    def validated(world: World) -> bool:
+        path = surviving_path(found.path, world, base)
+        tiers = spec.validate_shown(original, world.state, path).tiers
+        return ValidityTier.DOMAIN_VALIDATED in tiers
+
+    return validated if validated(found) else None
+
+
+def keeping_tier(
+    spec: WorldSpec, found: World, base: State | None, reproduces: Callable[[World], bool]
+) -> Callable[[World], bool]:
+    """``reproduces`` for a reducer that works beside `minimize_world`: when the world found is
+    domain-validated, a smaller world also has to stay so."""
+    validated = domain_tier_of(spec, found, base)
+    if validated is None:
+        return reproduces
+    return lambda world: validated(world) and reproduces(world)
 
 
 def minimize_world(
@@ -92,19 +124,33 @@ def minimize_world(
 
     Every trial is re-validated with the spec before ``reproduces`` is called. ``referenced`` names
     the collections the programs read; others are removed first if the disagreement survives.
+
+    A domain-validated world stays domain-validated: rows no rule covers the removal of are not
+    offered for removal, and a trial that would lose the tier is refused. Stronger evidence is
+    preferred to a smaller reproducer. Other worlds are minimized without that condition.
     """
     attempts = 0
 
     undetermined = False
+    keeps_tier = domain_tier_of(spec, world, base)
+    held = False
 
     def valid_and_reproduces(state: State) -> bool:
-        nonlocal undetermined
+        nonlocal undetermined, held
         trial = World(state, world.response_edits, world.timers, world.path)
         status = spec.validate_world(state, world.path).status
         if status is not ValidityStatus.VALID:
             undetermined = undetermined or status is ValidityStatus.INDETERMINATE
             return False
+        if keeps_tier is not None and not keeps_tier(trial):
+            held = True
+            return False
         return reproduces(trial)
+
+    fixed: set[str] = set()  # collections whose rows must stay
+    if keeps_tier is not None:
+        fixed = {c for c in world.state.collections if not spec.covers_removal(c)}
+        held = any(world.state.entities(c) for c in fixed)
 
     state = world.state
     names = None if referenced is None else set(referenced)
@@ -113,13 +159,13 @@ def minimize_world(
     )
     complete = True
     if names is not None:
-        drop = [a for a in state.atoms() if a[0] not in names]
+        drop = [a for a in state.atoms() if a[0] not in names and a[0] not in fixed]
         if drop:
             attempts += 1
             trial = state.without(_closure(spec, state, drop))
             if valid_and_reproduces(trial):
                 state = trial
-    units = state.atoms()
+    units = [a for a in state.atoms() if a[0] not in fixed]
 
     def accepts(kept: list[Atom]) -> bool:
         nonlocal attempts
@@ -144,6 +190,7 @@ def minimize_world(
         attempts + reduction.attempts,
         complete and not undetermined,  # a world not shown invalid may have been a smaller answer
         changed_atoms(state, base),
+        held,
     )
 
 
