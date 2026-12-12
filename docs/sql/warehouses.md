@@ -397,7 +397,8 @@ The presets are not shown to conform to the evaluators. `tests/preset_conformanc
 cases with the answer each evaluator's code gives (a reading, not a run) and the answer isitright
 gives; running the pinned evaluators on them and recording the result is not done. Known
 differences: Spider's `isclose(abs_tol=0.01)` keeps its default relative tolerance of `1e-9` and
-isitright's vector comparison does not (they differ for values near a billion or more); Python's
+isitright's vector comparison does not (they differ for values near a billion or more; the
+`spider2` preset records a relative tolerance of 0 because that is what is applied); Python's
 equality treats `True` as `1` and isitright keeps booleans apart from numbers; the evaluator's
 per-task `condition_cols` is `--reference-columns`.
 

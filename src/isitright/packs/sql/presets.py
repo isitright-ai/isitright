@@ -56,7 +56,9 @@ PRESETS: dict[str, dict[str, Any]] = {
         "ordering_policy": OrderingPolicy.UNORDERED,
         "numeric_policy": NumericPolicy.BY_VALUE,
         "float_mode": FloatComparisonMode.ISCLOSE,
-        "float_relative_tolerance": 1e-9,
+        # the evaluator's isclose keeps its default relative tolerance of 1e-9; isitright's vector
+        # comparison applies the absolute tolerance only, and the policy records what is applied
+        "float_relative_tolerance": 0.0,
         "float_absolute_tolerance": 1e-2,
         "null_as_zero": True,
         "column_vectors": True,

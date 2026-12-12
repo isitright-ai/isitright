@@ -23,7 +23,9 @@ Replay checks that a finding reproduces, from the report alone.
     `--max-result-rows`). When the reference has a `LIMIT` or `OFFSET`, replay reads the rows beyond
     the cut again on the recorded engine; a cut that falls in a tie of the sort keys, or rows that
     cannot be read, make the replay inconclusive (`isitright sql replay` says so) rather than a
-    reproduced counterexample.
+    reproduced counterexample. A report, replay artifact or exported SQL eval case written before
+    0.9 cannot be replayed or exported: it did not record how ties and cut rows were read. The
+    command says so; run the audit again.
 
     `counterexample.sql` is a hand-readable version of the same world. A hand-edited SQLite fixture
     can be replayed with `python -m isitright.packs.sql.fixture_replay --report R --fixture F`, under

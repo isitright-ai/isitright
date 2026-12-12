@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import re
 import sqlite3
 import time
 from collections.abc import Callable
@@ -114,7 +115,13 @@ from isitright.packs.sql.nested_paths import (
     describe,
     nested_paths,
 )
-from isitright.packs.sql.ordering import is_limited, literal_offset, order_keys, without_cut
+from isitright.packs.sql.ordering import (
+    is_limited,
+    literal_offset,
+    order_collated,
+    order_keys,
+    without_cut,
+)
 from isitright.packs.sql.postgres_ddl import (
     Schema,
     _validate_domain_schema,
@@ -620,6 +627,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             order_keys=order_keys(reference_statement.expression, self.dialect.read),
             order_limited=is_limited(reference_statement.expression),
             order_offset=literal_offset(reference_statement.expression),
+            collation_unknown=order_collated(reference_statement.expression)
+            or any(
+                re.search(r"\bCOLLATE\b", getattr(table, "ddl", "") or "", re.IGNORECASE)
+                for table in p.model.db.tables
+            ),
         ).model_copy(
             update={
                 "effective_ordering": resolve_ordering(

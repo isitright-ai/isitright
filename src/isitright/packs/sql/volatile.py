@@ -26,8 +26,10 @@ non-deterministic (a window function over an incompletely ordered frame, an aggr
 on the order of its input, ``LIMIT`` without ``ORDER BY``, a function this list does not name). A
 top-level ``LIMIT`` or ``OFFSET`` without ``ORDER BY`` is handled in the comparison, not here, and
 a reference that differs between two runs on the original data is caught by running it twice.
-In SQLite a date or time call is refused unless its time value is shown fixed (a literal other
-than ``'now'``, a column, or an expression over columns).
+In SQLite a date or time call is refused when its time value is ``'now'``, missing, or built
+from constants alone (``'n' || 'ow'``). A time value read from a column is accepted, and that is a
+limit: the generated worlds change the data, and a column that holds the text ``'now'`` makes
+``date(col)`` read the current date. The detector does not look at the data.
 """
 
 from __future__ import annotations
@@ -149,10 +151,10 @@ def _volatile(node: exp.Expression, dialect: str) -> str | None:
 
 
 def _reads_now(node: exp.Expression) -> bool:
-    """A SQLite date or time call whose time value is 'now', has no time value, or is computed in
-    a way that does not show it fixed. A value is fixed when it is a literal other than 'now',
-    a column, or an expression over columns and such literals; an expression of constants alone
-    (``'n' || 'ow'``) is not shown fixed and is refused, conservatively."""
+    """A SQLite date or time call whose time value is 'now', has no time value, or is built from
+    constants alone (``'n' || 'ow'``), which is refused because the text it makes is not shown. A
+    literal other than 'now', or an expression that reads a column, is accepted: the column's
+    values are data, which may hold 'now', and this does not look at them."""
     arguments = [
         value
         for key, item in node.args.items()

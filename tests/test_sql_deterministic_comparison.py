@@ -133,7 +133,7 @@ def test_null_sort_keys_form_one_tie_group() -> None:
 
 
 def test_without_sort_keys_the_comparison_stays_positional() -> None:
-    """A policy from a 0.8 artifact carries no keys."""
+    """Ordered was asked for and the reference has no ORDER BY: rows are compared by position."""
     policy = ComparisonPolicy()
     reference = _result(COLUMNS, [("b", 80), ("c", 80)])
     candidate = _result(COLUMNS, [("c", 80), ("b", 80)])

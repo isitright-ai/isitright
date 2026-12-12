@@ -41,7 +41,12 @@ from isitright.packs.sql.models import (
     QueryResult,
     ResultColumn,
 )
-from isitright.packs.sql.ordering import is_limited, literal_offset, order_keys
+from isitright.packs.sql.ordering import (
+    is_limited,
+    literal_offset,
+    order_collated,
+    order_keys,
+)
 from isitright.packs.sql.presets import preset_fields
 from isitright.packs.sql.replaying import _replay_comparison, replay_report
 from isitright.packs.sql.sqlite_sandbox import QueryTimeoutError
@@ -142,14 +147,48 @@ def test_distinct_float_keys_within_the_output_tolerance_are_separate_groups() -
     assert outcome.matches is False  # two groups: their order matters
 
 
-def test_text_keys_that_a_case_insensitive_collation_ties_form_one_group() -> None:
+def test_text_keys_tie_only_when_exactly_equal() -> None:
+    """The default collations of the supported engines compare text exactly: differently cased
+    keys are different keys, so an order error among them is found."""
     policy = _policy("SELECT name, n FROM results ORDER BY name")
-    reference = _result(["name", "n"], [("a", 1), ("A", 2), ("b", 3)])
-    permuted = _result(["name", "n"], [("A", 2), ("a", 1), ("b", 3)])
-    assert compare_results(reference, permuted, policy=policy, reference_has_order_by=True).matches
-    # a real error across distinct keys is still a difference
-    wrong = _result(["name", "n"], [("b", 3), ("a", 1), ("A", 2)])
+    reference = _result(["name", "n"], [("A", 2), ("a", 1), ("b", 3)])
+    swapped = _result(["name", "n"], [("a", 1), ("A", 2), ("b", 3)])
+    outcome = compare_results(reference, swapped, policy=policy, reference_has_order_by=True)
+    assert outcome.matches is False
+
+
+def test_an_unknown_collation_makes_a_difference_in_case_order_undecided() -> None:
+    policy = _policy("SELECT name, n FROM results ORDER BY name", collation_unknown=True)
+    reference = _result(["name", "n"], [("A", 2), ("a", 1), ("b", 3)])
+    swapped = _result(["name", "n"], [("a", 1), ("A", 2), ("b", 3)])
+    with pytest.raises(ComparisonError, match="collation not known"):
+        compare_results(reference, swapped, policy=policy, reference_has_order_by=True)
+    # identical rows still match, and a difference that survives the coarse reading is still found
+    assert compare_results(reference, reference, policy=policy, reference_has_order_by=True).matches
+    wrong = _result(["name", "n"], [("b", 3), ("A", 2), ("a", 1)])
     assert not compare_results(reference, wrong, policy=policy, reference_has_order_by=True).matches
+
+
+def test_the_collation_of_a_query_or_a_schema_is_detected(tmp_path: Path) -> None:
+    tree = sqlglot.parse_one("SELECT name FROM t ORDER BY name COLLATE NOCASE", read="sqlite")
+    assert isinstance(tree, exp.Query) and order_collated(tree)
+    plain = sqlglot.parse_one("SELECT name FROM t ORDER BY name", read="sqlite")
+    assert isinstance(plain, exp.Query) and not order_collated(plain)
+    with sqlite3.connect(tmp_path / "c.sqlite") as connection:
+        connection.execute(
+            "CREATE TABLE results (player_id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, "
+            "score INTEGER)"
+        )
+        connection.executemany(
+            "INSERT INTO results VALUES (?, ?, ?)", [(1, "a", 1), (2, "A", 2), (3, "b", 3)]
+        )
+    result = check(
+        database=tmp_path / "c.sqlite",
+        reference_sql="SELECT name, score FROM results ORDER BY name",
+        candidate_sql="SELECT name, score FROM results ORDER BY name, score DESC",
+        config=FAST,
+    )
+    assert result.comparison_policy["collation_unknown"] is True
 
 
 def test_numeric_keys_tie_by_exact_value_across_kinds() -> None:
@@ -270,11 +309,47 @@ def test_by_value_equates_kinds_of_one_number_and_keeps_booleans_apart() -> None
     assert not _same(0.1, Decimal("0.1"), policy)  # exact: the float is not one tenth
 
 
-def test_by_value_applies_the_tolerance_to_floats_when_one_is_allowed() -> None:
+def test_by_value_applies_the_tolerance_to_floats_among_floats() -> None:
     policy = _by_value(float_mode=FloatComparisonMode.ISCLOSE, float_absolute_tolerance=1e-2)
     assert _same(1.0, 1.004, policy)
-    assert _same(1, 1.004, policy)  # an integer compared with a float in its column
     assert not _same(1, 2, policy)
+
+
+def test_a_column_of_floats_and_exact_numbers_is_never_a_match_through_lost_precision() -> None:
+    tolerant = _by_value(float_mode=FloatComparisonMode.ISCLOSE, float_absolute_tolerance=1e-2)
+    # equal only if the integer were read as a float: undecided, not a match and not a difference
+    with pytest.raises(ComparisonError, match="mixed exact and floating-point"):
+        _same(1, 1.004, tolerant)
+    with pytest.raises(ComparisonError, match="mixed exact and floating-point"):
+        _same(9007199254740993, 9007199254740992.0, tolerant)
+    # equal exactly: a match
+    assert _same(1, 1.0, tolerant)
+    # exact numbers that differ stay different
+    assert not _same(1, 2.0, tolerant)
+
+
+def test_zero_tolerance_gives_no_precision_induced_match() -> None:
+    zero = _by_value(
+        float_mode=FloatComparisonMode.ISCLOSE,
+        float_relative_tolerance=0.0,
+        float_absolute_tolerance=0.0,
+    )
+    assert not _same(9007199254740993, 9007199254740992.0, zero)  # the float is exactly ...992
+    assert _same(9007199254740992, 9007199254740992.0, zero)
+
+
+def test_an_unrelated_float_does_not_blur_integer_identifiers() -> None:
+    """Non-positional columns: the float column is not the identifier column."""
+    policy = ComparisonPolicy(
+        numeric_policy=NumericPolicy.BY_VALUE,
+        ordering=OrderingPolicy.UNORDERED,
+        columns=ColumnComparisonPolicy.BY_NAME,
+    )
+    reference = _result(["id", "amount"], [(9007199254740992, 1.5)])
+    candidate = _result(["id", "amount"], [(9007199254740993, 1.5)])
+    assert not compare_results(reference, candidate, policy=policy).matches
+    same = _result(["id", "amount"], [(9007199254740992, 1.5)])
+    assert compare_results(reference, same, policy=policy).matches
 
 
 # --- 6. the reference is compared with its own second run ---------------------------------------
@@ -718,3 +793,279 @@ def test_an_unreadable_boundary_also_covers_the_last_group() -> None:
         reference, candidate, policy=policy, reference_has_order_by=True, cut_ties=NO_CUT
     )
     assert outcome.matches is False
+
+
+# --- review round 2 ------------------------------------------------------------------------------
+
+
+def _limited(sql: str, **updates: Any) -> ComparisonPolicy:
+    return _policy(sql, **updates)
+
+
+TIED = lambda: CutTies(False, True)  # noqa: E731
+LIMIT_ONE = "SELECT name, score FROM results ORDER BY score DESC LIMIT 1"
+
+
+def test_an_unordered_comparison_of_a_limited_reference_asks_about_the_cut() -> None:
+    policy = _limited(LIMIT_ONE, ordering=OrderingPolicy.UNORDERED)
+    reference = _result(COLUMNS, [("a", 90)])
+    candidate = _result(COLUMNS, [("b", 90)])
+    with pytest.raises(ComparisonError, match="cuts through a tie"):
+        compare_results(reference, candidate, policy=policy, cut_ties=TIED)
+    outcome = compare_results(reference, candidate, policy=policy, cut_ties=NO_CUT)
+    assert outcome.matches is False
+
+
+def test_an_explicitly_ordered_comparison_without_sort_keys_asks_about_the_cut() -> None:
+    policy = _limited("SELECT name FROM results LIMIT 1", ordering=OrderingPolicy.ORDERED)
+    assert policy.order_keys is None and policy.order_limited
+    reference = _result(["name"], [("a",)])
+    candidate = _result(["name"], [("b",)])
+    with pytest.raises(ComparisonError, match="without an ORDER BY"):
+        compare_results(
+            reference,
+            candidate,
+            policy=policy,
+            reference_has_order_by=True,
+            cut_ties=lambda: CutTies(True, True),
+        )
+    outcome = compare_results(
+        reference, candidate, policy=policy, reference_has_order_by=True, cut_ties=NO_CUT
+    )
+    assert outcome.difference == "ordered row 0 differs"  # positional, as asked for
+
+
+@pytest.mark.parametrize("ordering", [OrderingPolicy.UNORDERED, OrderingPolicy.ORDERED])
+def test_a_vector_comparison_of_a_limited_reference_asks_about_the_cut(
+    ordering: OrderingPolicy,
+) -> None:
+    policy = _limited(
+        "SELECT name FROM results LIMIT 1",
+        columns=ColumnComparisonPolicy.CONTAINED,
+        ordering=ordering,
+    )
+    reference = _result(["name"], [("a",)])
+    candidate = _result(["name"], [("b",)])
+    with pytest.raises(ComparisonError, match=UNDERDETERMINED):
+        compare_results(
+            reference,
+            candidate,
+            policy=policy,
+            reference_has_order_by=True,
+            cut_ties=lambda: CutTies(True, True),
+        )
+
+
+def test_a_cut_tie_leaves_the_number_of_distinct_rows_open() -> None:
+    """BIRD semantics: [A, A] is one row, [A, B] is two, and both are valid answers when the cut
+    falls inside a tie of three rows with the same score."""
+    policy = _limited(
+        "SELECT name, score FROM results ORDER BY score DESC LIMIT 2",
+        ordering=OrderingPolicy.UNORDERED,
+        rows_as_set=True,
+    )
+    reference = _result(COLUMNS, [("A", 10), ("A", 10)])
+    candidate = _result(COLUMNS, [("A", 10), ("B", 10)])
+    with pytest.raises(ComparisonError, match="cuts through a tie"):
+        compare_results(reference, candidate, policy=policy, cut_ties=TIED)
+    outcome = compare_results(reference, candidate, policy=policy, cut_ties=NO_CUT)
+    assert outcome.difference == "row count differs: reference=1, candidate=2"
+    # an ordinary multiset keeps its certain count difference at a cut tie
+    plain = _limited(
+        "SELECT name, score FROM results ORDER BY score DESC LIMIT 2",
+        ordering=OrderingPolicy.UNORDERED,
+    )
+    three = _result(COLUMNS, [("A", 10), ("A", 10), ("B", 10)])
+    assert compare_results(reference, three, policy=plain, cut_ties=TIED).difference == (
+        "row count differs: reference=2, candidate=3"
+    )
+
+
+def test_a_quoted_alias_that_differs_in_case_is_not_the_sort_key() -> None:
+    assert _keys('SELECT x AS "Name", id FROM t ORDER BY name', "postgres") == [(None, None)]
+    assert _keys('SELECT x AS "Name", id FROM t ORDER BY "Name"', "postgres") == [(1, None)]
+
+
+def test_a_qualified_key_that_a_joined_star_does_not_return_is_not_resolved() -> None:
+    joined = "SELECT t.*, u.id AS uid FROM t JOIN u ON t.id = u.id ORDER BY u.score"
+    assert _keys(joined) == [(None, None)]
+    # one table: the qualifier names nothing else, so the bare name is the column
+    assert _keys("SELECT t.* FROM t ORDER BY t.score") == [(None, "score")]
+    # unqualified: found by name among the result's columns, and only if it occurs once
+    assert _keys("SELECT * FROM t JOIN u ON t.id = u.id ORDER BY score") == [(None, "score")]
+
+
+def test_null_and_zero_sort_keys_are_different_keys_whatever_null_as_zero_does() -> None:
+    policy = _policy("SELECT name, score FROM results ORDER BY score", null_as_zero=True)
+    reference = _result(COLUMNS, [("a", None), ("b", 0)])
+    swapped = _result(COLUMNS, [("b", 0), ("a", None)])
+    outcome = compare_results(reference, swapped, policy=policy, reference_has_order_by=True)
+    assert outcome.matches is False  # two groups; reading NULL as 0 would have made them one
+    assert compare_results(reference, reference, policy=policy, reference_has_order_by=True).matches
+
+
+def test_a_large_integer_sort_key_is_not_a_tie_with_its_neighbor() -> None:
+    policy = _policy(
+        "SELECT name, score FROM results ORDER BY score",
+        numeric_policy=NumericPolicy.BY_VALUE,
+        float_mode=FloatComparisonMode.ISCLOSE,
+        float_absolute_tolerance=1e-2,
+    )
+    reference = _result(COLUMNS, [("a", 9007199254740992), ("b", 9007199254740993), ("c", 1.5)])
+    swapped = _result(COLUMNS, [("b", 9007199254740993), ("a", 9007199254740992), ("c", 1.5)])
+    outcome = compare_results(reference, swapped, policy=policy, reference_has_order_by=True)
+    assert outcome.matches is False
+
+
+def test_a_sqlite_date_function_given_now_by_a_column_is_a_documented_limit(
+    tmp_path: Path,
+) -> None:
+    """The detector does not look at the data: ``date(col)`` is accepted, and a world that puts
+    the text 'now' in the column makes it read the current date."""
+    tree = sqlglot.parse_one("SELECT date(time_value) FROM events", read="sqlite")
+    assert volatile_functions(tree, "sqlite") == []
+    with sqlite3.connect(tmp_path / "e.sqlite") as connection:
+        connection.execute("CREATE TABLE events (time_value TEXT)")
+        connection.execute("INSERT INTO events VALUES ('now')")
+        (value,) = connection.execute("SELECT date(time_value) FROM events").fetchone()
+    assert value is not None  # SQLite read the current date from the text 'now'
+
+
+# --- replay: versions, and the host that stays open --------------------------------------------
+
+
+def test_a_report_written_before_0_9_is_refused() -> None:
+    from isitright.core.evidence import CaseReport
+    from isitright.packs.sql.errors import SqlInputError
+    from isitright.packs.sql.replaying import artifact_from_report
+
+    report = _real_report_with_finding()
+    artifact = artifact_from_report(report)
+    assert artifact.version == "0.9"
+    old = report.model_copy(
+        update={
+            "comparison_policy": {
+                k: v for k, v in report.comparison_policy.items() if k != "numeric_policy"
+            }
+        }
+    )
+    assert isinstance(old, CaseReport)
+    with pytest.raises(SqlInputError, match=r"before isitright 0\.9"):
+        artifact_from_report(old)
+
+
+_FINDING: list[Any] = []
+
+
+def _real_report_with_finding() -> Any:
+    if not _FINDING:
+        import tempfile
+
+        database = _database(
+            Path(tempfile.mkdtemp()) / "r.sqlite", [(1, "a", 70), (2, "b", 80), (3, "c", 90)]
+        )
+        _FINDING.append(
+            check(
+                database=database,
+                reference_sql="SELECT name, score FROM results ORDER BY score",
+                candidate_sql="SELECT name, score FROM results ORDER BY score DESC",
+                config=FAST,
+            )
+        )
+    return _FINDING[0]
+
+
+def test_an_old_artifact_and_an_old_exported_case_are_refused() -> None:
+    from isitright.core.replay import ReplayArtifact
+    from isitright.packs.sql.errors import SqlInputError
+    from isitright.packs.sql.replaying import export_eval_cases, replay_artifact, rerun_eval_case
+
+    report = _real_report_with_finding()
+    old = ReplayArtifact(pack="sql", case_id="x", world={"rows": {}})
+    assert old.version == "0.8"
+    with pytest.raises(SqlInputError, match=r"before isitright 0\.9"):
+        replay_artifact(old)
+    (case,) = export_eval_cases(report)
+    assert case.payload["artifact_version"] == "0.9"
+    assert rerun_eval_case(case)["reproduced"] is True
+    without = case.model_copy(
+        update={"payload": {k: v for k, v in case.payload.items() if k != "artifact_version"}}
+    )
+    with pytest.raises(SqlInputError, match=r"before isitright 0\.9"):
+        rerun_eval_case(without)
+
+
+def test_a_new_artifact_of_an_explicitly_ordered_comparison_without_order_by_replays() -> None:
+    report = _real_report_with_finding()
+    # a reference with an ORDER BY: its sort keys are recorded, never "none"
+    assert report.comparison_policy["order_keys"] is not None
+    assert replay_report(report)["reproduced"] is True
+
+
+def test_the_postgres_host_stays_open_for_the_boundary_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from isitright.core.replay import ReplayArtifact
+    from isitright.packs.sql import replaying
+
+    class Closed(RuntimeError):
+        pass
+
+    class FakePostgres:
+        version = "fake"
+
+        def __init__(self, schema: Any) -> None:
+            self.closed = False
+            self.boundary_reads = 0
+
+        def __enter__(self) -> "FakePostgres":
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            self.closed = True
+
+        def run_pair(self, data: Any, reference: str, candidate: str, **kw: Any) -> Any:
+            return _result(COLUMNS, [("a", 10)]), _result(COLUMNS, [("b", 20)])
+
+        def run_one(self, data: Any, sql: str, **kw: Any) -> QueryResult:
+            if self.closed:
+                raise Closed("the host was closed before the boundary was read")
+            self.boundary_reads += 1
+            assert "LIMIT" not in sql.upper()
+            return _result(COLUMNS, [("a", 10), ("b", 20)])  # a clean cut
+
+    monkeypatch.setattr(replaying, "PostgresHost", FakePostgres)
+    policy = _policy("SELECT name, score FROM t ORDER BY score LIMIT 1", "postgres")
+    artifact = ReplayArtifact(
+        pack="sql",
+        version="0.9",
+        case_id="pg",
+        world={
+            "rows": {
+                "t": [
+                    {"id": 1, "name": "a", "score": 10},
+                    {"id": 2, "name": "b", "score": 20},
+                ]
+            }
+        },
+        host={
+            "engine": "postgres",
+            "dialect": "postgres",
+            "schema_ddl": ["CREATE TABLE t (id integer PRIMARY KEY, name text, score integer)"],
+        },
+        inputs={
+            "reference_sql": "SELECT name, score FROM t ORDER BY score LIMIT 1",
+            "candidate_sql": "SELECT name, score FROM t ORDER BY score DESC LIMIT 1",
+            "comparison_policy": policy.model_dump(mode="json"),
+            "validity_tiers": ["STRUCTURAL"],
+        },
+        expected={"disagrees": True},
+    )
+    observed = replaying._rerun(artifact)
+    assert observed["disagrees"] is True  # not inconclusive: the boundary was read before closing
+
+
+def test_the_spider2_preset_records_the_tolerance_the_vector_comparison_applies() -> None:
+    fields = preset_fields("spider2")
+    assert fields["float_absolute_tolerance"] == 1e-2
+    assert fields["float_relative_tolerance"] == 0.0  # the vector comparison has no relative part

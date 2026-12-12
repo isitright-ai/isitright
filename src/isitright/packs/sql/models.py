@@ -199,6 +199,10 @@ class ComparisonPolicy(ContractModel):
     """The reference has a top-level LIMIT or OFFSET, so a tie group may be cut."""
     order_offset: int | None = 0
     """The reference's OFFSET (0 when it has none); None when it is not a plain number."""
+    collation_unknown: bool = False
+    """A text sort key may be compared under a collation the comparison does not know (an
+    explicit COLLATE, or a column declared with one). The supported engines' default collations
+    tie exactly equal text only."""
     unordered_rows_are_multiset: bool = True
     """False when ``rows_as_set``: duplicate rows collapse, so rows are compared as a set."""
 

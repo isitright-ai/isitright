@@ -8,6 +8,7 @@ audit itself recorded is, in a fresh in-memory database.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from typing import Any
 
@@ -30,7 +31,7 @@ from isitright.packs.sql.errors import SqlInputError
 from isitright.packs.sql.fixture_replay import _replay_fixture_authorizer
 from isitright.packs.sql.hosts import DuckdbHost, PostgresHost, SqlHost, SqliteHost
 from isitright.packs.sql.mapping import SqlModel, build_model, decode, to_database_state
-from isitright.packs.sql.models import ComparisonPolicy, OrderingPolicy, QueryResult
+from isitright.packs.sql.models import ComparisonPolicy, QueryResult
 from isitright.packs.sql.ordering import without_cut
 from isitright.packs.sql.postgres_ddl import (
     Schema,
@@ -91,14 +92,37 @@ def _replay_comparison(
     return {"disagrees": not outcome.matches}
 
 
+_OLD_ARTIFACT = (
+    "this report or replay artifact was written before isitright 0.9 and cannot be replayed or "
+    "exported: its comparison did not record how ties and cut rows were read, so a replay could "
+    "not tell a counterexample from an undecided comparison. Run the audit again with 0.9."
+)
+
+
+def _recorded_policy(artifact: ReplayArtifact) -> ComparisonPolicy:
+    try:
+        return ComparisonPolicy.model_validate(
+            {
+                k: v
+                for k, v in artifact.inputs.get("comparison_policy", {}).items()
+                if k in ComparisonPolicy.model_fields
+            }
+        )
+    except ValueError as error:
+        raise SqlInputError("invalid comparison policy in report") from error
+
+
 def artifact_from_report(report: CaseReport) -> ReplayArtifact:
     """The replay artifact for a report's first finding."""
     if report.divergence_status is not DivergenceStatus.COUNTEREXAMPLE_FOUND or not report.findings:
         raise SqlInputError("case report does not contain counterexample evidence")
+    if "numeric_policy" not in report.comparison_policy:
+        raise SqlInputError(_OLD_ARTIFACT)
     finding = report.findings[0]
     sql = report.extensions.get("sql", {})
     return ReplayArtifact(
         pack="sql",
+        version="0.9",
         case_id=report.case_id,
         world={"rows": finding.divergence["candidate_state"]},
         host={
@@ -190,9 +214,18 @@ def _rerun(
         assert pg is not None
         parse_query(reference, pg, allow_qualified=True)
         parse_query(candidate, pg, allow_qualified=True)
-    host: SqlHost
-    if engine == "sqlite":
-        host = SqliteHost(db)
+    # The host stays open until the whole comparison is done: the boundary query of a limited
+    # reference runs on it after both outputs are read.
+    with contextlib.ExitStack() as stack:
+        host: SqlHost
+        if engine == "sqlite":
+            host = SqliteHost(db)
+        elif engine == "postgres":
+            assert pg is not None
+            host = stack.enter_context(PostgresHost(pg))
+        else:
+            assert pg is not None
+            host = DuckdbHost(pg)
         left, right = host.run_pair(
             data,
             reference,
@@ -200,69 +233,33 @@ def _rerun(
             timeout_seconds=timeout_seconds,
             max_result_rows=max_result_rows,
         )
-    elif engine == "postgres":
-        assert pg is not None
-        with PostgresHost(pg) as postgres:
-            host = postgres
-            left, right = host.run_pair(
-                data,
-                reference,
-                candidate,
+        policy = _recorded_policy(artifact)
+        reference_tree = (
+            validate_read_only_query(reference).expression
+            if engine == "sqlite"
+            else parse_query(reference, pg, allow_qualified=True)  # type: ignore[arg-type]
+        )
+        ordered = reference_tree.args.get("order") is not None
+        unlimited = (
+            without_cut(reference_tree).sql(dialect=rules.read) if policy.order_limited else None
+        )
+        return {
+            "reference_result": left.model_dump(mode="json"),
+            "candidate_result": right.model_dump(mode="json"),
+            **_replay_comparison(
+                left,
+                right,
+                policy,
+                ordered,
+                host=host,
+                data=data,
+                unlimited=unlimited,
                 timeout_seconds=timeout_seconds,
                 max_result_rows=max_result_rows,
-            )
-    else:
-        assert pg is not None
-        host = DuckdbHost(pg)
-        left, right = host.run_pair(
-            data,
-            reference,
-            candidate,
-            timeout_seconds=timeout_seconds,
-            max_result_rows=max_result_rows,
-        )
-    try:
-        policy = ComparisonPolicy.model_validate(
-            {
-                k: v
-                for k, v in artifact.inputs.get("comparison_policy", {}).items()
-                if k in ComparisonPolicy.model_fields
-            }
-        )
-    except ValueError as error:
-        raise SqlInputError("invalid ordering policy in report") from error
-    ordered = (
-        validate_read_only_query(reference).top_level_ordered
-        if engine == "sqlite"
-        else parse_query(reference, pg, allow_qualified=True).args.get("order") is not None  # type: ignore[arg-type]
-    )
-    if policy.ordering is OrderingPolicy.AUTO and policy.effective_ordering is None:
-        policy = policy.model_copy(update={"ordering": OrderingPolicy.AUTO})
-    reference_tree = (
-        validate_read_only_query(reference).expression
-        if engine == "sqlite"
-        else parse_query(reference, pg, allow_qualified=True)  # type: ignore[arg-type]
-    )
-    unlimited = (
-        without_cut(reference_tree).sql(dialect=rules.read) if policy.order_limited else None
-    )
-    return {
-        "reference_result": left.model_dump(mode="json"),
-        "candidate_result": right.model_dump(mode="json"),
-        **_replay_comparison(
-            left,
-            right,
-            policy,
-            ordered,
-            host=host,
-            data=data,
-            unlimited=unlimited,
-            timeout_seconds=timeout_seconds,
-            max_result_rows=max_result_rows,
-        ),
-        "engine_version": host.version,
-        "execution_engine": engine,
-    }
+            ),
+            "engine_version": host.version,
+            "execution_engine": engine,
+        }
 
 
 def _rerun_warehouse(
@@ -291,16 +288,7 @@ def _rerun_warehouse(
         timeout_seconds=timeout_seconds,
         max_result_rows=max_result_rows,
     )
-    try:
-        policy = ComparisonPolicy.model_validate(
-            {
-                k: v
-                for k, v in artifact.inputs.get("comparison_policy", {}).items()
-                if k in ComparisonPolicy.model_fields
-            }
-        )
-    except ValueError as error:
-        raise SqlInputError("invalid comparison policy in report") from error
+    policy = _recorded_policy(artifact)
     unlimited = None
     if policy.order_limited:
         cut_tree = sqlglot.parse_one(translations[0], read="duckdb")
@@ -332,6 +320,8 @@ def replay_artifact(
     max_result_rows: int = REPLAY_MAX_RESULT_ROWS,
 ) -> dict[str, Any]:
     """Rebuild the recorded state and compare both outputs on the recorded engine."""
+    if artifact.version != "0.9":
+        raise SqlInputError(_OLD_ARTIFACT)
     if timeout_seconds <= 0 or max_result_rows < 1:
         raise SqlInputError("budgets must be positive")
     observed: dict[str, Any] = {}
@@ -382,6 +372,7 @@ def export_eval_cases(report: CaseReport) -> list[EvalCase]:
                 "comparison_policy": artifact.inputs["comparison_policy"],
                 "constraints": artifact.inputs.get("constraints"),
                 "validity_tiers": artifact.inputs["validity_tiers"],
+                "artifact_version": artifact.version,
             },
             expectation={
                 "outputs_differ": True,
@@ -397,6 +388,7 @@ def rerun_eval_case(case: EvalCase) -> dict[str, Any]:
     """Rerun an exported case; `reproduced` is True when the programs still disagree as recorded."""
     artifact = ReplayArtifact(
         pack="sql",
+        version="0.9" if case.payload.get("artifact_version") == "0.9" else "0.8",
         case_id=case.case_id,
         world={"rows": case.payload["state_rows"]},
         host={

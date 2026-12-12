@@ -72,6 +72,13 @@ def order_keys(expression: exp.Query, dialect: str) -> list[OrderKey] | None:
     return keys
 
 
+def order_collated(expression: exp.Query) -> bool:
+    """Whether the ORDER BY names a collation (``ORDER BY name COLLATE "C"``): text keys are then
+    compared under one the comparison does not know."""
+    order = expression.args.get("order")
+    return order is not None and order.find(exp.Collate) is not None
+
+
 def _normalized(expression: exp.Query, dialect: str) -> exp.Query:
     """A copy with unquoted identifiers normalized as the dialect reads them (quoted ones and
     string literals keep their case). When the query reads one table only, a column qualifier
@@ -85,14 +92,6 @@ def _normalized(expression: exp.Query, dialect: str) -> exp.Query:
                 column.set(part, None)
     assert isinstance(tree, exp.Query)
     return tree
-
-
-def _output_name(projection: exp.Expression) -> str | None:
-    if isinstance(projection, exp.Alias):
-        return projection.alias
-    if isinstance(projection, exp.Column):
-        return projection.name
-    return None
 
 
 def _resolve(
@@ -109,15 +108,16 @@ def _resolve(
             return unresolved
         return OrderKey(ordinal=position, descending=descending)
     if has_star:
-        if isinstance(target, exp.Column):
+        # a qualifier that is still there names one of several sources: the result's bare column
+        # names cannot say which of them it is
+        if isinstance(target, exp.Column) and not target.table:
             return OrderKey(name=target.name, descending=descending)
         return unresolved
     if isinstance(target, exp.Column) and not target.table:
         named = [
             index
             for index, projection in enumerate(projections, start=1)
-            if (_output_name(projection) or "").lower() == target.name.lower()
-            and isinstance(projection, exp.Alias)
+            if isinstance(projection, exp.Alias) and projection.alias == target.name
         ]
         if named:  # a bare name that is an output alias is read as that alias, or not at all
             if len(named) == 1 and _alias_is_clear(
@@ -140,14 +140,14 @@ def _alias_is_clear(name: str, aliased: exp.Expression, projections: list[exp.Ex
     expression reads a column of that name (``SELECT x * 2 AS x, x AS y ... ORDER BY x`` is not)."""
     inner = _unalias(aliased)
     if not isinstance(inner, exp.Column) and any(
-        column.name.lower() == name.lower() for column in inner.find_all(exp.Column)
+        column.name == name for column in inner.find_all(exp.Column)
     ):
         return False  # the alias hides a column it is computed from: two readings
     for projection in projections:
         if projection is aliased:
             continue
         for column in projection.find_all(exp.Column):
-            if column.name.lower() == name.lower():
+            if column.name == name:
                 return False
     return True
 

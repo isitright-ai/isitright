@@ -56,13 +56,19 @@ Set `--ordering unordered` when the question does not care about order even thou
 sorts, and `--ordering ordered` when it does even though the reference does not sort.
 
 **Ties under `ORDER BY`.** With an ordered comparison, the reference's sort keys split its rows
-into groups of equal keys. A key is resolved to a result column only when it is certainly that
+into groups of equal keys. The groups are read from the reference as the engine returned it, so
+`--null-as-zero` or `--numeric-policy by_value` change how the output is compared, never which
+sort keys tie (NULL and 0 are different keys). A key is resolved to a result column only when it is certainly that
 column: a column number, an unambiguous output alias, or an expression that is, structurally, one
 of the returned expressions (a string literal or a quoted identifier keeps its case; a qualified
 and an unqualified column are one only when the query reads a single table). Otherwise it is
 unresolved. Keys tie when they are exactly equal (numbers by exact value, never within a
-tolerance); text is read coarsely (case, accents and trailing spaces ignored) because the engine's
-collation is not known, so rows whose text keys a case-insensitive collation would tie are one group. The candidate's rows must come in the same order across groups and may come in any
+tolerance). Text keys tie when exactly equal, which is how the default collations of the
+supported engines behave (SQLite BINARY, PostgreSQL deterministic collations, DuckDB, BigQuery,
+Trino, PrestoDB). When the query names a collation (`ORDER BY name COLLATE ...`) or a table is
+declared with one, the collation is not known: if the verdict is only a different order among text
+keys that differ in case, accents or trailing spaces, it is `INCONCLUSIVE`; a difference that
+survives that reading is still a counterexample. Collations are not emulated. The candidate's rows must come in the same order across groups and may come in any
 order within a group, so `ORDER BY amount_owed` against `ORDER BY amount_owed, province DESC` is
 not a counterexample when two rows owe the same amount, and `ORDER BY score ASC` against
 `ORDER BY score DESC` still is. Two cases are not decided by the reference, and a difference in
@@ -81,7 +87,11 @@ counterexample:
   the engine's choice, so another choice is not a disagreement.
 
 A different row count (or output width) is still a counterexample, and so is a difference in a group
-the cut does not touch. A world in which the reference is
+the cut does not touch. This holds for every comparison mode: `--ordering unordered`, `ordered`,
+column vectors and the benchmark presets all ask whether the cut leaves the rows open, because
+ignoring the order of the rows is not ignoring which rows come back. With set semantics (the
+`bird` preset) the number of distinct rows is not decided while the cut leaves the rows open
+either. A world in which the reference is
 underdetermined is skipped by the search; a search with no other world to judge is `INCONCLUSIVE`.
 A report written by 0.8 holds no sort keys and replays with the positional comparison it used.
 `isitright sql replay` reads the boundary again on the recorded engine; if the cut falls in a tie
@@ -98,16 +108,22 @@ second time and compared with the first as whole rows in their positions, as a m
 vectors, set semantics, NULL as 0, a column projection) applies to it. If the two results differ,
 or the second run fails, the case is `INCONCLUSIVE`. This check needs your data, so a schema-only
 run skips it. The list of volatile functions is a detector of known names, not a guarantee that
-accepted SQL is deterministic; in SQLite a date or time call is refused unless its time value is
-shown fixed (a literal other than `'now'`, a column, or an expression over columns).
+accepted SQL is deterministic. In SQLite a date or time call is refused when its time value is
+`'now'`, missing, or built from constants alone (`datetime('n' || 'ow')`); one that reads a column
+is accepted, and a generated world can put the text `'now'` in that column, so `date(col)` would
+then read the current date: the detector does not look at the data.
 
 **Numbers.** `--numeric-policy strict` (the default) compares a number with a number of the same
 kind: the integer `1` and the float `1.0` differ. `--numeric-policy by_value` compares integers,
 decimals and floats by value: integers and decimals exactly (`9007199254740992` differs from
 `9007199254740993`, `1.000000000000000001` from `1.0`), a float exactly under `--float-mode exact`
 (the float's exact value, so `0.1` is not the decimal `0.1`), and under the float tolerance
-otherwise. In a column that holds a float, the numbers are then compared as floats under that
-tolerance. Booleans and text are never numbers.
+otherwise, between floats. A column that holds both floats and exact numbers is compared exactly
+first (the float as the exact value of its bits); if that differs and a float comparison under the
+tolerance would match, the result is `INCONCLUSIVE` ("mixed exact and floating-point numbers"),
+never a match through lost precision. The benchmark-style vector comparison
+(`--column-vectors`, `--column-policy contained`) has its own numeric rule: it reads numbers (and
+text that reads as one) as floats under the absolute tolerance. Booleans and text are never numbers.
 
 **Benchmark-inspired presets.** `--preset bird` and `--preset spider2` set the comparison in the
 manner of that benchmark's evaluator, as far as it was read and isitright can express it. They are
