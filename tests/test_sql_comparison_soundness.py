@@ -937,7 +937,7 @@ def test_a_sqlite_date_function_given_now_by_a_column_is_a_documented_limit(
 def test_a_report_written_before_0_9_is_refused() -> None:
     from isitright.core.evidence import CaseReport
     from isitright.packs.sql.errors import SqlInputError
-    from isitright.packs.sql.replaying import artifact_from_report
+    from isitright.packs.sql.replaying import artifact_from_report, export_eval_cases
 
     report = _real_report_with_finding()
     artifact = artifact_from_report(report)
@@ -951,7 +951,9 @@ def test_a_report_written_before_0_9_is_refused() -> None:
     )
     assert isinstance(old, CaseReport)
     with pytest.raises(SqlInputError, match=r"before isitright 0\.9"):
-        artifact_from_report(old)
+        replay_report(old)
+    with pytest.raises(SqlInputError, match=r"before isitright 0\.9"):
+        export_eval_cases(old)
 
 
 _FINDING: list[Any] = []

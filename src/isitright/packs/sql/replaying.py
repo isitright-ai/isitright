@@ -99,7 +99,7 @@ _OLD_ARTIFACT = (
 )
 
 
-def _recorded_policy(artifact: ReplayArtifact) -> ComparisonPolicy:
+def _recorded_policy(artifact: ReplayArtifact, what: str = "ordering") -> ComparisonPolicy:
     try:
         return ComparisonPolicy.model_validate(
             {
@@ -109,15 +109,20 @@ def _recorded_policy(artifact: ReplayArtifact) -> ComparisonPolicy:
             }
         )
     except ValueError as error:
-        raise SqlInputError("invalid comparison policy in report") from error
+        raise SqlInputError(f"invalid {what} policy in report") from error
+
+
+def _require_current(report: CaseReport) -> None:
+    """A report written before 0.9 recorded no ``numeric_policy`` in its comparison policy (every
+    0.9 audit does), and nothing about how ties and cut rows were read."""
+    if "numeric_policy" not in report.comparison_policy:
+        raise SqlInputError(_OLD_ARTIFACT)
 
 
 def artifact_from_report(report: CaseReport) -> ReplayArtifact:
     """The replay artifact for a report's first finding."""
     if report.divergence_status is not DivergenceStatus.COUNTEREXAMPLE_FOUND or not report.findings:
         raise SqlInputError("case report does not contain counterexample evidence")
-    if "numeric_policy" not in report.comparison_policy:
-        raise SqlInputError(_OLD_ARTIFACT)
     finding = report.findings[0]
     sql = report.extensions.get("sql", {})
     return ReplayArtifact(
@@ -288,7 +293,7 @@ def _rerun_warehouse(
         timeout_seconds=timeout_seconds,
         max_result_rows=max_result_rows,
     )
-    policy = _recorded_policy(artifact)
+    policy = _recorded_policy(artifact, "comparison")
     unlimited = None
     if policy.order_limited:
         cut_tree = sqlglot.parse_one(translations[0], read="duckdb")
@@ -350,11 +355,13 @@ def replay_artifact(
 
 
 def replay_report(report: CaseReport, **limits: Any) -> dict[str, Any]:
+    _require_current(report)
     return replay_artifact(artifact_from_report(report), **limits)
 
 
 def export_eval_cases(report: CaseReport) -> list[EvalCase]:
     """Each finding as a new eval case: a fixture state, both programs and the expectation."""
+    _require_current(report)
     artifact = artifact_from_report(report)
     return [
         EvalCase(
