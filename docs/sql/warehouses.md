@@ -395,7 +395,11 @@ Two benchmark-inspired presets set these together. Each was derived from the eva
 
 The presets are not shown to conform to the evaluators. `tests/preset_conformance_cases.json` holds
 cases with the answer each evaluator's code gives (a reading, not a run) and the answer isitright
-gives; running the pinned evaluators on them and recording the result is not done. Known
+gives; running the pinned evaluators on them and recording the result is not done.
+`benchmarks/preset_harness/` holds a standalone harness for it (the evaluators' comparison
+functions extracted unedited at the pinned commits, 37 synthetic cases, a README with the setup and
+the commands); it has not been run, and until its results are reviewed the presets stay
+benchmark-inspired. Known
 differences: Spider's `isclose(abs_tol=0.01)` keeps its default relative tolerance of `1e-9` and
 isitright's vector comparison does not (they differ for values near a billion or more; the
 `spider2` preset records a relative tolerance of 0 because that is what is applied); Python's

@@ -21,3 +21,6 @@ release-readiness*
 .codex-*
 .hypothesis/
 /site/
+
+# harness results are read by a person, not committed
+benchmarks/preset_harness/results/
