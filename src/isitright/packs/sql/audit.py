@@ -19,6 +19,9 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Self
 
+import sqlglot
+from sqlglot import exp
+
 from isitright.core.constraints import (
     Constraint,
     PythonConstraint,
@@ -65,7 +68,9 @@ from isitright.packs.sql.analysis import (
 )
 from isitright.packs.sql.comparison import (
     ComparisonError,
+    CutTies,
     compare_results,
+    cut_ties_of,
     difference_kind,
     resolve_ordering,
 )
@@ -94,6 +99,7 @@ from isitright.packs.sql.models import (
     CanonicalValueKind,
     CheckConfig,
     ComparisonPolicy,
+    OrderingPolicy,
     QueryResult,
     SuiteCase,
 )
@@ -106,6 +112,7 @@ from isitright.packs.sql.nested_paths import (
     describe,
     nested_paths,
 )
+from isitright.packs.sql.ordering import is_limited, literal_offset, order_keys, without_cut
 from isitright.packs.sql.postgres_ddl import (
     Schema,
     _validate_domain_schema,
@@ -135,6 +142,7 @@ from isitright.packs.sql.validation import (
     CandidateStateValidator,
     ValidatorStatus,
 )
+from isitright.packs.sql.volatile import volatile_functions
 from isitright.packs.sql.warehouse_ddl import parse_warehouse_schema
 from isitright.packs.sql.warehouse_sql import (
     Translation,
@@ -603,6 +611,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             column_vectors=config.column_vectors,
             null_as_zero=config.null_as_zero,
             reference_columns=config.reference_columns,
+            numeric_policy=config.numeric_policy,
+            rows_as_set=config.rows_as_set,
+            order_keys=order_keys(reference_statement.expression),
+            order_limited=is_limited(reference_statement.expression),
+            order_offset=literal_offset(reference_statement.expression),
         ).model_copy(
             update={
                 "effective_ordering": resolve_ordering(
@@ -692,9 +705,37 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 max_result_rows=config.max_result_rows,
             )
 
+        unlimited_text = self._unlimited_reference(reference_statement, host_texts[0], policy)
+
+        def cutter(state: State, reference: QueryResult) -> Callable[[], CutTies] | None:
+            """How to learn, only if rows differ, whether the reference's LIMIT cuts a tie."""
+            if unlimited_text is None:
+                return None
+
+            def cut() -> CutTies:
+                try:
+                    full, _ = self.host.run_pair(
+                        to_database_state(p.model, state),
+                        unlimited_text,
+                        unlimited_text,
+                        timeout_seconds=config.timeout_seconds,
+                        max_result_rows=config.max_result_rows,
+                    )
+                except QueryExecutionError:
+                    return CutTies(True, True)
+                return cut_ties_of(policy, reference, full)
+
+            return cut
+
         def disagrees(state: State) -> tuple[bool, QueryResult, QueryResult, str | None]:
             left, right = run(state)
-            outcome = compare_results(left, right, policy=policy, reference_has_order_by=ordered)
+            outcome = compare_results(
+                left,
+                right,
+                policy=policy,
+                reference_has_order_by=ordered,
+                cut_ties=cutter(state, left),
+            )
             return (not outcome.matches, left, right, outcome.difference)
 
         def native_status(state: State) -> tuple[str, Any, Any, Any]:
@@ -713,7 +754,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         max_result_rows=config.max_result_rows,
                     )
                     outcome = compare_results(
-                        left, right, policy=policy, reference_has_order_by=ordered
+                        left,
+                        right,
+                        policy=policy,
+                        reference_has_order_by=ordered,
+                        cut_ties=cutter(state, left),
                     )
                     verdict = "agree" if outcome.matches else "differ"
                     self._native_cache[key] = (verdict, left, right, outcome.difference)
@@ -756,7 +801,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     except QueryDataError as error:  # the candidate errors natively too
                         right = error_result(str(error))
                     outcome = compare_results(
-                        left, right, policy=policy, reference_has_order_by=ordered
+                        left,
+                        right,
+                        policy=policy,
+                        reference_has_order_by=ordered,
+                        cut_ties=cutter(state, left),
                     )
                     verdict = "agree" if outcome.matches else "differ"
                     self._native_cache[key] = (verdict, left, right, outcome.difference)
@@ -794,10 +843,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             assert isinstance(self.host, SqliteHost)
             outputs = self.host.run_each(
                 to_database_state(p.model, p.original),
-                [case.reference_sql, case.candidate_sql],
+                [case.reference_sql, case.candidate_sql, case.reference_sql],
                 timeout_seconds=config.timeout_seconds,
                 max_result_rows=config.max_result_rows,
             )
+            outputs, reference_again = outputs[:2], outputs[2]
             failures = [
                 (name, item)
                 for name, item in zip(("reference", "candidate"), outputs, strict=True)
@@ -840,8 +890,23 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             assert isinstance(first, QueryResult) and isinstance(second, QueryResult)
             left, right = first, second
             try:
+                if (
+                    isinstance(reference_again, QueryResult)
+                    and not compare_results(
+                        left,
+                        reference_again,
+                        policy=policy.model_copy(update={"ordering": OrderingPolicy.UNORDERED}),
+                    ).matches
+                ):
+                    raise ComparisonError(
+                        "the reference returned different results on two runs over the same data"
+                    )
                 outcome = compare_results(
-                    left, right, policy=policy, reference_has_order_by=ordered
+                    left,
+                    right,
+                    policy=policy,
+                    reference_has_order_by=ordered,
+                    cut_ties=cutter(p.original, left),
                 )
             except ComparisonError as error:
                 errors.append(
@@ -1177,6 +1242,34 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
     # --- helpers ------------------------------------------------------------------------------
 
     def _statement(self, sql: str) -> SqlStatement:
+        # Looked for before the dialect's own parser, which would refuse some of these functions
+        # (a random number) as unsupported syntax without saying which function it was.
+        try:
+            tree = sqlglot.parse_one(sql, read=self.dialect.read)
+        except sqlglot.errors.SqlglotError:
+            tree = None
+        volatile = volatile_functions(tree, self.dialect.read) if tree is not None else []
+        if volatile:
+            raise SqlValidationError(
+                "the query calls a function whose result can differ between runs "
+                f"({', '.join(volatile)}), so it cannot be compared"
+            )
+        return self._parsed_statement(sql)
+
+    def _unlimited_reference(
+        self, statement: SqlStatement, host_text: str, policy: ComparisonPolicy
+    ) -> str | None:
+        """The reference without its LIMIT and OFFSET, as the host runs it, or None when it has
+        neither (or no sort keys): used to see whether the cut falls inside a tie group."""
+        if not policy.order_limited or policy.order_keys is None:
+            return None
+        if self.dialect.warehouse:
+            tree = sqlglot.parse_one(host_text, read="duckdb")
+            assert isinstance(tree, exp.Query)
+            return without_cut(tree).sql(dialect="duckdb")
+        return without_cut(statement.expression).sql(dialect=self.dialect.read)
+
+    def _parsed_statement(self, sql: str) -> SqlStatement:
         if self.engine == "sqlite":
             return validate_read_only_query(sql)
         assert self.prepared.pg is not None
@@ -1276,13 +1369,43 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         return "NATIVE_UNVERIFIED"
 
     def _verification(
-        self, native: tuple[str, Any, Any, Any], *, minimized_agrees: bool = False
+        self,
+        native: tuple[str, Any, Any, Any],
+        *,
+        found_kind: str | None,
+        minimized_agrees: bool = False,
     ) -> VerificationRecord | None:
         """What native re-execution said about the world a finding shows. ``minimized_agrees``: the
-        world shown is the one found before minimizing, as the minimized one agrees natively."""
+        world shown is the one found before minimizing, as the minimized one agrees natively.
+        ``found_kind``: the kind of disagreement found on the emulating engine. The native engine
+        confirms the finding only when its disagreement is of that kind; a disagreement of another
+        kind on the same world is kept as an observation and not counted as confirmation."""
         if self.engine != "duckdb":
             return None
-        status, _, _, note = native
+        status, native_left, native_right, note = native
+        native_kind = (
+            difference_kind(native_left, native_right)
+            if status == "differ" and native_left is not None and native_right is not None
+            else None
+        )
+        if status == "differ" and native_kind != found_kind:
+            where = (
+                self._confirm_host.engine
+                if self.dialect.warehouse and self._confirm_host is not None
+                else "postgres"
+            )
+            return VerificationRecord(
+                status="DIFFERENT_CATEGORY",
+                engine=where,
+                found_category=found_kind,
+                native_category=native_kind,
+                note=(
+                    f"re-executed on {where}: the results differ there, but in another way. "
+                    f"Found on the emulating engine: {_kind_words(found_kind)}. "
+                    f"Seen natively: {_kind_words(native_kind)}. The disagreement found is not "
+                    "confirmed natively; both observations are kept (see native_results)"
+                ),
+            )
         if self.dialect.warehouse:
             host = self._confirm_host
             label = host.engine if host is not None else None
@@ -1290,6 +1413,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 return VerificationRecord(
                     status="VERIFIED",
                     engine=label,
+                    found_category=found_kind,
+                    native_category=native_kind,
                     note=(
                         f"re-executed on {label} with the state inlined; the results differ on "
                         "the world shown, which is the larger world found before minimizing. The "
@@ -1301,7 +1426,10 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 return VerificationRecord(
                     status="VERIFIED",
                     engine=label,
-                    note=f"re-executed on {label} with the state inlined; the results differ there",
+                    found_category=found_kind,
+                    native_category=native_kind,
+                    note=f"re-executed on {label} with the state inlined; the results differ there"
+                    f" in the same way as the difference found ({_kind_words(found_kind)})",
                 )
             if status == "agree":
                 return VerificationRecord(
@@ -1324,7 +1452,10 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             return VerificationRecord(
                 status="VERIFIED",
                 engine=engine,
-                note="re-executed on a disposable PostgreSQL instance; the results differ there",
+                found_category=found_kind,
+                native_category=native_kind,
+                note="re-executed on a disposable PostgreSQL instance; the results differ there "
+                f"in the same way as the difference found ({_kind_words(found_kind)})",
             )
         return VerificationRecord(
             status="NOT_VERIFIED",
@@ -1529,7 +1660,9 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 **minimized_world,
             },
             fidelity=self._fidelity(
-                self._verification(native_shown, minimized_agrees=attached is not None)
+                self._verification(
+                    native_shown, found_kind=found_kind, minimized_agrees=attached is not None
+                )
             ),
             replay=ReplayRecord(artifact="counterexample.sql"),
             minimization={
@@ -1832,6 +1965,17 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             elapsed_seconds=time.monotonic() - started,
             metadata={"engine": self.engine},
         )
+
+
+_KIND_WORDS = {
+    "error": "the candidate errors",
+    "row_count": "the row counts differ",
+    "row_values": "the rows have the same count but different values or columns",
+}
+
+
+def _kind_words(kind: str | None) -> str:
+    return _KIND_WORDS.get(kind or "", "no disagreement")
 
 
 def _priority(case: CaseReport) -> int:

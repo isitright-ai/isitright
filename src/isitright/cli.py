@@ -38,6 +38,7 @@ from isitright.packs.sql.dialects import resolve_dialect_and_engine
 from isitright.packs.sql.models import (
     ColumnComparisonPolicy,
     FloatComparisonMode,
+    NumericPolicy,
     OrderingPolicy,
 )
 from isitright.packs.sql.native import (
@@ -48,6 +49,7 @@ from isitright.packs.sql.native import (
     load_connection,
     load_env_file,
 )
+from isitright.packs.sql.presets import preset_fields
 from isitright.packs.sql.reports import ReportFormat, write_case_report, write_suite_report
 from isitright.packs.sql.slicing import (
     DEFAULT_CAP as DEFAULT_SLICE_CAP,
@@ -212,8 +214,10 @@ def _config(
     reference_columns: str | None = None,
     wall_time: float | None = None,
     nested_scope: str = "path",
+    numeric_policy: NumericPolicy = NumericPolicy.STRICT,
+    preset: str | None = None,
 ) -> CheckConfig:
-    return CheckConfig(
+    config = CheckConfig(
         seed=seed,
         max_attempts=max_attempts,
         minimization_max_attempts=minimization_attempts,
@@ -229,7 +233,43 @@ def _config(
         reference_columns=_columns(reference_columns),
         wall_time_seconds=wall_time,
         nested_scope="column" if nested_scope == "column" else "path",
+        numeric_policy=numeric_policy,
     )
+    if preset is None:
+        return config
+    try:
+        return config.model_copy(update=preset_fields(preset))
+    except SqlInputError as error:
+        raise typer.BadParameter(str(error)) from error
+
+
+# CLI option -> the CheckConfig field a preset sets
+_PRESET_OPTIONS = {
+    "column_policy": "column_policy",
+    "ordering": "ordering_policy",
+    "numeric_policy": "numeric_policy",
+    "float_mode": "float_mode",
+    "float_rtol": "float_relative_tolerance",
+    "float_atol": "float_absolute_tolerance",
+    "null_as_zero": "null_as_zero",
+    "column_vectors": "column_vectors",
+}
+
+
+def _check_preset(ctx: typer.Context, preset: str | None) -> None:
+    """A preset sets the comparison options it names: refuse to combine it with the same option
+    given on the command line, so neither silently wins."""
+    if preset is None:
+        return
+    given = [
+        f"--{name.replace('_', '-')}"
+        for name in _PRESET_OPTIONS
+        if getattr(ctx.get_parameter_source(name), "name", None) == "COMMANDLINE"
+    ]
+    if given:
+        raise typer.BadParameter(
+            f"--preset {preset} sets the comparison; do not also give {', '.join(given)}"
+        )
 
 
 def _columns(text: str | None) -> list[int] | None:
@@ -292,6 +332,7 @@ _INPUT_ERRORS = (InputError, SqlInputError, ConstraintInputError, SuiteInputErro
 
 @sql_app.command("check")
 def check_command(
+    ctx: typer.Context,
     reference_sql: Annotated[Path, typer.Option("--reference", exists=True, dir_okay=False)],
     candidate_sql: Annotated[Path, typer.Option("--candidate", exists=True, dir_okay=False)],
     engine: Annotated[
@@ -309,6 +350,20 @@ def check_command(
     null_as_zero: Annotated[
         bool, typer.Option(help="Count NULL as 0 when comparing (a benchmark rule).")
     ] = False,
+    numeric_policy: Annotated[
+        NumericPolicy,
+        typer.Option(
+            help="strict: a number equals one of the same kind (1 differs from 1.0). by_value: "
+            "integers, decimals and floats compare as numbers (1 equals 1.0)."
+        ),
+    ] = NumericPolicy.STRICT,
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            help="Compare as a benchmark's evaluator does: bird or spider2. Sets the column, "
+            "ordering, numeric, float, NULL and vector options; do not combine with them."
+        ),
+    ] = None,
     column_vectors: Annotated[
         bool, typer.Option(help="Compare columns as independent sorted vectors when unordered.")
     ] = False,
@@ -406,6 +461,7 @@ def check_command(
     """Compare one query pair on perturbed worlds of a database or schema."""
     progress = _CandidateProgress()
     try:
+        _check_preset(ctx, preset)
         engine, dialect_name = _resolve(engine, dialect)
         if engine is not Engine.SQLITE and output_dir.exists():
             raise SqlInputError("output directory already exists; choose a new directory")
@@ -446,6 +502,8 @@ def check_command(
                 reference_columns,
                 wall_time,
                 nested_scope.value,
+                numeric_policy,
+                preset,
             ),
             _progress=lambda event: progress.update("Candidate states", event),
             **source,
@@ -507,6 +565,7 @@ def slice_command(
 
 @sql_app.command("suite")
 def suite_command(
+    ctx: typer.Context,
     cases: Annotated[Path, typer.Option(exists=True, dir_okay=False, readable=True)],
     engine: Annotated[
         Engine | None,
@@ -523,6 +582,20 @@ def suite_command(
     null_as_zero: Annotated[
         bool, typer.Option(help="Count NULL as 0 when comparing (a benchmark rule).")
     ] = False,
+    numeric_policy: Annotated[
+        NumericPolicy,
+        typer.Option(
+            help="strict: a number equals one of the same kind (1 differs from 1.0). by_value: "
+            "integers, decimals and floats compare as numbers (1 equals 1.0)."
+        ),
+    ] = NumericPolicy.STRICT,
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            help="Compare as a benchmark's evaluator does: bird or spider2. Sets the column, "
+            "ordering, numeric, float, NULL and vector options; do not combine with them."
+        ),
+    ] = None,
     column_vectors: Annotated[
         bool, typer.Option(help="Compare columns as independent sorted vectors when unordered.")
     ] = False,
@@ -620,6 +693,7 @@ def suite_command(
         raise typer.BadParameter("--verbose and --quiet cannot be used together")
     progress = _CandidateProgress()
     try:
+        _check_preset(ctx, preset)
         engine, dialect_name = _resolve(engine, dialect)
         if engine is not Engine.SQLITE and output_dir.exists():
             raise SqlInputError("output directory already exists; choose a new directory")
@@ -658,6 +732,8 @@ def suite_command(
                 reference_columns,
                 wall_time,
                 nested_scope.value,
+                numeric_policy,
+                preset,
             ),
             _progress=progress.update if not quiet else None,
             **source,
@@ -776,6 +852,11 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
         verification = finding.fidelity.verification
         if verification is not None and verification.status == "VERIFIED" and dialect != "postgres":
             typer.echo(f"Confirmed on {verification.engine} with the state inlined.")
+        elif verification is not None and verification.status == "DIFFERENT_CATEGORY":
+            typer.echo(
+                f"{verification.engine} also disagrees on this world, but in another way; the "
+                "difference found is not confirmed there (see native_results in the report)."
+            )
         elif result.execution_fidelity.found_on == "EMULATED" and dialect != "postgres":
             typer.echo(
                 "DuckDB is an approximation; this difference has not been confirmed on "

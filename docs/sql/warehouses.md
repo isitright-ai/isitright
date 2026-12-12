@@ -200,10 +200,14 @@ labeled `EMULATED` and `verified: false` with its native result (`agree`), so a 
 reproducer for a world the native engine did not confirm. If neither differs, the divergence is an
 emulation artifact and no finding is reported.
 
-`verified_on` means that your engine found a disagreement on the world shown. It does not
-necessarily confirm the particular category of disagreement (an error, a different row count, or
-different values) that DuckDB showed and the headline describes. Compare the native results in the
-finding with the emulated ones before relying on how the queries differ.
+`verified_on` means that your engine showed the same **category** of disagreement on the world
+shown as DuckDB did: the candidate errors, the row counts differ, or the rows have the same count
+and different values (`fidelity.verification.found_category` and `native_category` say which). If
+your engine disagrees on that world in another way, the verification is `DIFFERENT_CATEGORY` and
+`verified_on` stays empty: the disagreement that was found is not confirmed, and both observations
+are kept (the emulated outputs and the headline are what DuckDB showed; `divergence.native_results`
+holds what your engine returned). Read both before relying on how the queries differ. The category
+is coarse: two disagreements of one category can still have different causes.
 
 The text sent has every table replaced by inline rows, typed so that an empty table and an empty
 array are well typed:
@@ -380,6 +384,21 @@ Spider 2.0's evaluator needs options the strict default does not have, all recor
 `--column-policy contained` (each reference column equals some candidate column, at any position),
 `--reference-columns 0,2` (only those reference columns), `--column-vectors`, `--null-as-zero`, and
 `--float-atol 0.01`. With unordered comparison, columns are compared as independent sorted vectors.
+
+Two presets set these together. Each was derived from the evaluator's code, read (not run) on
+2026-12-11 at the commit named:
+
+| Preset | Sets | Derived from |
+| --- | --- | --- |
+| `bird` | unordered rows compared as a **set** (duplicates collapse), positional columns, `--numeric-policy by_value`, exact floats, NULL equals NULL and not 0 | `calculate_ex` in `bird-bench/mini_dev` (commit `1c49a375`, `evaluation/evaluation_ex.py`) and `execute_sql` in `AlibabaResearch/DAMO-ConvAI` (commit `faf75467`, `bird/llm/src/evaluation.py`): `set(predicted_res) == set(ground_truth_res)` on the rows `fetchall()` returns |
+| `spider2` | `--column-policy contained`, unordered, `--column-vectors`, `--null-as-zero`, `--float-atol 0.01`, `--numeric-policy by_value` | `compare_pandas_table` in `xlang-ai/Spider2` (commit `cafb8673`, `spider2-lite/evaluation_suite/evaluate.py`; the snow suite has the same function). It is the comparison the repository's Spider observations were checked against (`tests/spider_evaluator_observations.json`) |
+
+Where isitright cannot express a rule, the preset leaves it out: Spider's per-task `condition_cols`
+is `--reference-columns`, its `ignore_order` flag is fixed to "ignore" in the preset (every gold
+entry shipped with the benchmark sets it), and its reading of a CSV file (text `NA` as missing, a
+date as text) is only approximated. The BIRD evaluator's rule was read in two copies of the code
+that agree; a third version (a different dialect's connector in `mini_dev`) was not read. Neither
+preset was checked against the benchmark's own score on real tasks.
 
 ## Demos
 

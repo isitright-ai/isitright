@@ -55,6 +55,43 @@ every report, so a reviewer can see what "the same" meant.
 Set `--ordering unordered` when the question does not care about order even though the reference
 sorts, and `--ordering ordered` when it does even though the reference does not sort.
 
+**Ties under `ORDER BY`.** With an ordered comparison, the reference's sort keys (a column, an
+output alias, a column number, or an expression the query also returns) split its rows into groups
+of equal keys. The candidate's rows must come in the same order across groups and may come in any
+order within a group, so `ORDER BY amount_owed` against `ORDER BY amount_owed, province DESC` is
+not a counterexample when two rows owe the same amount, and `ORDER BY score ASC` against
+`ORDER BY score DESC` still is. Two cases are not decided by the reference, and a difference in
+them is `INCONCLUSIVE` with the note "reference is underdetermined on this world", never a
+counterexample:
+
+- the reference's `LIMIT` or `OFFSET` cuts through a tie group (`ORDER BY score DESC LIMIT 1` when
+  two rows share the top score), found by running the reference once more without the cut;
+- the reference's sort keys are not among its result columns (`SELECT name ... ORDER BY score`),
+  so the groups cannot be read.
+
+A different row count is still a counterexample. A world in which the reference is
+underdetermined is skipped by the search; a search with no other world to judge is `INCONCLUSIVE`.
+A report written by 0.8 holds no sort keys and replays with the positional comparison it used.
+
+**Queries that differ from themselves.** A query that calls a volatile function (`random`,
+`randomblob`, `now`, `current_timestamp` and the other current-time functions, `uuid` and its
+spellings, sequence functions; and in SQLite `'now'` or no time value in a date function) is
+`UNSUPPORTED`, and the message names the function. On the original data the reference is also run a
+second time; if the two results differ, the case is `INCONCLUSIVE` ("the reference returned
+different results on two runs over the same data"). This check needs your data, so a schema-only
+run skips it.
+
+**Numbers.** `--numeric-policy strict` (the default) compares a number with a number of the same
+kind: the integer `1` and the float `1.0` differ. `--numeric-policy by_value` compares integers,
+decimals and floats as numbers, floats under the float tolerance. Booleans and text are never
+numbers.
+
+**Benchmark presets.** `--preset bird` and `--preset spider2` set the comparison to what the
+evaluator of that benchmark does, as far as isitright can express it. They set the column,
+ordering, numeric, float, NULL and vector options, so combining a preset with one of those options
+is an error. See [Comparing the way a benchmark does](warehouses.md#comparing-the-way-a-benchmark-does)
+for what each rule was derived from.
+
 ## What the search tries
 
 Starting from your rows (or one generated row per table, for a schema-only run), the generic

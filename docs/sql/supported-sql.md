@@ -80,8 +80,12 @@ The supported subset for the warehouse dialects is described on
   be evaluated, or the skipped worlds outnumber the evaluated ones, is reported `INCONCLUSIVE`,
   and a search that skipped some names the number in its headline.
 - **Ordering.** `--ordering auto` treats a top-level `ORDER BY` on the *reference* query as ordered;
-  candidate-only ordering is ignored. Ties without a complete key may still have engine-dependent
-  order.
+  candidate-only ordering is ignored. Rows with equal sort keys may come in any order, and a
+  `LIMIT` through such a tie is `INCONCLUSIVE` (see [How comparison works](index.md#how-comparison-works)).
+- **Volatile functions.** A query that calls `random()`, a current-time function, a UUID or sequence
+  function is `UNSUPPORTED`: it can differ from itself. A query that is non-deterministic in a way
+  no function name shows (`TABLESAMPLE` without a seed, `LIMIT` without `ORDER BY`) is caught only
+  when the reference differs between two runs on your data.
 - **Collations.** Collation behavior is delegated to the engine; comparison does not reproduce custom
   collations.
 - **Reproductions** keep table DDL and standalone unique indexes. Performance-only indexes and

@@ -57,11 +57,12 @@ on which DuckDB reports a divergence is re-executed on a disposable PostgreSQL i
 
 [Minimization](../concepts/minimization-and-replay.md) keeps the native disagreement, so a minimized world is verified too.
 
-**What native verification confirms.** It confirms that the two queries disagree on the world shown.
-It does not necessarily confirm the particular category of disagreement (an error, a different row
-count, or different values): the native engine is asked whether the results differ, and it may differ
-in another way than the emulating engine did. The headline and the outputs of an emulated finding
-describe what the emulating engine showed.
+**What native verification confirms.** It confirms that the native engine disagrees on the world
+shown **in the same way** the emulating engine did: the candidate errors, the row counts differ, or
+the counts agree and the values differ. If the native engine disagrees in another way, the
+verification is `DIFFERENT_CATEGORY`: the disagreement found is not confirmed, `verified_on` stays
+empty and both observations are kept. The headline and the outputs of an emulated finding describe
+what the emulating engine showed; `divergence.native_results` holds what the native engine returned.
 
 **Integer division.** PostgreSQL divides two integers with truncation (`5 / 2` is 2); DuckDB gives
 2.5. The translation rewrites every `/` whose operands are both integers, by declared column types
