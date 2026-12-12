@@ -7,6 +7,11 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+SQL_EVIDENCE_VERSION = "0.9"
+"""Recorded in ``extensions.sql.evidence_version`` of every SQL case report, and the version of
+the SQL replay artifacts. A report or artifact without it was written before 0.9, when the
+comparison recorded nothing about how ties and cut rows were read."""
+
 
 class ContractModel(BaseModel):
     """Base class for closed, deterministic report contracts."""
@@ -176,6 +181,9 @@ class OrderKey(ContractModel):
 
     ordinal: int | None = None
     name: str | None = None
+    fold_case: bool = False
+    """``name`` is matched to the result's column names ignoring case (SQLite and BigQuery report
+    a column in the case it was declared in); otherwise exactly."""
     descending: bool = False
 
 
@@ -200,9 +208,10 @@ class ComparisonPolicy(ContractModel):
     order_offset: int | None = 0
     """The reference's OFFSET (0 when it has none); None when it is not a plain number."""
     collation_unknown: bool = False
-    """A text sort key may be compared under a collation the comparison does not know (an
-    explicit COLLATE, or a column declared with one). The supported engines' default collations
-    tie exactly equal text only."""
+    """The reference names a collation (``COLLATE`` anywhere in the query) or a table is declared
+    with one, so text sort keys may tie and order under rules the comparison does not know. The
+    default collations of the supported engines tie exactly equal text only, unless the database
+    or dataset default was changed, which the comparison cannot see."""
     unordered_rows_are_multiset: bool = True
     """False when ``rows_as_set``: duplicate rows collapse, so rows are compared as a set."""
 

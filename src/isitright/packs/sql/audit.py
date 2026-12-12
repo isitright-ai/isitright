@@ -96,6 +96,7 @@ from isitright.packs.sql.mapping import (
     to_state,
 )
 from isitright.packs.sql.models import (
+    SQL_EVIDENCE_VERSION,
     CanonicalValue,
     CanonicalValueKind,
     CheckConfig,
@@ -118,8 +119,8 @@ from isitright.packs.sql.nested_paths import (
 from isitright.packs.sql.ordering import (
     is_limited,
     literal_offset,
-    order_collated,
     order_keys,
+    query_collates,
     without_cut,
 )
 from isitright.packs.sql.postgres_ddl import (
@@ -627,7 +628,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             order_keys=order_keys(reference_statement.expression, self.dialect.read),
             order_limited=is_limited(reference_statement.expression),
             order_offset=literal_offset(reference_statement.expression),
-            collation_unknown=order_collated(reference_statement.expression)
+            collation_unknown=query_collates(reference_statement.expression)
             or any(
                 re.search(r"\bCOLLATE\b", getattr(table, "ddl", "") or "", re.IGNORECASE)
                 for table in p.model.db.tables
@@ -1950,6 +1951,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             elapsed_seconds=time.monotonic() - started,
             extensions={
                 "sql": {
+                    "evidence_version": SQL_EVIDENCE_VERSION,
                     "target_dialect": self.dialect.name,
                     **({"template": self._template.record()} if self._template else {}),
                     "execution_engine": self.engine,

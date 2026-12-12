@@ -62,13 +62,23 @@ sort keys tie (NULL and 0 are different keys). A key is resolved to a result col
 column: a column number, an unambiguous output alias, or an expression that is, structurally, one
 of the returned expressions (a string literal or a quoted identifier keeps its case; a qualified
 and an unqualified column are one only when the query reads a single table). Otherwise it is
-unresolved. Keys tie when they are exactly equal (numbers by exact value, never within a
-tolerance). Text keys tie when exactly equal, which is how the default collations of the
-supported engines behave (SQLite BINARY, PostgreSQL deterministic collations, DuckDB, BigQuery,
-Trino, PrestoDB). When the query names a collation (`ORDER BY name COLLATE ...`) or a table is
-declared with one, the collation is not known: if the verdict is only a different order among text
-keys that differ in case, accents or trailing spaces, it is `INCONCLUSIVE`; a difference that
-survives that reading is still a counterexample. Collations are not emulated. The candidate's rows must come in the same order across groups and may come in any
+unresolved. A qualified column (`t.x`) is a source column and is never read as an output alias `x`.
+Keys tie when they are exactly equal (numbers by exact value, never within a tolerance; text by
+its exact characters). That is how the default collations of the supported engines behave (SQLite
+BINARY, PostgreSQL deterministic collations, DuckDB, BigQuery, Trino and PrestoDB compare strings
+exactly: stated from memory, not checked against the vendors' pages, and a database or dataset
+default that was changed is not visible to isitright).
+
+**Collations.** When the reference names a collation anywhere (`ORDER BY name COLLATE NOCASE`, or
+`SELECT name COLLATE NOCASE AS k ... ORDER BY k`) or a table is declared with one, the text sort
+keys are ordered and tied under rules isitright does not know, and it does not guess them: when a
+sort key of the result is text, rows that differ in order only are `INCONCLUSIVE`; rows that
+differ as a multiset are still a difference (unless a `LIMIT` kept them by that order, which is
+`INCONCLUSIVE`); the boundary of a `LIMIT` cannot be read; ordered column vectors are undecided.
+Numeric sort keys are not affected. No collation is emulated, including the exact ones
+(`BINARY`).
+
+The candidate's rows must come in the same order across groups and may come in any
 order within a group, so `ORDER BY amount_owed` against `ORDER BY amount_owed, province DESC` is
 not a counterexample when two rows owe the same amount, and `ORDER BY score ASC` against
 `ORDER BY score DESC` still is. Two cases are not decided by the reference, and a difference in

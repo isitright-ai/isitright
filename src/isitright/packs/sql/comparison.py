@@ -5,7 +5,6 @@ from __future__ import annotations
 import itertools
 import math
 import re
-import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter, deque
 from collections.abc import Callable
@@ -102,9 +101,9 @@ def _normalized_pair(
     if policy.null_as_zero:
         reference, candidate = _zero_nulls(reference), _zero_nulls(candidate)
     if policy.numeric_policy is NumericPolicy.BY_VALUE:
-        mixed = _mixed_columns(reference, candidate, policy)
-        reference = _numbers_by_value(reference, policy, mixed, numbers)
-        candidate = _numbers_by_value(candidate, policy, mixed, numbers)
+        reference_mixed, candidate_mixed = _mixed_columns(reference, candidate, policy)
+        reference = _numbers_by_value(reference, policy, reference_mixed, numbers)
+        candidate = _numbers_by_value(candidate, policy, candidate_mixed, numbers)
     if policy.rows_as_set:
         reference, candidate = (
             _distinct_rows(reference, "reference"),
@@ -252,15 +251,20 @@ def _key_indexes(policy: ComparisonPolicy, result: QueryResult) -> list[int] | N
     """The positions of the reference's sort keys among the result's columns, or None when a key
     cannot be found there."""
     assert policy.order_keys is not None
-    names = [column.name.lower() for column in result.columns]
+    columns = [column.name for column in result.columns]
     indexes: list[int] = []
     for key in policy.order_keys:
         if key.ordinal is not None:
             index = key.ordinal - 1
-            if not 0 <= index < len(names):
+            if not 0 <= index < len(columns):
                 return None
         elif key.name is not None:
-            found = [i for i, name in enumerate(names) if name == key.name.lower()]
+            wanted = key.name.lower() if key.fold_case else key.name
+            found = [
+                i
+                for i, name in enumerate(columns)
+                if (name.lower() if key.fold_case else name) == wanted
+            ]
             if len(found) != 1:
                 return None
             index = found[0]
@@ -270,14 +274,14 @@ def _key_indexes(policy: ComparisonPolicy, result: QueryResult) -> list[int] | N
     return indexes
 
 
-def _tie_key(cell: CanonicalValue, *, coarse: bool = False) -> object:
+def _tie_key(cell: CanonicalValue) -> object:
     """What decides whether two sort keys tie. Exact, never a tolerance (a tolerance is not
     transitive and the engine's sort has none): numbers by exact value across kinds, NULL with
     NULL, text by its exact characters, which is how the default collations of the supported
     engines tie (SQLite BINARY, PostgreSQL deterministic collations, DuckDB, BigQuery, Trino and
-    PrestoDB compare strings exactly). ``coarse`` also ignores case, accents and trailing
-    spaces: the keys a case-insensitive or padded collation could tie. It is used only to ask
-    whether a collation the comparison does not know could change the verdict."""
+    PrestoDB compare strings exactly; from memory, not fetched, and a changed database default
+    is not visible here). Text under a collation the comparison does not know is not read at all:
+    see ``_text_keys_under_unknown_collation``."""
     kind = cell.kind
     value = cell.value
     if kind is CanonicalValueKind.NULL:
@@ -291,19 +295,24 @@ def _tie_key(cell: CanonicalValue, *, coarse: bool = False) -> object:
             return ("nan",)
         return ("number", number)
     if kind is CanonicalValueKind.TEXT:
-        if not coarse:
-            return ("text", str(value))
-        folded = unicodedata.normalize("NFKD", str(value)).casefold()
-        return ("text", "".join(c for c in folded if not unicodedata.combining(c)).rstrip(" "))
+        return ("text", str(value))
     return (kind, _nested_key(value))
 
 
-def _same_keys(
-    left: list[CanonicalValue], right: list[CanonicalValue], *, coarse: bool = False
+def _same_keys(left: list[CanonicalValue], right: list[CanonicalValue]) -> bool:
+    return [_tie_key(cell) for cell in left] == [_tie_key(cell) for cell in right]
+
+
+def _text_keys_under_unknown_collation(
+    policy: ComparisonPolicy, reference: QueryResult, indexes: list[int]
 ) -> bool:
-    return [_tie_key(cell, coarse=coarse) for cell in left] == [
-        _tie_key(cell, coarse=coarse) for cell in right
-    ]
+    """Whether a sort key of the reference is text that may be ordered and tied under a collation
+    the comparison does not know. Then nothing that depends on how those keys order or tie (which
+    row a LIMIT keeps, where a tie ends, in what order the rows come) can be decided, and no
+    emulation of case, accent or punctuation rules is attempted: it would be a guess."""
+    return policy.collation_unknown and any(
+        row[i].kind is CanonicalValueKind.TEXT for row in reference.rows for i in indexes
+    )
 
 
 def _cut_of(cut_ties: Callable[[], CutTies] | None) -> CutTies:
@@ -314,9 +323,7 @@ def _cut_of(cut_ties: Callable[[], CutTies] | None) -> CutTies:
     return cut_ties()
 
 
-def _tie_groups(
-    original: QueryResult, indexes: list[int], *, coarse: bool
-) -> list[tuple[int, int]]:
+def _tie_groups(original: QueryResult, indexes: list[int]) -> list[tuple[int, int]]:
     """The runs of rows of the reference, as it was returned, that have equal sort keys."""
     rows = original.rows
     groups: list[tuple[int, int]] = []
@@ -324,7 +331,7 @@ def _tie_groups(
     while start < len(rows):
         end = start + 1
         first = [rows[start][i] for i in indexes]
-        while end < len(rows) and _same_keys(first, [rows[end][i] for i in indexes], coarse=coarse):
+        while end < len(rows) and _same_keys(first, [rows[end][i] for i in indexes]):
             end += 1
         groups.append((start, end))
         start = end
@@ -343,25 +350,33 @@ def _compare_tie_groups(
     keys. Rows must agree in order across groups of distinct keys and as a multiset inside a group
     of equal keys. A difference that sits only in a group the reference's LIMIT or OFFSET cuts
     through, or any difference when the keys cannot be found in the result, is not a counterexample
-    (the reference does not decide which rows it returns): ``ComparisonError``. The groups come
+    (the reference does not decide which rows it returns): ``ComparisonError``. Text keys under a
+    collation the comparison does not know fall back to comparing the rows as a multiset. The
+    groups come
     from ``original``, the reference as the engine returned it (NULL and 0 are different keys
     whatever ``null_as_zero`` does to the output); the rows compared are the normalized ones."""
     indexes = _key_indexes(policy, original)
     if indexes is None:
         raise ComparisonError(UNDERDETERMINED + ": its sort keys are not among its result columns")
-    groups = _tie_groups(original, indexes, coarse=False)
+    if _text_keys_under_unknown_collation(policy, original, indexes):
+        # The rows differ by position. Whether that is an order error, a tie, or a different
+        # selection depends on the collation. The rows themselves do not: a different multiset
+        # is a difference whatever the order, unless a LIMIT kept rows by that order.
+        if _unordered_rows_match(reference_rows, candidate_rows, policy):
+            raise ComparisonError(
+                UNDERDETERMINED + ": the rows differ only in an order that depends on a collation "
+                "not known to the comparison"
+            )
+        if policy.order_limited:
+            raise ComparisonError(
+                UNDERDETERMINED + ": which rows its LIMIT or OFFSET keeps depends on a collation "
+                "not known to the comparison"
+            )
+        return ComparisonOutcome(False, "unordered row multiset differs", True)
+    groups = _tie_groups(original, indexes)
     different = _different_groups(groups, reference_rows, candidate_rows, policy)
     if not different:
         return ComparisonOutcome(matches=True, difference=None, ordered=True)
-    if policy.collation_unknown:
-        # a collation the comparison does not know may tie text keys that differ in case or accent:
-        # if the verdict is only a different order among such keys, it is not decided
-        coarse = _tie_groups(original, indexes, coarse=True)
-        if not _different_groups(coarse, reference_rows, candidate_rows, policy):
-            raise ComparisonError(
-                UNDERDETERMINED + ": a collation not known to the comparison could tie its text "
-                "sort keys, and the rows differ only in the order of such keys"
-            )
     undecided: set[tuple[int, int]] = set()
     cut = CutTies(False, False)
     if policy.order_limited and groups:
@@ -410,9 +425,10 @@ def cut_ties_of(policy: ComparisonPolicy, reference: QueryResult, full: QueryRes
         return unknown
     keys = [[row[i] for i in indexes] for row in full.rows]
     end = offset + len(reference.rows)
-    coarse = policy.collation_unknown
-    at_start = 0 < offset < len(keys) and _same_keys(keys[offset - 1], keys[offset], coarse=coarse)
-    at_end = 0 < end < len(keys) and _same_keys(keys[end - 1], keys[end], coarse=coarse)
+    if _text_keys_under_unknown_collation(policy, full, indexes):
+        return unknown  # where a tie ends depends on a collation that is not known
+    at_start = 0 < offset < len(keys) and _same_keys(keys[offset - 1], keys[offset])
+    at_end = 0 < end < len(keys) and _same_keys(keys[end - 1], keys[end])
     return CutTies(at_start, at_end)
 
 
@@ -439,39 +455,72 @@ def _tolerant(policy: ComparisonPolicy) -> bool:
     )
 
 
+Mixed = tuple[set[int] | None, set[int] | None]
+
+
 def _mixed_columns(
     reference: QueryResult, candidate: QueryResult, policy: ComparisonPolicy
-) -> set[int] | None:
-    """The columns that hold a float and an exact number (an integer or a decimal), over both
-    results, when a tolerance is in play; ``None`` stands for every column (the policy does not keep
-    columns in their positions, so a mixed column cannot be named)."""
+) -> Mixed:
+    """The columns of each result that hold a float and an exact number (an integer or a decimal),
+    over both results, when a tolerance is in play; ``None`` stands for every column (the policy
+    keeps neither positions nor names, so a mixed column cannot be named). A column is the same
+    column in both results by position, or by name under ``by_name``."""
+    nothing: Mixed = (set(), set())
     if policy.numeric_policy is not NumericPolicy.BY_VALUE or not _tolerant(policy):
-        return set()
+        return nothing
+    if policy.columns is ColumnComparisonPolicy.BY_NAME:
+        wanted = [c.name for c in reference.columns]
+        got = [c.name for c in candidate.columns]
+        if len(set(wanted)) != len(wanted) or len(set(got)) != len(got):
+            return (None, None)
+        # pair the candidate's columns with the reference's by name; a name that has no partner
+        # is compared with nothing (the column comparison will say so)
+        partner = {got.index(name): i for i, name in enumerate(wanted) if name in got}
+    else:
+        partner = {i: i for i in range(max(len(reference.columns), len(candidate.columns)))}
+        if policy.columns not in (
+            ColumnComparisonPolicy.POSITIONAL,
+            ColumnComparisonPolicy.NAMES_AND_POSITIONS,
+        ):
+            return _any_mixed(reference, candidate)
     floats: set[int] = set()
     exact: set[int] = set()
-    for result in (reference, candidate):
+    for result, side in ((reference, False), (candidate, True)):
         for row in result.rows:
             for i, cell in enumerate(row):
+                if side and i not in partner:
+                    continue
+                key = partner[i] if side else i
                 if cell.kind is CanonicalValueKind.FLOAT:
-                    floats.add(i)
+                    floats.add(key)
                 elif cell.kind in (CanonicalValueKind.INTEGER, CanonicalValueKind.DECIMAL):
-                    exact.add(i)
+                    exact.add(key)
     mixed = floats & exact
     if not mixed:
-        return set()
-    if policy.columns in (
-        ColumnComparisonPolicy.POSITIONAL,
-        ColumnComparisonPolicy.NAMES_AND_POSITIONS,
-    ):
-        return mixed
-    return None
+        return nothing
+    return (mixed, {c for c, r in partner.items() if r in mixed})
+
+
+def _any_mixed(reference: QueryResult, candidate: QueryResult) -> Mixed:
+    """Policies that keep neither positions nor names: any float beside an exact number anywhere
+    makes every column suspect."""
+    has_float = has_exact = False
+    for result in (reference, candidate):
+        for row in result.rows:
+            for cell in row:
+                has_float = has_float or cell.kind is CanonicalValueKind.FLOAT
+                has_exact = has_exact or cell.kind in (
+                    CanonicalValueKind.INTEGER,
+                    CanonicalValueKind.DECIMAL,
+                )
+    return (None, None) if has_float and has_exact else (set(), set())
 
 
 def _has_mixed_numbers(
     reference: QueryResult, candidate: QueryResult, policy: ComparisonPolicy
 ) -> bool:
-    mixed = _mixed_columns(reference, candidate, policy)
-    return mixed is None or bool(mixed)
+    ref, cand = _mixed_columns(reference, candidate, policy)
+    return ref is None or cand is None or bool(ref) or bool(cand)
 
 
 def _numbers_by_value(
@@ -936,7 +985,7 @@ def _order_is_ambiguous(
     if policy.order_keys is None:
         return False  # no ORDER BY was resolved: ordered was asked for, and means position
     indexes = _key_indexes(policy, reference)
-    if indexes is None:
+    if indexes is None or _text_keys_under_unknown_collation(policy, reference, indexes):
         return True
     keys = [[row[i] for i in indexes] for row in reference.rows]
     if any(_same_keys(a, b) for a, b in itertools.pairwise(keys)):

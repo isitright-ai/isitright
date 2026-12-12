@@ -44,8 +44,8 @@ from isitright.packs.sql.models import (
 from isitright.packs.sql.ordering import (
     is_limited,
     literal_offset,
-    order_collated,
     order_keys,
+    query_collates,
 )
 from isitright.packs.sql.presets import preset_fields
 from isitright.packs.sql.replaying import _replay_comparison, replay_report
@@ -157,23 +157,80 @@ def test_text_keys_tie_only_when_exactly_equal() -> None:
     assert outcome.matches is False
 
 
-def test_an_unknown_collation_makes_a_difference_in_case_order_undecided() -> None:
+def test_an_unknown_collation_leaves_the_order_of_text_keys_undecided() -> None:
     policy = _policy("SELECT name, n FROM results ORDER BY name", collation_unknown=True)
     reference = _result(["name", "n"], [("A", 2), ("a", 1), ("b", 3)])
     swapped = _result(["name", "n"], [("a", 1), ("A", 2), ("b", 3)])
     with pytest.raises(ComparisonError, match="collation not known"):
         compare_results(reference, swapped, policy=policy, reference_has_order_by=True)
-    # identical rows still match, and a difference that survives the coarse reading is still found
+    # identical rows still match, and rows that differ whatever the order are a difference
     assert compare_results(reference, reference, policy=policy, reference_has_order_by=True).matches
-    wrong = _result(["name", "n"], [("b", 3), ("A", 2), ("a", 1)])
-    assert not compare_results(reference, wrong, policy=policy, reference_has_order_by=True).matches
+    other = _result(["name", "n"], [("a", 1), ("A", 2), ("c", 9)])
+    outcome = compare_results(reference, other, policy=policy, reference_has_order_by=True)
+    assert outcome.matches is False
+
+
+def test_an_unknown_collation_does_not_matter_for_numeric_keys() -> None:
+    policy = _policy("SELECT name, n FROM results ORDER BY n", collation_unknown=True)
+    reference = _result(["name", "n"], [("a", 1), ("b", 2)])
+    reversed_ = _result(["name", "n"], [("b", 2), ("a", 1)])
+    assert not compare_results(
+        reference, reversed_, policy=policy, reference_has_order_by=True
+    ).matches
+
+
+def test_a_collation_inherited_through_a_returned_expression_is_detected(tmp_path: Path) -> None:
+    named = sqlglot.parse_one(
+        "SELECT name COLLATE NOCASE AS k, id FROM t ORDER BY k", read="sqlite"
+    )
+    assert isinstance(named, exp.Query) and query_collates(named)
+    with sqlite3.connect(tmp_path / "i.sqlite") as connection:
+        connection.execute("CREATE TABLE results (player_id INTEGER PRIMARY KEY, name TEXT)")
+        connection.executemany("INSERT INTO results VALUES (?, ?)", [(1, "A"), (2, "a"), (3, "B")])
+    result = check(
+        database=tmp_path / "i.sqlite",
+        reference_sql="SELECT name COLLATE NOCASE AS k, player_id FROM results ORDER BY k",
+        candidate_sql=(
+            "SELECT name COLLATE NOCASE AS k, player_id FROM results ORDER BY k, player_id DESC"
+        ),
+        config=FAST,
+    )
+    assert result.comparison_policy["collation_unknown"] is True
+    assert result.divergence_status is not DivergenceStatus.COUNTEREXAMPLE_FOUND
+
+
+def test_a_case_insensitive_tie_across_a_limit_boundary_is_undecided() -> None:
+    """All three rows tie under the real collation; the reference keeps the first two, the
+    candidate the last two, and both are permitted. The exact keys A, a, A would have localized
+    a difference in the first group."""
+    policy = _policy("SELECT name, id FROM t ORDER BY name LIMIT 2", collation_unknown=True)
+    reference = _result(["name", "id"], [("A", 1), ("a", 2)])
+    candidate = _result(["name", "id"], [("a", 2), ("A", 3)])
+    with pytest.raises(ComparisonError, match=UNDERDETERMINED):
+        compare_results(
+            reference,
+            candidate,
+            policy=policy,
+            reference_has_order_by=True,
+            cut_ties=lambda: CutTies(False, False),
+        )
+    full = _result(["name", "id"], [("A", 1), ("a", 2), ("A", 3)])
+    assert cut_ties_of(policy, reference, full).unknown
+
+
+def test_ordered_vectors_under_an_unknown_text_collation_have_no_false_counterexample() -> None:
+    policy = _vector_policy("SELECT name FROM results ORDER BY name", collation_unknown=True)
+    reference = _result(["name"], [("a",), ("b",)])
+    swapped = _result(["name"], [("b",), ("a",)])
+    with pytest.raises(ComparisonError, match=UNDERDETERMINED):
+        compare_results(reference, swapped, policy=policy, reference_has_order_by=True)
 
 
 def test_the_collation_of_a_query_or_a_schema_is_detected(tmp_path: Path) -> None:
     tree = sqlglot.parse_one("SELECT name FROM t ORDER BY name COLLATE NOCASE", read="sqlite")
-    assert isinstance(tree, exp.Query) and order_collated(tree)
+    assert isinstance(tree, exp.Query) and query_collates(tree)
     plain = sqlglot.parse_one("SELECT name FROM t ORDER BY name", read="sqlite")
-    assert isinstance(plain, exp.Query) and not order_collated(plain)
+    assert isinstance(plain, exp.Query) and not query_collates(plain)
     with sqlite3.connect(tmp_path / "c.sqlite") as connection:
         connection.execute(
             "CREATE TABLE results (player_id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, "
@@ -944,8 +1001,11 @@ def test_a_report_written_before_0_9_is_refused() -> None:
     assert artifact.version == "0.9"
     old = report.model_copy(
         update={
-            "comparison_policy": {
-                k: v for k, v in report.comparison_policy.items() if k != "numeric_policy"
+            "extensions": {
+                **report.extensions,
+                "sql": {
+                    k: v for k, v in report.extensions["sql"].items() if k != "evidence_version"
+                },
             }
         }
     )
@@ -997,7 +1057,7 @@ def test_an_old_artifact_and_an_old_exported_case_are_refused() -> None:
         rerun_eval_case(without)
 
 
-def test_a_new_artifact_of_an_explicitly_ordered_comparison_without_order_by_replays() -> None:
+def test_a_new_artifact_with_sort_keys_replays() -> None:
     report = _real_report_with_finding()
     # a reference with an ORDER BY: its sort keys are recorded, never "none"
     assert report.comparison_policy["order_keys"] is not None
@@ -1071,3 +1131,77 @@ def test_the_spider2_preset_records_the_tolerance_the_vector_comparison_applies(
     fields = preset_fields("spider2")
     assert fields["float_absolute_tolerance"] == 1e-2
     assert fields["float_relative_tolerance"] == 0.0  # the vector comparison has no relative part
+
+
+# --- review round 3 ------------------------------------------------------------------------------
+
+
+def test_a_qualified_source_column_is_not_an_output_alias_of_the_same_name() -> None:
+    # t.x is the source column x; `y AS x` is another thing that happens to be called x
+    assert _keys("SELECT y AS x, id FROM t ORDER BY t.x") == [(None, None)]
+    assert _keys("SELECT y AS x, id FROM t ORDER BY x") == [(1, None)]  # bare: the alias
+    assert _keys("SELECT x, id FROM t ORDER BY t.x") == [(1, None)]  # the same source column
+
+
+def test_a_partial_star_over_several_sources_resolves_nothing_it_cannot_place() -> None:
+    sql = "SELECT t.*, u.id AS uid FROM t JOIN u ON t.id = u.id ORDER BY u.score"
+    assert _keys(sql) == [(None, None)]
+    # a name that two returned columns share is not found among the result's columns
+    policy = _policy("SELECT * FROM t JOIN u ON t.id = u.id ORDER BY score")
+    reference = _result(["id", "score", "id", "score"], [(1, 2, 1, 3), (2, 1, 2, 4)])
+    other = _result(["id", "score", "id", "score"], [(2, 1, 2, 4), (1, 2, 1, 3)])
+    with pytest.raises(ComparisonError, match=UNDERDETERMINED):
+        compare_results(reference, other, policy=policy, reference_has_order_by=True)
+
+
+def test_runtime_name_matching_follows_the_dialect_for_quoted_identifiers() -> None:
+    pg = _policy("SELECT * FROM t ORDER BY name", "postgres")
+    reference = _result(["Name", "id"], [("a", 1), ("b", 2)])  # a quoted "Name" column
+    other = _result(["Name", "id"], [("b", 2), ("a", 1)])
+    with pytest.raises(ComparisonError, match=UNDERDETERMINED):  # name is not "Name" there
+        compare_results(reference, other, policy=pg, reference_has_order_by=True)
+    lite = _policy("SELECT * FROM t ORDER BY name", "sqlite")
+    assert _keys("SELECT * FROM t ORDER BY name") == [(None, "name")]
+    outcome = compare_results(reference, other, policy=lite, reference_has_order_by=True)
+    assert outcome.matches is False  # SQLite folds the case: Name is the key, and the order differs
+
+
+def test_reordered_named_columns_with_integers_and_floats_in_separate_columns_match() -> None:
+    policy = ComparisonPolicy(
+        columns=ColumnComparisonPolicy.BY_NAME,
+        ordering=OrderingPolicy.UNORDERED,
+        numeric_policy=NumericPolicy.BY_VALUE,
+        float_mode=FloatComparisonMode.ISCLOSE,
+        float_relative_tolerance=1e-6,
+    )
+    reference = _result(["id", "amount"], [(1, 1.5)])
+    candidate = _result(["amount", "id"], [(1.5000000001, 1)])
+    assert compare_results(reference, candidate, policy=policy).matches
+    # a column that really mixes the two is still undecided
+    mixed = _result(["amount", "id"], [(1.5000000001, 9007199254740992.0)])
+    with pytest.raises(ComparisonError, match="mixed exact and floating-point"):
+        compare_results(_result(["id", "amount"], [(9007199254740993, 1.5)]), mixed, policy=policy)
+
+
+def test_a_new_report_replays_and_carries_its_evidence_version() -> None:
+    report = _real_report_with_finding()
+    assert report.extensions["sql"]["evidence_version"] == "0.9"
+    assert replay_report(report)["reproduced"] is True
+
+
+def test_an_explicitly_ordered_comparison_without_order_by_replays_by_position(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path / "o.sqlite", [(1, "a", 1), (2, "b", 2)])
+    report = check(
+        database=database,
+        reference_sql="SELECT name FROM results",
+        candidate_sql="SELECT name FROM results ORDER BY name DESC",
+        config=CheckConfig(
+            max_attempts=10, ordering_policy=OrderingPolicy.ORDERED, minimization_max_attempts=10
+        ),
+    )
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+    assert report.comparison_policy["order_keys"] is None  # the reference has no ORDER BY
+    assert report.comparison_policy["effective_ordering"] == "ordered"
+    assert replay_report(report)["reproduced"] is True

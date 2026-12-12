@@ -18,12 +18,16 @@ start with credentials in the environment, blocks sockets, and works in a tempor
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import math
 import os
+import platform
 import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -57,6 +61,43 @@ def table(case: dict[str, Any], side: str) -> tuple[list[str], list[list[Any]]]:
     columns = case.get("candidate_columns", case["columns"]) if side == "candidate" else case["columns"]
     rows = [[decode(v) for v in row] for row in case[side]]
     return columns, rows
+
+
+# --- what ran ------------------------------------------------------------------------------------
+
+
+def environment(data: dict[str, Any]) -> dict[str, Any]:
+    """Where and with what the harness ran, so that the results can be read on their own."""
+
+    def version(package: str) -> str | None:
+        try:
+            return importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            return None
+
+    def git(*args: str) -> str | None:
+        try:
+            out = subprocess.run(
+                ["git", "-C", str(HERE), *args], capture_output=True, text=True, timeout=30
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    files = [HERE / "run_harness.py", HERE / "cases.json", *sorted((HERE / "extracted").glob("*.py"))]
+    return {
+        "python": sys.version,
+        "platform": platform.platform(),
+        "sqlite": sqlite3.sqlite_version,
+        "dependencies": {
+            name: version(name)
+            for name in ("pandas", "numpy", "python-dateutil", "pytz", "six", "tzdata", "isitright")
+        },
+        "isitright_commit": git("rev-parse", "HEAD"),
+        "isitright_tree_changes": git("status", "--porcelain", "--", ".."),
+        "evaluator_sources": data["evaluators"],
+        "file_sha256": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files},
+    }
 
 
 # --- isitright's side -------------------------------------------------------------------------
@@ -240,12 +281,29 @@ def main() -> None:
         finally:
             os.chdir(cwd)
 
+    counts = {
+        "cases": len(records),
+        "evaluator_compared": sum(r["observed"] is not None for r in records),
+        "evaluator_errors": sum(r["evaluator_error"] is not None for r in records),
+        "isitright_inconclusive": sum(r["isitright"].startswith("inconclusive") for r in records),
+        "isitright_differs_from_observed": sum(
+            bool(r["isitright_differs_from_observed"]) for r in records
+        ),
+        "reading_differs_from_observed": sum(
+            bool(r["reading_differs_from_observed"]) for r in records
+        ),
+        "isitright_differs_from_reading": sum(
+            bool(r["isitright_differs_from_reading"]) for r in records
+        ),
+    }
+    env = environment(data)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "results.json").write_text(
         json.dumps(
             {
                 "dry_run": args.dry_run,
-                "evaluators": data["evaluators"],
+                "counts": counts,
+                "environment": env,
                 "cases": records,
             },
             indent=2,
@@ -257,7 +315,33 @@ def main() -> None:
     lines = [
         "# Preset harness results",
         "",
-        "dry run (no evaluator was run)" if args.dry_run else "evaluator functions were run on every case",
+        "dry run (no evaluator was run)" if args.dry_run else "evaluator functions were run",
+        "",
+        "**This run does not establish conformance.** It covers the cases in `cases.json` only.",
+        "",
+        "## Execution",
+        "",
+        f"- cases: {counts['cases']}",
+        f"- compared with the evaluator: {counts['evaluator_compared']}",
+        f"- evaluator errors (no verdict): {counts['evaluator_errors']}",
+        f"- cases isitright declined to decide: {counts['isitright_inconclusive']}",
+        f"- isitright differs from the observed evaluator result: "
+        f"{counts['isitright_differs_from_observed']}",
+        f"- the hand reading differs from the observed result: "
+        f"{counts['reading_differs_from_observed']}",
+        "",
+        "A count of zero differences means nothing for a case the evaluator did not run on: "
+        "compare the first lines.",
+        "",
+        "## Environment",
+        "",
+        f"- python: {env['python'].splitlines()[0]}; platform: {env['platform']}; "
+        f"sqlite: {env['sqlite']}",
+        f"- isitright commit: {env['isitright_commit']} (uncommitted changes: "
+        f"{'yes' if env['isitright_tree_changes'] else 'no'})",
+        f"- dependencies: {', '.join(f'{k} {v}' for k, v in env['dependencies'].items())}",
+        "",
+        "## Cases",
         "",
         "| case | reading | observed | isitright | isitright vs observed | isitright vs reading |",
         "| --- | --- | --- | --- | --- | --- |",

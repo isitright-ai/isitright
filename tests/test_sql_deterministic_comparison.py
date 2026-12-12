@@ -275,9 +275,9 @@ def test_a_candidate_that_breaks_ties_differently_is_no_counterexample(tmp_path:
     assert result.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
     assert result.original_state["outputs_match"] is True
     assert result.comparison_policy["order_keys"] == [
-        {"ordinal": None, "name": "score", "descending": True}
+        {"ordinal": None, "name": "score", "fold_case": True, "descending": True}
     ] or result.comparison_policy["order_keys"] == [
-        {"ordinal": 2, "name": None, "descending": True}
+        {"ordinal": 2, "name": None, "fold_case": False, "descending": True}
     ]
 
 

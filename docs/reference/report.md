@@ -221,8 +221,10 @@ the replayed program) and `verified_on` is `LIVE_AGENT` once the agent itself ra
 `comparison_policy` records `columns`, `column_vectors`, `null_as_zero`, `reference_columns` and
 the tolerances, `numeric_policy` (`strict` or `by_value`), `rows_as_set`, and, for an ordered
 comparison, the reference's `order_keys` (each with `ordinal` or `name` and `descending`),
-`order_limited` and `order_offset`; a policy without `order_keys` (a report from 0.8) compares ordered
-rows by position. A finding's `fidelity.verified_on` is `NATIVE_INLINE` once a native host has run
+`order_limited`, `order_offset` and `collation_unknown`. A key is `{ordinal, name, fold_case,
+descending}`; a policy without `order_keys` means the reference has no top-level `ORDER BY` (an
+ordered comparison is then by position). `extensions.sql.evidence_version` is `0.9`; a report
+without it was written before 0.9 and `sql replay` and `sql export` refuse it. A finding's `fidelity.verified_on` is `NATIVE_INLINE` once a native host has run
 both queries on the inlined state and found the same category of disagreement there as on the
 emulating engine; `fidelity.verification` holds `status` (`VERIFIED`, `DIFFERENT_CATEGORY`,
 `EMULATION_ARTIFACT` or `NOT_VERIFIED`), `found_category` and `native_category` (`error`,

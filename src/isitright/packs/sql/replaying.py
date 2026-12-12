@@ -31,7 +31,11 @@ from isitright.packs.sql.errors import SqlInputError
 from isitright.packs.sql.fixture_replay import _replay_fixture_authorizer
 from isitright.packs.sql.hosts import DuckdbHost, PostgresHost, SqlHost, SqliteHost
 from isitright.packs.sql.mapping import SqlModel, build_model, decode, to_database_state
-from isitright.packs.sql.models import ComparisonPolicy, QueryResult
+from isitright.packs.sql.models import (
+    SQL_EVIDENCE_VERSION,
+    ComparisonPolicy,
+    QueryResult,
+)
 from isitright.packs.sql.ordering import without_cut
 from isitright.packs.sql.postgres_ddl import (
     Schema,
@@ -113,9 +117,9 @@ def _recorded_policy(artifact: ReplayArtifact, what: str = "ordering") -> Compar
 
 
 def _require_current(report: CaseReport) -> None:
-    """A report written before 0.9 recorded no ``numeric_policy`` in its comparison policy (every
-    0.9 audit does), and nothing about how ties and cut rows were read."""
-    if "numeric_policy" not in report.comparison_policy:
+    """A report written before 0.9 has no ``extensions.sql.evidence_version``: it recorded nothing
+    about how ties and cut rows were read."""
+    if report.extensions.get("sql", {}).get("evidence_version") != SQL_EVIDENCE_VERSION:
         raise SqlInputError(_OLD_ARTIFACT)
 
 

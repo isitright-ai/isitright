@@ -2,7 +2,8 @@
 
 Sort keys are resolved to result columns conservatively: only where the key is the same
 expression as a returned expression (compared structurally, so a string literal or a quoted
-identifier keeps its case) or an unambiguous output name. A key that cannot be tied to a result
+identifier keeps its case) or an unambiguous output name. A qualified column (``t.x``) names a
+source column and is never read as an output alias ``x``. A key that cannot be tied to a result
 column with certainty is left unresolved; the comparison then treats a positional difference as
 undecided instead of reporting it. This is not a lineage resolver.
 """
@@ -47,6 +48,13 @@ def without_cut(expression: exp.Query) -> exp.Query:
     return copy
 
 
+def query_collates(expression: exp.Expression) -> bool:
+    """Whether the query names a collation anywhere (``name COLLATE NOCASE AS k ... ORDER BY k``
+    sorts under it as much as ``ORDER BY name COLLATE NOCASE`` does): text sort keys are then
+    compared under rules the comparison does not know."""
+    return expression.find(exp.Collate) is not None
+
+
 def order_keys(expression: exp.Query, dialect: str) -> list[OrderKey] | None:
     """The sort keys of the top-level ORDER BY, or None when there is no ORDER BY.
 
@@ -58,7 +66,11 @@ def order_keys(expression: exp.Query, dialect: str) -> list[OrderKey] | None:
     order = expression.args.get("order")
     if order is None:
         return None
-    tree = _normalized(expression, dialect)
+    tree = normalize_identifiers(expression.copy(), dialect=dialect)
+    assert isinstance(tree, exp.Query)
+    sources = list(tree.find_all(exp.Table)) + list(tree.find_all(exp.Join))
+    single = len(sources) <= 1  # a column qualifier cannot then name another source
+    fold = dialect in ("sqlite", "bigquery")
     projections = list(tree.selects)
     has_star = any(
         isinstance(item, exp.Star) or (isinstance(item, exp.Column) and item.is_star)
@@ -68,37 +80,27 @@ def order_keys(expression: exp.Query, dialect: str) -> list[OrderKey] | None:
     for item in tree.args["order"].expressions:
         descending = bool(item.args.get("desc"))
         target = item.this if isinstance(item, exp.Ordered) else item
-        keys.append(_resolve(target, tree, projections, has_star, descending))
+        keys.append(_resolve(target, projections, has_star, single, fold, descending))
     return keys
 
 
-def order_collated(expression: exp.Query) -> bool:
-    """Whether the ORDER BY names a collation (``ORDER BY name COLLATE "C"``): text keys are then
-    compared under one the comparison does not know."""
-    order = expression.args.get("order")
-    return order is not None and order.find(exp.Collate) is not None
-
-
-def _normalized(expression: exp.Query, dialect: str) -> exp.Query:
-    """A copy with unquoted identifiers normalized as the dialect reads them (quoted ones and
-    string literals keep their case). When the query reads one table only, a column qualifier
-    cannot name another source and is dropped, so ``t.a`` and ``a`` are one column; with several
-    sources a qualifier is kept and ``t.a`` is not ``a``."""
-    tree = normalize_identifiers(expression.copy(), dialect=dialect)
-    sources = list(tree.find_all(exp.Table)) + list(tree.find_all(exp.Join))
-    if len(sources) <= 1:
-        for column in tree.find_all(exp.Column):
+def _flat(expression: exp.Expression, single: bool) -> exp.Expression:
+    """The expression with column qualifiers dropped when the query reads one table only (``t.a``
+    and ``a`` are then one column); with several sources the qualifiers stay."""
+    copy = expression.copy()
+    if single:
+        for column in copy.find_all(exp.Column):
             for part in ("table", "db", "catalog"):
                 column.set(part, None)
-    assert isinstance(tree, exp.Query)
-    return tree
+    return copy
 
 
 def _resolve(
     target: exp.Expression,
-    tree: exp.Query,
     projections: list[exp.Expression],
     has_star: bool,
+    single: bool,
+    fold: bool,
     descending: bool,
 ) -> OrderKey:
     unresolved = OrderKey(descending=descending)
@@ -107,13 +109,14 @@ def _resolve(
         if has_star or not 1 <= position <= len(projections):
             return unresolved
         return OrderKey(ordinal=position, descending=descending)
+    qualified = isinstance(target, exp.Column) and bool(target.table)
     if has_star:
         # a qualifier that is still there names one of several sources: the result's bare column
         # names cannot say which of them it is
-        if isinstance(target, exp.Column) and not target.table:
-            return OrderKey(name=target.name, descending=descending)
+        if isinstance(target, exp.Column) and (not qualified or single):
+            return OrderKey(name=target.name, fold_case=fold, descending=descending)
         return unresolved
-    if isinstance(target, exp.Column) and not target.table:
+    if isinstance(target, exp.Column) and not qualified:
         named = [
             index
             for index, projection in enumerate(projections, start=1)
@@ -125,10 +128,12 @@ def _resolve(
             ):
                 return OrderKey(ordinal=named[0], descending=descending)
             return unresolved
+    # a qualified column is a source column, never an output alias
+    wanted = _flat(target, single)
     matches = [
         index
         for index, projection in enumerate(projections, start=1)
-        if _unalias(projection) == target
+        if _flat(_unalias(projection), single) == wanted
     ]
     if len(matches) == 1:
         return OrderKey(ordinal=matches[0], descending=descending)
@@ -137,7 +142,8 @@ def _resolve(
 
 def _alias_is_clear(name: str, aliased: exp.Expression, projections: list[exp.Expression]) -> bool:
     """An output alias is a clear reading of a bare name in ORDER BY when no other returned
-    expression reads a column of that name (``SELECT x * 2 AS x, x AS y ... ORDER BY x`` is not)."""
+    expression reads a column of that name and the alias does not hide a column it is computed
+    from (``SELECT x * 2 AS x, x AS y ... ORDER BY x`` is not)."""
     inner = _unalias(aliased)
     if not isinstance(inner, exp.Column) and any(
         column.name == name for column in inner.find_all(exp.Column)
