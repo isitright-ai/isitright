@@ -702,3 +702,19 @@ def test_replay_of_a_real_finding_rechecks_the_cut(tmp_path: Path) -> None:
     tied = replay_report(report)
     assert tied["reproduced"] is False
     assert tied["inconclusive"] and "underdetermined" in tied["inconclusive"]
+
+
+def test_an_unreadable_boundary_also_covers_the_last_group() -> None:
+    """Two groups: the difference sits in the second, which an unknown cut leaves open."""
+    policy = _policy("SELECT name, score FROM results ORDER BY score LIMIT 3")
+    reference = _result(COLUMNS, [("a", 1), ("b", 2), ("c", 2)])
+    candidate = _result(COLUMNS, [("a", 1), ("b", 2), ("d", 2)])
+    unknown = lambda: CutTies(False, False, unknown=True)  # noqa: E731
+    with pytest.raises(ComparisonError, match="could not be read"):
+        compare_results(
+            reference, candidate, policy=policy, reference_has_order_by=True, cut_ties=unknown
+        )
+    outcome = compare_results(
+        reference, candidate, policy=policy, reference_has_order_by=True, cut_ties=NO_CUT
+    )
+    assert outcome.matches is False
