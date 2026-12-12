@@ -57,7 +57,7 @@ DuckDB, which translates BigQuery's SQL, and **that is why the finding says `fou
 DuckDB is a stand-in for BigQuery and agrees with it on the fixtures the repository checks (see
 [BigQuery and Presto/Trino](../sql/warehouses.md#emulation-and-its-fidelity)), not everywhere. An emulated
 finding can be an artifact of the translation. Only a run on the real engine, with the same world
-inlined, makes it `verified_on: NATIVE_INLINE` (section 7).
+inlined, makes it `verified_on: NATIVE_INLINE` (section 8).
 
 ## 3. Replay
 
@@ -183,9 +183,39 @@ No difference found in the states tested; this does not prove equivalence.
 Both are right about what they check. The comparison options are recorded in every report, so the
 reader knows which rule produced the verdict. Use the benchmark's options when you want to know
 what the benchmark would score; use the default when you want to know whether the queries return
-the same thing.
+the same thing. `--preset spider2` (or `--preset bird`) sets the benchmark's options together; see
+[Comparing the way a benchmark does](../sql/warehouses.md#comparing-the-way-a-benchmark-does).
 
-## 7. Confirm on your own engine (shown, not run here)
+## 7. Ties under ORDER BY
+
+A reference that sorts by a column with repeated values does not say in which order those rows
+come. `ties_reference.sql` sorts orders by `customer`; `ties_candidate.sql` breaks the ties by
+`order_id DESC`. Both satisfy the reference's ordering.
+
+```console
+isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql \
+  --reference examples/sql/bigquery/ties_reference.sql \
+  --candidate examples/sql/bigquery/ties_candidate.sql \
+  --output-dir artifacts/quick-start-ties
+```
+
+```text
+No disagreement found in 97 admitted generated states within the budget; this is not evidence of equivalence
+Tested 97 generated database states using DuckDB 1.5.6 (emulating BigQuery).
+No difference found in the states tested; this does not prove equivalence.
+```
+
+Some of the 97 worlds hold two orders with the same `customer`. Their rows are compared as a group,
+so the order between them is not a difference. Before 0.9 the same command reported a counterexample
+on two orders with a null customer, because the candidate returned them in the other order. A
+difference across distinct customers (`ORDER BY customer` against `ORDER BY customer DESC`) is still
+a counterexample. When a `LIMIT` cuts through a tie (`ORDER BY customer LIMIT 1` on two orders of one
+customer), the reference does not decide which row it returns, and a difference there is
+`INCONCLUSIVE`: the world is skipped, with the note "reference is underdetermined on this world".
+A query that calls `random()` or `now()` is `UNSUPPORTED`. See
+[How comparison works](../sql/index.md#how-comparison-works).
+
+## 8. Confirm on your own engine (shown, not run here)
 
 These need an account or a server, so this page does not run them. Confirmation sends the minimized
 world to the real engine as literal rows inside the query text:
@@ -213,7 +243,7 @@ For a local Trino, `examples/sql/trino/docker-compose.yml` starts a server that 
 **It was not run for this page** (the Docker daemon was not running on the machine that wrote it);
 the Trino fixtures were confirmed on a local Trino 484 for 0.7 and the compose file was tested then.
 
-## 8. Your own schema and queries
+## 9. Your own schema and queries
 
 Export the table definitions from your warehouse (`INFORMATION_SCHEMA.TABLES.ddl` for BigQuery,
 `SHOW CREATE TABLE` for Presto and Hive), save them as `schema.sql`, write your gold and candidate

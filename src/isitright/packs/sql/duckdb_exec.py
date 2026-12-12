@@ -65,7 +65,7 @@ def _execute_duckdb(
     schema: Schema,
     state: DatabaseState,
     reference: str,
-    candidate: str,
+    candidate: str | None,
     timeout_seconds: float,
     max_rows: int,
     warehouse: Dialect | None = None,
@@ -142,5 +142,6 @@ def _execute_duckdb(
                 timer.join()
 
         left = execute_one(reference)
-        right = execute_one(candidate, tolerate=True)
+        # no candidate: one query only (the second result is empty and unused)
+        right = QueryResult() if candidate is None else execute_one(candidate, tolerate=True)
         return left, right, str(duckdb.__version__)

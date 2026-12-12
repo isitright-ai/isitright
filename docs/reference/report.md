@@ -219,12 +219,22 @@ the replayed program) and `verified_on` is `LIVE_AGENT` once the agent itself ra
 | `emulation_artifacts` | Divergences that did not reproduce natively, with the confirmation attempts |
 
 `comparison_policy` records `columns`, `column_vectors`, `null_as_zero`, `reference_columns` and
-the tolerances. A finding's `fidelity.verified_on` is `NATIVE_INLINE` once a native host has run
-both queries on the inlined state. `divergence.native_confirmation` lists each world tried
+the tolerances, `numeric_policy` (`strict` or `by_value`), `rows_as_set`, and, for an ordered
+comparison, the reference's `order_keys` (each with `ordinal` or `name` and `descending`),
+`order_limited` and `order_offset`; a policy without `order_keys` (a report from 0.8) compares ordered
+rows by position. A finding's `fidelity.verified_on` is `NATIVE_INLINE` once a native host has run
+both queries on the inlined state and found the same category of disagreement there as on the
+emulating engine; `fidelity.verification` holds `status` (`VERIFIED`, `DIFFERENT_CATEGORY`,
+`EMULATION_ARTIFACT` or `NOT_VERIFIED`), `found_category` and `native_category` (`error`,
+`row_count` or `row_values`). The category is read under the comparison policy: with `rows_as_set`,
+duplicate rows count once, and with `numeric_policy: by_value` rows that differ only in the kind of
+a number are one row, so the raw row counts can differ from the category's. A native engine whose
+rows beyond a `LIMIT` show a tie at the cut, or cannot be read, leaves the finding `NOT_VERIFIED`.
+`comparison_policy.unordered_rows_are_multiset` is false when `rows_as_set` is true. `divergence.native_confirmation` lists each world tried
 (`minimized`, then `unminimized divergent`) and its result; the world shown is the one the native
 engine confirmed (see [One world per finding](#one-world-per-finding)). Native confirmation, here and on
-PostgreSQL, establishes that a disagreement exists on the shown world, not necessarily its particular
-category. A finding's `validity.notes` says
+PostgreSQL, confirms the finding only when the native disagreement has the category of the one
+found; another category is kept as `DIFFERENT_CATEGORY` and not counted as verified. A finding's `validity.notes` says
 when it needs equal values in a column with no declared key or unique rule. A case whose only
 divergence did not reproduce natively is `INCONCLUSIVE` with no finding, and the divergence is
 listed under `emulation_artifacts`.

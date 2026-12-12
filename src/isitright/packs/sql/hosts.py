@@ -54,6 +54,18 @@ class SqlHost:
     ) -> tuple[QueryResult, QueryResult]:
         raise NotImplementedError
 
+    def run_one(
+        self,
+        state: DatabaseState,
+        sql: str,
+        *,
+        timeout_seconds: float,
+        max_result_rows: int,
+    ) -> QueryResult:
+        """One query on a state, with the same limits as ``run_pair`` (an error is raised, not
+        returned: a failed boundary query is not evidence)."""
+        raise NotImplementedError
+
 
 class SqliteHost(SqlHost):
     """A fresh in-memory SQLite database per world: DDL, rows, `query_only`, an authorizer."""
@@ -128,6 +140,25 @@ class SqliteHost(SqlHost):
             except QueryDataError as error:  # the candidate fails on this data
                 right = error_result(str(error))
             return left, right
+        finally:
+            connection.close()
+
+    def run_one(
+        self,
+        state: DatabaseState,
+        sql: str,
+        *,
+        timeout_seconds: float,
+        max_result_rows: int,
+    ) -> QueryResult:
+        connection = self._load(state)
+        try:
+            return execute_query(
+                connection,
+                sql,
+                timeout_seconds=timeout_seconds,
+                max_result_rows=max_result_rows,
+            )
         finally:
             connection.close()
 
@@ -213,6 +244,27 @@ class PostgresHost(SqlHost, AbstractContextManager["PostgresHost"]):
         self.version = version
         return left, right
 
+    def run_one(
+        self,
+        state: DatabaseState,
+        sql: str,
+        *,
+        timeout_seconds: float,
+        max_result_rows: int,
+    ) -> QueryResult:
+        left, _, version = _execute_postgres(
+            self._backend,
+            self._uri,
+            self.schema,
+            state,
+            sql,
+            None,
+            timeout_seconds,
+            max_result_rows,
+        )
+        self.version = version
+        return left
+
 
 class DuckdbHost(SqlHost):
     """DuckDB. For PostgreSQL it translates the query text it is given; for a warehouse dialect
@@ -256,3 +308,25 @@ class DuckdbHost(SqlHost):
         )
         self.version = version
         return left, right
+
+    def run_one(
+        self,
+        state: DatabaseState,
+        sql: str,
+        *,
+        timeout_seconds: float,
+        max_result_rows: int,
+    ) -> QueryResult:
+        left, _, version = _execute_duckdb(
+            self.schema,
+            state,
+            sql,
+            None,
+            timeout_seconds,
+            max_result_rows,
+            self.warehouse,
+            time_zone=self.time_zone,
+            result_rules=self.result_rules,
+        )
+        self.version = version
+        return left

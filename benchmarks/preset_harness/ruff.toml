@@ -1,0 +1,7 @@
+# Extracted third-party files and the harness script are not held to the repository's style.
+[lint]
+exclude = ["extracted"]
+ignore = ["ALL"]
+
+[format]
+exclude = ["extracted"]

@@ -85,7 +85,7 @@ def test_the_data_quick_start_prints_what_the_page_shows(tmp_path: Path) -> None
 
 
 def test_the_warehouse_quick_start_prints_what_the_page_shows(tmp_path: Path) -> None:
-    assert check_page(ROOT / "docs" / "get-started" / "warehouses.md", tmp_path) == 7
+    assert check_page(ROOT / "docs" / "get-started" / "warehouses.md", tmp_path) == 8
 
 
 def test_the_pairs_are_found_and_a_drifted_line_is_caught(tmp_path: Path) -> None:

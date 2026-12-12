@@ -1,0 +1,29 @@
+{
+  "_about": "Cases for the benchmark-inspired presets. 'reading' is what the evaluator's code says (read, not run), 'observed' is what running the pinned evaluator gave: null until someone records it. 'known_difference' names a reading that isitright does not follow. See docs/sql/warehouses.md.",
+  "evaluators": {
+    "bird": {"repository": "AlibabaResearch/DAMO-ConvAI", "commit": "faf754671f5b850e1b4d1ff870db37a6a2480df6", "file": "bird/llm/src/evaluation.py", "rule": "set(predicted_res) == set(ground_truth_res)"},
+    "spider2": {"repository": "xlang-ai/Spider2", "commit": "cafb867313aab4e674652054198f383cf4018943", "file": "spider2-lite/evaluation_suite/evaluate.py", "rule": "compare_pandas_table"}
+  },
+  "cases": [
+    {"id": "bird-int-float", "preset": "bird", "columns": ["x"], "reference": [[1]], "candidate": [[1.0]], "reading": true, "isitright": true, "observed": null},
+    {"id": "bird-duplicates-collapse", "preset": "bird", "columns": ["x"], "reference": [[1], [1], [2]], "candidate": [[1], [2]], "reading": true, "isitright": true, "observed": null},
+    {"id": "bird-order-ignored", "preset": "bird", "columns": ["x", "y"], "reference": [[1, "a"], [2, "b"]], "candidate": [[2, "b"], [1, "a"]], "reading": true, "isitright": true, "observed": null},
+    {"id": "bird-null-is-not-zero", "preset": "bird", "columns": ["x"], "reference": [[null]], "candidate": [[0]], "reading": false, "isitright": false, "observed": null},
+    {"id": "bird-no-tolerance", "preset": "bird", "columns": ["x"], "reference": [[1.0]], "candidate": [[1.0000001]], "reading": false, "isitright": false, "observed": null},
+    {"id": "bird-large-integers", "preset": "bird", "columns": ["x"], "reference": [[9007199254740992]], "candidate": [[9007199254740993]], "reading": false, "isitright": false, "observed": null},
+    {"id": "bird-numeric-text", "preset": "bird", "columns": ["x"], "reference": [["1"]], "candidate": [[1]], "reading": false, "isitright": false, "observed": null},
+    {"id": "bird-both-empty", "preset": "bird", "columns": ["x"], "reference": [], "candidate": [], "reading": true, "isitright": true, "observed": null},
+    {"id": "bird-extra-column", "preset": "bird", "columns": ["x"], "candidate_columns": ["x", "y"], "reference": [[1]], "candidate": [[1, 2]], "reading": false, "isitright": false, "observed": null},
+    {"id": "bird-boolean-is-an-integer", "preset": "bird", "columns": ["x"], "reference": [[true]], "candidate": [[1]], "reading": true, "isitright": false, "known_difference": "Python equality treats True as 1; isitright keeps booleans apart from numbers (SQL engines do)", "observed": null},
+    {"id": "spider2-abs-tolerance-inside", "preset": "spider2", "columns": ["x"], "reference": [[1.0]], "candidate": [[1.005]], "reading": true, "isitright": true, "observed": null},
+    {"id": "spider2-abs-tolerance-outside", "preset": "spider2", "columns": ["x"], "reference": [[1.0]], "candidate": [[1.02]], "reading": false, "isitright": false, "observed": null},
+    {"id": "spider2-relative-tolerance-large-values", "preset": "spider2", "columns": ["x"], "reference": [[1000000000000.0]], "candidate": [[1000000000500.0]], "reading": true, "isitright": false, "known_difference": "the evaluator calls math.isclose(abs_tol=0.01), which keeps its default relative tolerance 1e-9; isitright's vector comparison applies the absolute tolerance only", "observed": null},
+    {"id": "spider2-large-integers", "preset": "spider2", "columns": ["x"], "reference": [[9007199254740992]], "candidate": [[9007199254740993]], "reading": true, "isitright": true, "observed": null},
+    {"id": "spider2-numeric-text", "preset": "spider2", "columns": ["x"], "reference": [["2012"]], "candidate": [[2012]], "reading": true, "isitright": true, "observed": null},
+    {"id": "spider2-null-is-zero", "preset": "spider2", "columns": ["x"], "reference": [[null]], "candidate": [[0]], "reading": true, "isitright": true, "observed": null},
+    {"id": "spider2-duplicates-count", "preset": "spider2", "columns": ["x"], "reference": [[1], [1], [2]], "candidate": [[1], [2]], "reading": false, "isitright": false, "observed": null},
+    {"id": "spider2-extra-candidate-column", "preset": "spider2", "columns": ["x"], "candidate_columns": ["y", "x"], "reference": [[1], [2]], "candidate": [["k", 1], ["m", 2]], "reading": true, "isitright": true, "observed": null},
+    {"id": "spider2-column-names-ignored", "preset": "spider2", "columns": ["total"], "candidate_columns": ["t"], "reference": [[1], [2]], "candidate": [[2], [1]], "reading": true, "isitright": true, "observed": null},
+    {"id": "spider2-per-task-condition-cols", "preset": "spider2", "columns": ["a", "b"], "reference": [[1, 7], [2, 8]], "candidate": [[1, 0], [2, 0]], "reading": true, "isitright": false, "known_difference": "with condition_cols [0] the evaluator reads condition_cols per task (compares only some gold columns); the preset compares every reference column unless --reference-columns is given", "observed": null}
+  ]
+}

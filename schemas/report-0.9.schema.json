@@ -1629,6 +1629,30 @@
           "default": null,
           "title": "Engine"
         },
+        "found_category": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Found Category"
+        },
+        "native_category": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Native Category"
+        },
         "note": {
           "default": "",
           "title": "Note",
@@ -1637,6 +1661,7 @@
         "status": {
           "enum": [
             "VERIFIED",
+            "DIFFERENT_CATEGORY",
             "EMULATION_ARTIFACT",
             "NOT_VERIFIED"
           ],

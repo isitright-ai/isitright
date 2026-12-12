@@ -39,6 +39,14 @@ class FloatComparisonMode(StrEnum):
     ISCLOSE = "isclose"
 
 
+class NumericPolicy(StrEnum):
+    STRICT = "strict"
+    """A number equals a number of the same kind: the integer 1 and the float 1.0 differ."""
+    BY_VALUE = "by_value"
+    """Integers, decimals and floats are compared as numbers, floats under the float tolerance:
+    1, 1.0 and 1.00 are equal. Booleans and text stay distinct from numbers."""
+
+
 class CanonicalValueKind(StrEnum):
     NULL = "null"
     BOOLEAN = "boolean"
@@ -54,6 +62,31 @@ class CanonicalValueKind(StrEnum):
     ENGINE_SPECIFIC = "engine_specific"
 
 
+def check_combination(
+    *,
+    rows_as_set: bool,
+    ordering: OrderingPolicy,
+    columns: ColumnComparisonPolicy,
+    column_vectors: bool,
+    reference_columns: list[int] | None,
+) -> None:
+    """Refuse comparison options whose combined meaning is not defined. Rows as a set (duplicates
+    collapse) is defined for whole rows compared without order: with an order the group sizes the
+    comparison relies on are no longer the rows' counts, and with a column projection a duplicate
+    in a column nobody compares would change the verdict."""
+    if not rows_as_set:
+        return
+    problems = []
+    if ordering is not OrderingPolicy.UNORDERED:
+        problems.append("--ordering unordered")
+    if columns is ColumnComparisonPolicy.CONTAINED or reference_columns is not None:
+        problems.append("whole-row columns (not contained, no reference_columns)")
+    if column_vectors:
+        problems.append("no column vectors")
+    if problems:
+        raise ValueError("rows_as_set needs " + " and ".join(problems))
+
+
 class CheckConfig(ContractModel):
     """Deterministic controls shared by single-case and suite analysis."""
 
@@ -67,11 +100,16 @@ class CheckConfig(ContractModel):
     float_mode: FloatComparisonMode = FloatComparisonMode.ISCLOSE
     float_relative_tolerance: float = Field(default=1e-9, ge=0)
     float_absolute_tolerance: float = Field(default=1e-12, ge=0)
+    numeric_policy: NumericPolicy = NumericPolicy.STRICT
+    """How numbers of different kinds compare (``strict`` or ``by_value``)."""
     column_vectors: bool = False
     """When the ordering is unordered, compare each column as its own sorted vector, so the
     correlation between columns of a row is not checked (a benchmark rule)."""
     null_as_zero: bool = False
     """Count NULL as the number 0 before comparing (a benchmark rule)."""
+    rows_as_set: bool = False
+    """Collapse duplicate rows before comparing unordered rows (a benchmark rule). Only for an
+    unordered comparison of whole rows: see ``check_combination``."""
     reference_columns: list[int] | None = None
     """Compare only these reference columns (0-based), as the benchmark's ``condition_cols``."""
     wall_time_seconds: float | None = Field(default=None, gt=0)
@@ -79,6 +117,17 @@ class CheckConfig(ContractModel):
     nested_scope: Literal["path", "column"] = "path"
     """Nested columns (warehouse dialects): generate and mutate only the paths inside a column the
     queries read (``path``, 0.9), or every field of a column they read (``column``, as in 0.7)."""
+
+    @model_validator(mode="after")
+    def _valid_combination(self) -> Self:
+        check_combination(
+            rows_as_set=self.rows_as_set,
+            ordering=self.ordering_policy,
+            columns=self.column_policy,
+            column_vectors=self.column_vectors,
+            reference_columns=self.reference_columns,
+        )
+        return self
 
 
 class SuiteCase(ContractModel):
@@ -118,6 +167,18 @@ class SuiteCase(ContractModel):
         return result
 
 
+class OrderKey(ContractModel):
+    """One sort key of the reference's top-level ORDER BY, resolved against its result columns.
+
+    ``ordinal`` (1-based) is set when the key is a result column known by position, ``name`` when
+    it can only be found by the result's column names (a ``SELECT *``). A key with neither cannot
+    be resolved (an expression the query does not return)."""
+
+    ordinal: int | None = None
+    name: str | None = None
+    descending: bool = False
+
+
 class ComparisonPolicy(ContractModel):
     columns: ColumnComparisonPolicy = ColumnComparisonPolicy.POSITIONAL
     ordering: OrderingPolicy = OrderingPolicy.AUTO
@@ -128,7 +189,34 @@ class ComparisonPolicy(ContractModel):
     column_vectors: bool = False
     null_as_zero: bool = False
     reference_columns: list[int] | None = None
-    unordered_rows_are_multiset: Literal[True] = True
+    rows_as_set: bool = False
+    numeric_policy: NumericPolicy = NumericPolicy.STRICT
+    order_keys: list[OrderKey] | None = None
+    """The reference's sort keys. Without them an ordered comparison is positional (a 0.8
+    artifact); with them rows are compared in order across distinct keys and as a multiset inside
+    a group of equal keys."""
+    order_limited: bool = False
+    """The reference has a top-level LIMIT or OFFSET, so a tie group may be cut."""
+    order_offset: int | None = 0
+    """The reference's OFFSET (0 when it has none); None when it is not a plain number."""
+    collation_unknown: bool = False
+    """A text sort key may be compared under a collation the comparison does not know (an
+    explicit COLLATE, or a column declared with one). The supported engines' default collations
+    tie exactly equal text only."""
+    unordered_rows_are_multiset: bool = True
+    """False when ``rows_as_set``: duplicate rows collapse, so rows are compared as a set."""
+
+    @model_validator(mode="after")
+    def _valid_combination(self) -> Self:
+        check_combination(
+            rows_as_set=self.rows_as_set,
+            ordering=self.ordering,
+            columns=self.columns,
+            column_vectors=self.column_vectors,
+            reference_columns=self.reference_columns,
+        )
+        self.unordered_rows_are_multiset = not self.rows_as_set
+        return self
 
 
 class CanonicalValue(ContractModel):
