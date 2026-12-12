@@ -98,7 +98,9 @@ from isitright.packs.sql.models import (
     CanonicalValue,
     CanonicalValueKind,
     CheckConfig,
+    ColumnComparisonPolicy,
     ComparisonPolicy,
+    EffectiveOrdering,
     OrderingPolicy,
     QueryResult,
     SuiteCase,
@@ -176,6 +178,7 @@ def _rerun(
     disagrees: Callable[[State], tuple[bool, QueryResult, QueryResult, str | None]],
     world: World,
     found_kind: str | None,
+    policy: ComparisonPolicy,
 ) -> _Rerun:
     """Run both queries on ``world`` again. A query that times out or errors this time, or a
     comparison that cannot decide, is a rerun that did not reproduce the disagreement: it is
@@ -189,7 +192,7 @@ def _rerun(
     except ComparisonError as error:
         return _Rerun(False, None, f"could not be compared ({safe_detail(error)})")
     outputs = (left, right, difference)
-    if differs and difference_kind(left, right) == found_kind:
+    if differs and difference_kind(left, right, policy) == found_kind:
         return _Rerun(True, outputs)
     return _Rerun(False, outputs)
 
@@ -388,6 +391,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         self._params = dict(params or {})
         self._confirm_host = confirm
         self._template: FilledTemplate | None = None
+        self._policy = ComparisonPolicy()
         self.dialect, engine_name = resolve_dialect_and_engine(engine, dialect)
         spec = get_engine(engine_name)
         if (database is None) == (ddl is None):
@@ -613,7 +617,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             reference_columns=config.reference_columns,
             numeric_policy=config.numeric_policy,
             rows_as_set=config.rows_as_set,
-            order_keys=order_keys(reference_statement.expression),
+            order_keys=order_keys(reference_statement.expression, self.dialect.read),
             order_limited=is_limited(reference_statement.expression),
             order_offset=literal_offset(reference_statement.expression),
         ).model_copy(
@@ -624,6 +628,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 )
             }
         )
+        self._policy = policy
         guidance = harvest_query_guidance(reference_statement, candidate_statement)
         hints = hints_from_guidance(p.model, guidance)
         if case.question:
@@ -707,25 +712,47 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
 
         unlimited_text = self._unlimited_reference(reference_statement, host_texts[0], policy)
 
-        def cutter(state: State, reference: QueryResult) -> Callable[[], CutTies] | None:
-            """How to learn, only if rows differ, whether the reference's LIMIT cuts a tie."""
+        boundaries: dict[tuple[str, str], CutTies] = {}
+
+        def cutter(
+            engine: str,
+            state: State,
+            reference: QueryResult,
+            read_full: Callable[[], QueryResult],
+        ) -> Callable[[], CutTies] | None:
+            """How to learn, only if rows differ, whether the reference's LIMIT cuts a tie group.
+            The rows beyond the cut are read on the engine whose results are being compared (its
+            NULL order, collation and number semantics decide what ties), once per world and
+            engine; if they cannot be read the cut is unknown, never assumed clean."""
             if unlimited_text is None:
                 return None
 
             def cut() -> CutTies:
-                try:
-                    full, _ = self.host.run_pair(
-                        to_database_state(p.model, state),
-                        unlimited_text,
-                        unlimited_text,
-                        timeout_seconds=config.timeout_seconds,
-                        max_result_rows=config.max_result_rows,
-                    )
-                except QueryExecutionError:
-                    return CutTies(True, True)
-                return cut_ties_of(policy, reference, full)
+                key = (engine, state.fingerprint())
+                if key not in boundaries:
+                    try:
+                        full = read_full()
+                    except Exception:  # a timeout, a limit or an engine error: not evidence
+                        boundaries[key] = CutTies(False, False, unknown=True)
+                    else:
+                        boundaries[key] = cut_ties_of(policy, reference, full)
+                return boundaries[key]
 
             return cut
+
+        def sandbox_cut(state: State, reference: QueryResult) -> Callable[[], CutTies] | None:
+            assert unlimited_text is None or isinstance(unlimited_text, str)
+            return cutter(
+                "sandbox",
+                state,
+                reference,
+                lambda: self.host.run_one(
+                    to_database_state(p.model, state),
+                    unlimited_text or "",
+                    timeout_seconds=config.timeout_seconds,
+                    max_result_rows=config.max_result_rows,
+                ),
+            )
 
         def disagrees(state: State) -> tuple[bool, QueryResult, QueryResult, str | None]:
             left, right = run(state)
@@ -734,7 +761,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 right,
                 policy=policy,
                 reference_has_order_by=ordered,
-                cut_ties=cutter(state, left),
+                cut_ties=sandbox_cut(state, left),
             )
             return (not outcome.matches, left, right, outcome.difference)
 
@@ -758,7 +785,17 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         right,
                         policy=policy,
                         reference_has_order_by=ordered,
-                        cut_ties=cutter(state, left),
+                        cut_ties=cutter(
+                            "postgres",
+                            state,
+                            left,
+                            lambda: verifier.run_one(
+                                to_database_state(p.model, state),
+                                unlimited_text or "",
+                                timeout_seconds=config.timeout_seconds,
+                                max_result_rows=config.max_result_rows,
+                            ),
+                        ),
                     )
                     verdict = "agree" if outcome.matches else "differ"
                     self._native_cache[key] = (verdict, left, right, outcome.difference)
@@ -805,7 +842,22 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         right,
                         policy=policy,
                         reference_has_order_by=ordered,
-                        cut_ties=cutter(state, left),
+                        cut_ties=cutter(
+                            host.engine,
+                            state,
+                            left,
+                            lambda: host.run_inline(
+                                inline_sql(
+                                    without_cut(reference_statement.expression),
+                                    self.dialect,
+                                    p.model.db,
+                                    data,
+                                ),
+                                self.dialect,
+                                timeout_seconds=config.timeout_seconds,
+                                max_rows=config.max_result_rows,
+                            ),
+                        ),
                     )
                     verdict = "agree" if outcome.matches else "differ"
                     self._native_cache[key] = (verdict, left, right, outcome.difference)
@@ -850,8 +902,16 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             outputs, reference_again = outputs[:2], outputs[2]
             failures = [
                 (name, item)
-                for name, item in zip(("reference", "candidate"), outputs, strict=True)
+                for name, item in zip(
+                    ("reference", "candidate", "reference (second run)"),
+                    [*outputs, reference_again],
+                    strict=True,
+                )
                 if isinstance(item, QueryExecutionError)
+                # a reference that failed already is reported once, not again for its second run
+                and not (
+                    name.endswith("(second run)") and isinstance(outputs[0], QueryExecutionError)
+                )
             ]
             if failures:
                 for name, failure in failures:
@@ -890,14 +950,10 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             assert isinstance(first, QueryResult) and isinstance(second, QueryResult)
             left, right = first, second
             try:
-                if (
-                    isinstance(reference_again, QueryResult)
-                    and not compare_results(
-                        left,
-                        reference_again,
-                        policy=policy.model_copy(update={"ordering": OrderingPolicy.UNORDERED}),
-                    ).matches
-                ):
+                assert isinstance(reference_again, QueryResult)
+                if not compare_results(
+                    left, reference_again, policy=_stability_policy(policy)
+                ).matches:
                     raise ComparisonError(
                         "the reference returned different results on two runs over the same data"
                     )
@@ -906,7 +962,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     right,
                     policy=policy,
                     reference_has_order_by=ordered,
-                    cut_ties=cutter(p.original, left),
+                    cut_ties=sandbox_cut(p.original, left),
                 )
             except ComparisonError as error:
                 errors.append(
@@ -1260,8 +1316,9 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         self, statement: SqlStatement, host_text: str, policy: ComparisonPolicy
     ) -> str | None:
         """The reference without its LIMIT and OFFSET, as the host runs it, or None when it has
-        neither (or no sort keys): used to see whether the cut falls inside a tie group."""
-        if not policy.order_limited or policy.order_keys is None:
+        neither: used to see whether the cut falls inside a tie group (or, with no ORDER BY,
+        leaves rows out)."""
+        if not policy.order_limited:
             return None
         if self.dialect.warehouse:
             tree = sqlglot.parse_one(host_text, read="duckdb")
@@ -1384,7 +1441,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             return None
         status, native_left, native_right, note = native
         native_kind = (
-            difference_kind(native_left, native_right)
+            difference_kind(native_left, native_right, self._policy)
             if status == "differ" and native_left is not None and native_right is not None
             else None
         )
@@ -1509,7 +1566,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         that was found (same kind) and, for a warehouse, differs natively; else the world found.
         Everything in the finding is built from that world."""
         p = self.prepared
-        found_kind = difference_kind(outputs[0], outputs[1])
+        found_kind = difference_kind(outputs[0], outputs[1], self._policy)
         if found_kind is None:  # the reference errors: nothing trustworthy to compare against
             raise _ReferenceError(
                 "the reference query errors on the world the disagreement was found on, so the "
@@ -1521,7 +1578,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 differs, left, right, _ = disagrees(candidate.state)
             except Exception:
                 return False
-            return differs and difference_kind(left, right) == found_kind
+            return differs and difference_kind(left, right, self._policy) == found_kind
 
         minimized = minimize_world(
             p.spec,
@@ -1543,11 +1600,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             )
         shown = final_world
         why_unminimized: str | None = None
-        rerun = _rerun(disagrees, shown, found_kind)
+        rerun = _rerun(disagrees, shown, found_kind, self._policy)
         if not rerun.reproduced:
             why_unminimized = f"the minimized world {rerun.why} when rerun"
             shown = world
-            rerun = _rerun(disagrees, shown, found_kind)
+            rerun = _rerun(disagrees, shown, found_kind, self._policy)
             if not rerun.reproduced:
                 raise _NotReproduced(
                     f"the disagreement {rerun.why} when the world it was found on was rerun"
@@ -1577,7 +1634,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     attached = (shown, native_shown)
                     shown, native_shown = world, second
                     why_unminimized = "the minimized world agrees on the native engine"
-                    rerun = _rerun(disagrees, shown, found_kind)
+                    rerun = _rerun(disagrees, shown, found_kind, self._policy)
                     if not rerun.reproduced:
                         # Nothing can be published under the disagreement found: keep what the
                         # native engine showed with the case, apart from any finding.
@@ -1965,6 +2022,23 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             elapsed_seconds=time.monotonic() - started,
             metadata={"engine": self.engine},
         )
+
+
+def _stability_policy(policy: ComparisonPolicy) -> ComparisonPolicy:
+    """How the reference is compared with its own second run: every column in its position, rows
+    as a multiset (duplicates count, order does not), no projection, no NULL substitution, no
+    sort keys, and the numbers as the audit compares them. What a benchmark preset ignores (a
+    column, a duplicate, the order of the values in a column) is exactly what could hide a
+    reference that changes."""
+    return ComparisonPolicy(
+        columns=ColumnComparisonPolicy.POSITIONAL,
+        ordering=OrderingPolicy.UNORDERED,
+        effective_ordering=EffectiveOrdering.UNORDERED,
+        float_mode=policy.float_mode,
+        float_relative_tolerance=policy.float_relative_tolerance,
+        float_absolute_tolerance=policy.float_absolute_tolerance,
+        numeric_policy=policy.numeric_policy,
+    )
 
 
 _KIND_WORDS = {

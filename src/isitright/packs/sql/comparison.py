@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
+import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter, deque
 from collections.abc import Callable
@@ -39,9 +41,11 @@ class CutTies:
 
     start: bool
     end: bool
+    unknown: bool = False
+    """The rows beyond the cut could not be read: nothing is known about either end."""
 
     def __bool__(self) -> bool:
-        return self.start or self.end
+        return self.start or self.end or self.unknown
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,12 +58,18 @@ class ComparisonOutcome:
 DifferenceKind = Literal["error", "row_count", "row_values"]
 
 
-def difference_kind(reference: QueryResult, candidate: QueryResult) -> DifferenceKind | None:
+def difference_kind(
+    reference: QueryResult, candidate: QueryResult, policy: ComparisonPolicy | None = None
+) -> DifferenceKind | None:
     """The kind of difference between two results that do not match, by this precedence:
 
     1. ``error``: the candidate errors and the reference does not;
     2. ``row_count``: otherwise, the row counts differ (whatever the columns do);
     3. ``row_values``: otherwise, the values or the columns differ.
+
+    With a ``policy`` the counts are those the comparison sees: under ``rows_as_set`` duplicate
+    rows count once, and under ``by_value`` rows that differ only in the kind of a number are one
+    row. Without one they are the raw row counts.
 
     ``None`` when the reference itself errors: whatever the candidate does, the reference cannot
     establish what the answer is, so there is no trustworthy difference to classify (two queries
@@ -72,9 +82,28 @@ def difference_kind(reference: QueryResult, candidate: QueryResult) -> Differenc
         return None
     if is_error_result(candidate):
         return "error"
+    if policy is not None:
+        reference, candidate = _normalized_pair(reference, candidate, policy)
     if len(reference.rows) != len(candidate.rows):
         return "row_count"
     return "row_values"
+
+
+def _normalized_pair(
+    reference: QueryResult, candidate: QueryResult, policy: ComparisonPolicy
+) -> tuple[QueryResult, QueryResult]:
+    """The two results as the comparison reads them: NULL as 0, numbers by value, duplicate rows
+    collapsed, each only when the policy asks."""
+    if policy.null_as_zero:
+        reference, candidate = _zero_nulls(reference), _zero_nulls(candidate)
+    if policy.numeric_policy is NumericPolicy.BY_VALUE:
+        reference, candidate = _numbers_by_value(reference, candidate, policy)
+    if policy.rows_as_set:
+        reference, candidate = (
+            _distinct_rows(reference, "reference"),
+            _distinct_rows(candidate, "candidate"),
+        )
+    return reference, candidate
 
 
 def compare_results(
@@ -87,9 +116,10 @@ def compare_results(
 ) -> ComparisonOutcome:
     """Compare two query results, retaining type and duplicate semantics.
 
-    ``cut_ties`` is called only when ordered rows differ, to learn whether the reference's LIMIT or
-    OFFSET cuts a tie group (it needs the reference's rows beyond the cut). Without it the cut is
-    taken to be clean.
+    ``cut_ties`` is called only when rows differ and the reference has a LIMIT or OFFSET, to learn
+    whether the cut falls inside a tie group of its sort keys, or (with no ORDER BY) leaves rows
+    out (it needs the reference's rows beyond the cut, read on the engine that produced the
+    results). Without it a limited reference is taken as not checked: a difference is undecided.
     """
     if is_error_result(candidate) and not is_error_result(reference):
         return ComparisonOutcome(
@@ -98,21 +128,13 @@ def compare_results(
             resolve_ordering(policy.ordering, reference_has_order_by=reference_has_order_by)
             is EffectiveOrdering.ORDERED,
         )
-    if policy.null_as_zero:
-        reference, candidate = _zero_nulls(reference), _zero_nulls(candidate)
-    if policy.numeric_policy is NumericPolicy.BY_VALUE:
-        reference, candidate = _numbers_as_floats(reference), _numbers_as_floats(candidate)
-    if policy.rows_as_set:
-        reference, candidate = (
-            _distinct_rows(reference, "reference"),
-            _distinct_rows(candidate, "candidate"),
-        )
+    reference, candidate = _normalized_pair(reference, candidate, policy)
     if (
         policy.columns is ColumnComparisonPolicy.CONTAINED
         or policy.column_vectors
         or policy.reference_columns is not None
     ):
-        return _compare_vectors(reference, candidate, policy, reference_has_order_by)
+        return _compare_vectors(reference, candidate, policy, reference_has_order_by, cut_ties)
     reference_rows, candidate_rows, column_difference = _align_columns(
         reference, candidate, policy.columns
     )
@@ -160,6 +182,12 @@ def compare_results(
 
     if _unordered_rows_match(reference_rows, candidate_rows, policy):
         return ComparisonOutcome(matches=True, difference=None, ordered=False)
+    # a LIMIT or OFFSET over rows with no ORDER BY: which rows come back is the engine's choice, so
+    # another choice is not a disagreement with the reference
+    if policy.order_limited and policy.order_keys is None and _cut_of(cut_ties):
+        raise ComparisonError(
+            UNDERDETERMINED + ": its LIMIT or OFFSET picks rows without an ORDER BY"
+        )
     return ComparisonOutcome(
         matches=False,
         difference="unordered row multiset differs",
@@ -189,10 +217,40 @@ def _key_indexes(policy: ComparisonPolicy, result: QueryResult) -> list[int] | N
     return indexes
 
 
-def _same_keys(
-    left: list[CanonicalValue], right: list[CanonicalValue], policy: ComparisonPolicy
-) -> bool:
-    return all(_values_equal(a, b, policy) for a, b in zip(left, right, strict=True))
+def _tie_key(cell: CanonicalValue) -> object:
+    """What decides whether two sort keys tie. Exact, never a tolerance (a tolerance is not
+    transitive and the engine's sort has none): numbers by exact value across kinds, NULL with
+    NULL. Text is read coarsely (case, accents and trailing spaces ignored): the engine's collation
+    is not known, and under a case-insensitive one these keys tie, so rows that differ only there
+    are one group; the cost is a real ordering error among them going unnoticed."""
+    kind = cell.kind
+    value = cell.value
+    if kind is CanonicalValueKind.NULL:
+        return ("null",)
+    if kind in (CanonicalValueKind.INTEGER, CanonicalValueKind.DECIMAL, CanonicalValueKind.FLOAT):
+        try:
+            number = Decimal(cast(float | int | str, value))
+        except InvalidOperation:
+            return ("text", str(value))
+        if number.is_nan():
+            return ("nan",)
+        return ("number", number)
+    if kind is CanonicalValueKind.TEXT:
+        folded = unicodedata.normalize("NFKD", str(value)).casefold()
+        return ("text", "".join(c for c in folded if not unicodedata.combining(c)).rstrip(" "))
+    return (kind, _nested_key(value))
+
+
+def _same_keys(left: list[CanonicalValue], right: list[CanonicalValue]) -> bool:
+    return [_tie_key(cell) for cell in left] == [_tie_key(cell) for cell in right]
+
+
+def _cut_of(cut_ties: Callable[[], CutTies] | None) -> CutTies:
+    """The cut, read when needed; without a reader it is unknown (a cut tie is never assumed
+    clean)."""
+    if cut_ties is None:
+        return CutTies(False, False, unknown=True)
+    return cut_ties()
 
 
 def _compare_tie_groups(
@@ -217,7 +275,7 @@ def _compare_tie_groups(
         end = start + 1
         first = [reference_rows[start][i] for i in indexes]
         while end < len(reference_rows) and _same_keys(
-            first, [reference_rows[end][i] for i in indexes], policy
+            first, [reference_rows[end][i] for i in indexes]
         ):
             end += 1
         groups.append((start, end))
@@ -230,15 +288,23 @@ def _compare_tie_groups(
     if not different:
         return ComparisonOutcome(matches=True, difference=None, ordered=True)
     undecided: set[tuple[int, int]] = set()
+    cut = CutTies(False, False)
     if policy.order_limited and groups:
-        cut = cut_ties() if cut_ties is not None else CutTies(False, False)
-        if cut.start:
+        cut = _cut_of(cut_ties)
+        if cut.start or cut.unknown:
             undecided.add(groups[0])
-        if cut.end:
+        if cut.end or cut.unknown:
             undecided.add(groups[-1])
     decided = [group for group in different if group not in undecided]
     if not decided:
-        raise ComparisonError(UNDERDETERMINED + ": its LIMIT or OFFSET cuts through a tie")
+        raise ComparisonError(
+            UNDERDETERMINED
+            + (
+                ": the rows beyond its LIMIT or OFFSET could not be read"
+                if cut.unknown
+                else ": its LIMIT or OFFSET cuts through a tie"
+            )
+        )
     low, high = decided[0]
     detail = "" if high - low == 1 else f" (a group of {high - low} rows with equal sort keys)"
     return ComparisonOutcome(False, f"ordered row {low} differs{detail}", True)
@@ -246,19 +312,25 @@ def _compare_tie_groups(
 
 def cut_ties_of(policy: ComparisonPolicy, reference: QueryResult, full: QueryResult) -> CutTies:
     """Whether the reference's OFFSET or LIMIT cuts a tie group, from the same query's result
-    without them. Anything that cannot be read is taken as a cut tie."""
+    without them, read on the engine whose results are compared. With no ORDER BY the cut is
+    "tied" whenever it leaves rows out (which rows come back is then not decided). Anything that
+    cannot be read is unknown."""
+    unknown = CutTies(False, False, unknown=True)
     if is_error_result(full) or is_error_result(reference):
-        return CutTies(True, True)
+        return unknown
+    if policy.order_keys is None:
+        left_out = len(full.rows) != len(reference.rows)
+        return CutTies(left_out, left_out)
     if not reference.rows:
         return CutTies(False, False)
-    indexes = _key_indexes(policy, full) if policy.order_keys is not None else None
+    indexes = _key_indexes(policy, full)
     offset = policy.order_offset
     if indexes is None or offset is None:
-        return CutTies(True, True)
+        return unknown
     keys = [[row[i] for i in indexes] for row in full.rows]
     end = offset + len(reference.rows)
-    at_start = 0 < offset < len(keys) and _same_keys(keys[offset - 1], keys[offset], policy)
-    at_end = 0 < end < len(keys) and _same_keys(keys[end - 1], keys[end], policy)
+    at_start = 0 < offset < len(keys) and _same_keys(keys[offset - 1], keys[offset])
+    at_end = 0 < end < len(keys) and _same_keys(keys[end - 1], keys[end])
     return CutTies(at_start, at_end)
 
 
@@ -278,24 +350,65 @@ def _distinct_rows(result: QueryResult, side: str) -> QueryResult:
     return QueryResult(columns=result.columns, rows=rows)
 
 
-def _numbers_as_floats(result: QueryResult) -> QueryResult:
-    """The ``by_value`` numeric policy: integers and finite decimals become floats, so numbers of
-    different kinds compare by value under the float tolerance."""
-    rows: list[list[CanonicalValue]] = []
-    for row in result.rows:
-        converted: list[CanonicalValue] = []
-        for cell in row:
-            if cell.kind in (CanonicalValueKind.INTEGER, CanonicalValueKind.DECIMAL):
-                try:
-                    number = float(cast(str | int, cell.value))
-                except (ValueError, OverflowError):
-                    converted.append(cell)
-                    continue
-                converted.append(CanonicalValue(kind=CanonicalValueKind.FLOAT, value=number))
-            else:
-                converted.append(cell)
-        rows.append(converted)
-    return QueryResult(columns=result.columns, rows=rows)
+def _numbers_by_value(
+    reference: QueryResult, candidate: QueryResult, policy: ComparisonPolicy
+) -> tuple[QueryResult, QueryResult]:
+    """The ``by_value`` numeric policy. Integers, decimals and floats become comparable by their
+    value without losing digits: every number is written as an exact decimal (a float as the exact
+    value of its bits), so a large integer or a long decimal differs from its neighbor. Floats
+    keep their tolerance: when the policy allows one and a column holds a float in either result,
+    the numbers of that column are compared as floats under it (only then can precision be lost).
+    Booleans and text are never numbers."""
+    tolerant = policy.float_mode is not FloatComparisonMode.EXACT
+    positional = policy.columns in (
+        ColumnComparisonPolicy.POSITIONAL,
+        ColumnComparisonPolicy.NAMES_AND_POSITIONS,
+    )
+
+    def has_float(result: QueryResult) -> set[int]:
+        return {
+            i
+            for row in result.rows
+            for i, cell in enumerate(row)
+            if cell.kind is CanonicalValueKind.FLOAT
+            and math.isfinite(float(cast(float, cell.value)))
+        }
+
+    floats = has_float(reference) | has_float(candidate)
+    anywhere = bool(floats)
+
+    def convert(result: QueryResult) -> QueryResult:
+        rows: list[list[CanonicalValue]] = []
+        for row in result.rows:
+            out: list[CanonicalValue] = []
+            for i, cell in enumerate(row):
+                promote = tolerant and ((i in floats) if positional else anywhere)
+                out.append(_by_value_cell(cell, promote))
+            rows.append(out)
+        return QueryResult(columns=result.columns, rows=rows)
+
+    return convert(reference), convert(candidate)
+
+
+def _by_value_cell(cell: CanonicalValue, as_float: bool) -> CanonicalValue:
+    kind = cell.kind
+    if kind not in (
+        CanonicalValueKind.INTEGER,
+        CanonicalValueKind.DECIMAL,
+        CanonicalValueKind.FLOAT,
+    ):
+        return cell
+    try:
+        if as_float:
+            return CanonicalValue(
+                kind=CanonicalValueKind.FLOAT, value=float(cast(float | int | str, cell.value))
+            )
+        number = Decimal(cast(float | int | str, cell.value))
+    except (ValueError, OverflowError, InvalidOperation):
+        return cell
+    if not number.is_finite():
+        return cell  # NaN and infinity keep their own kind
+    return CanonicalValue(kind=CanonicalValueKind.DECIMAL, value=format(number, "f"))
 
 
 def _unordered_rows_match(
@@ -704,11 +817,29 @@ def _vectors_match(
     return all(_vector_values_equal(a, b, tolerance) for a, b in zip(left, right, strict=True))
 
 
+def _order_is_ambiguous(
+    reference: QueryResult, policy: ComparisonPolicy, cut_ties: Callable[[], CutTies] | None
+) -> bool:
+    """Whether the reference's own order leaves room: a sort key that cannot be read from its
+    result, two rows with equal keys, or a LIMIT or OFFSET that cuts a tie. Vectors are compared
+    by position, so in that case a positional difference decides nothing."""
+    if policy.order_keys is None:
+        return False  # no ORDER BY was resolved: ordered was asked for, and means position
+    indexes = _key_indexes(policy, reference)
+    if indexes is None:
+        return True
+    keys = [[row[i] for i in indexes] for row in reference.rows]
+    if any(_same_keys(a, b) for a, b in itertools.pairwise(keys)):
+        return True
+    return bool(policy.order_limited and _cut_of(cut_ties))
+
+
 def _compare_vectors(
     reference: QueryResult,
     candidate: QueryResult,
     policy: ComparisonPolicy,
     reference_has_order_by: bool,
+    cut_ties: Callable[[], CutTies] | None = None,
 ) -> ComparisonOutcome:
     """Each reference column must equal a candidate column (any position if ``contained``, the
     same position otherwise); an unordered comparison sorts every column on its own."""
@@ -753,5 +884,10 @@ def _compare_vectors(
                 if contained
                 else "its values differ from the candidate's column in the same position"
             )
+            if ordered and _order_is_ambiguous(reference, policy, cut_ties):
+                raise ComparisonError(
+                    UNDERDETERMINED + ": ties in its sort keys (or keys it does not return) "
+                    "leave the order of the rows open"
+                )
             return ComparisonOutcome(False, f"reference column {names[index]}: {where}", ordered)
     return ComparisonOutcome(True, None, ordered)

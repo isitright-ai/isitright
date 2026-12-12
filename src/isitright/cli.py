@@ -238,8 +238,8 @@ def _config(
     if preset is None:
         return config
     try:
-        return config.model_copy(update=preset_fields(preset))
-    except SqlInputError as error:
+        return CheckConfig.model_validate({**config.model_dump(), **preset_fields(preset)})
+    except (SqlInputError, ValueError) as error:
         raise typer.BadParameter(str(error)) from error
 
 
@@ -360,8 +360,9 @@ def check_command(
     preset: Annotated[
         str | None,
         typer.Option(
-            help="Compare as a benchmark's evaluator does: bird or spider2. Sets the column, "
-            "ordering, numeric, float, NULL and vector options; do not combine with them."
+            help="Compare in the manner of a benchmark's evaluator (benchmark-inspired, not "
+            "shown to conform): bird or spider2. Sets the column, ordering, numeric, float, "
+            "NULL and vector options; do not combine with them."
         ),
     ] = None,
     column_vectors: Annotated[
@@ -592,8 +593,9 @@ def suite_command(
     preset: Annotated[
         str | None,
         typer.Option(
-            help="Compare as a benchmark's evaluator does: bird or spider2. Sets the column, "
-            "ordering, numeric, float, NULL and vector options; do not combine with them."
+            help="Compare in the manner of a benchmark's evaluator (benchmark-inspired, not "
+            "shown to conform): bird or spider2. Sets the column, ordering, numeric, float, "
+            "NULL and vector options; do not combine with them."
         ),
     ] = None,
     column_vectors: Annotated[
@@ -783,6 +785,8 @@ def replay_command(
             f"Reproduced both query outputs on {result['execution_engine']} "
             f"{result['engine_version']}."
         )
+    elif result.get("inconclusive"):
+        typer.echo(f"Replay was inconclusive: {result['inconclusive']}.")
     else:
         typer.echo("Replay did not reproduce both recorded outputs.")
     if not result["version_matches"]:

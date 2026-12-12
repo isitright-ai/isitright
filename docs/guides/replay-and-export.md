@@ -20,7 +20,10 @@ Replay checks that a finding reproduces, from the report alone.
     Replay rebuilds the schema and the concrete [minimized](../concepts/minimization-and-replay.md) rows from `replay.json` on the recorded
     engine and compares both outputs. Report-provided SQL is **never** executed as state. Each
     recorded query runs under a 30-second deadline and a 10,000-row cap (`--timeout`,
-    `--max-result-rows`).
+    `--max-result-rows`). When the reference has a `LIMIT` or `OFFSET`, replay reads the rows beyond
+    the cut again on the recorded engine; a cut that falls in a tie of the sort keys, or rows that
+    cannot be read, make the replay inconclusive (`isitright sql replay` says so) rather than a
+    reproduced counterexample.
 
     `counterexample.sql` is a hand-readable version of the same world. A hand-edited SQLite fixture
     can be replayed with `python -m isitright.packs.sql.fixture_replay --report R --fixture F`, under

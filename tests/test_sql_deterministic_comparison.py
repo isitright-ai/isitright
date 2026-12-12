@@ -72,7 +72,7 @@ def _policy(sql: str, **updates: Any) -> ComparisonPolicy:
     tree = sqlglot.parse_one(sql, read="sqlite")
     assert isinstance(tree, exp.Query)
     return ComparisonPolicy(
-        order_keys=order_keys(tree),
+        order_keys=order_keys(tree, "sqlite"),
         order_limited=is_limited(tree),
         order_offset=literal_offset(tree),
         **updates,

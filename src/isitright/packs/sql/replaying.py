@@ -11,18 +11,27 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+import sqlglot
+from sqlglot import exp
+
 from isitright.core.evidence import CaseReport, DivergenceStatus, EvalCase
 from isitright.core.replay import ReplayArtifact, ReplayResult, replay
 from isitright.core.world import State
 from isitright.packs.sql.analysis import validate_read_only_query
-from isitright.packs.sql.comparison import compare_results
+from isitright.packs.sql.comparison import (
+    ComparisonError,
+    CutTies,
+    compare_results,
+    cut_ties_of,
+)
 from isitright.packs.sql.dialects import Dialect, get_dialect
 from isitright.packs.sql.domain_validation import domain_errors
 from isitright.packs.sql.errors import SqlInputError
 from isitright.packs.sql.fixture_replay import _replay_fixture_authorizer
 from isitright.packs.sql.hosts import DuckdbHost, PostgresHost, SqlHost, SqliteHost
 from isitright.packs.sql.mapping import SqlModel, build_model, decode, to_database_state
-from isitright.packs.sql.models import ComparisonPolicy, OrderingPolicy
+from isitright.packs.sql.models import ComparisonPolicy, OrderingPolicy, QueryResult
+from isitright.packs.sql.ordering import without_cut
 from isitright.packs.sql.postgres_ddl import (
     Schema,
     _validate_domain_schema,
@@ -40,6 +49,46 @@ from isitright.packs.sql.warehouse_sql import resolve_tables, to_duckdb
 
 REPLAY_TIMEOUT_SECONDS = 30.0
 REPLAY_MAX_RESULT_ROWS = 10_000
+
+
+def _replay_comparison(
+    left: QueryResult,
+    right: QueryResult,
+    policy: ComparisonPolicy,
+    ordered: bool,
+    *,
+    host: SqlHost,
+    data: DatabaseState,
+    unlimited: str | None,
+    timeout_seconds: float,
+    max_result_rows: int,
+) -> dict[str, Any]:
+    """Whether the recorded world still shows a disagreement. A reference whose LIMIT or OFFSET
+    leaves its rows undecided (a cut tie, no ORDER BY, keys that cannot be read) is read again
+    without the cut on this engine; if that cannot be done, or the comparison is undecided, the
+    replay is inconclusive (``disagrees`` is None), never a counterexample."""
+
+    def cut() -> CutTies:
+        try:
+            assert unlimited is not None
+            full = host.run_one(
+                data, unlimited, timeout_seconds=timeout_seconds, max_result_rows=max_result_rows
+            )
+        except Exception:  # a failed boundary query is not evidence
+            return CutTies(False, False, unknown=True)
+        return cut_ties_of(policy, left, full)
+
+    try:
+        outcome = compare_results(
+            left,
+            right,
+            policy=policy,
+            reference_has_order_by=ordered,
+            cut_ties=cut if unlimited is not None else None,
+        )
+    except ComparisonError as error:
+        return {"disagrees": None, "inconclusive": str(error)}
+    return {"disagrees": not outcome.matches}
 
 
 def artifact_from_report(report: CaseReport) -> ReplayArtifact:
@@ -189,13 +238,28 @@ def _rerun(
     )
     if policy.ordering is OrderingPolicy.AUTO and policy.effective_ordering is None:
         policy = policy.model_copy(update={"ordering": OrderingPolicy.AUTO})
-    disagrees = not compare_results(
-        left, right, policy=policy, reference_has_order_by=ordered
-    ).matches
+    reference_tree = (
+        validate_read_only_query(reference).expression
+        if engine == "sqlite"
+        else parse_query(reference, pg, allow_qualified=True)  # type: ignore[arg-type]
+    )
+    unlimited = (
+        without_cut(reference_tree).sql(dialect=rules.read) if policy.order_limited else None
+    )
     return {
         "reference_result": left.model_dump(mode="json"),
         "candidate_result": right.model_dump(mode="json"),
-        "disagrees": disagrees,
+        **_replay_comparison(
+            left,
+            right,
+            policy,
+            ordered,
+            host=host,
+            data=data,
+            unlimited=unlimited,
+            timeout_seconds=timeout_seconds,
+            max_result_rows=max_result_rows,
+        ),
         "engine_version": host.version,
         "execution_engine": engine,
     }
@@ -237,13 +301,25 @@ def _rerun_warehouse(
         )
     except ValueError as error:
         raise SqlInputError("invalid comparison policy in report") from error
-    disagrees = not compare_results(
-        left, right, policy=policy, reference_has_order_by=ordered
-    ).matches
+    unlimited = None
+    if policy.order_limited:
+        cut_tree = sqlglot.parse_one(translations[0], read="duckdb")
+        assert isinstance(cut_tree, exp.Query)
+        unlimited = without_cut(cut_tree).sql(dialect="duckdb")
     return {
         "reference_result": left.model_dump(mode="json"),
         "candidate_result": right.model_dump(mode="json"),
-        "disagrees": disagrees,
+        **_replay_comparison(
+            left,
+            right,
+            policy,
+            ordered,
+            host=host,
+            data=data,
+            unlimited=unlimited,
+            timeout_seconds=timeout_seconds,
+            max_result_rows=max_result_rows,
+        ),
         "engine_version": host.version,
         "execution_engine": "duckdb",
     }
@@ -266,9 +342,13 @@ def replay_artifact(
 
     result: ReplayResult = replay(artifact, rerun)
     recorded = artifact.host.get("engine_version")
+    inconclusive = observed.get("inconclusive")
     return {
         "reproduced": result.reproduced,
-        "details": result.details,
+        "inconclusive": inconclusive,
+        "details": [f"inconclusive: {inconclusive}", *result.details]
+        if inconclusive
+        else result.details,
         "execution_engine": observed.get("execution_engine"),
         "engine_version": observed.get("engine_version"),
         "recorded_engine_version": recorded,

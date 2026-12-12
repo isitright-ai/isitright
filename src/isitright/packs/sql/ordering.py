@@ -1,8 +1,16 @@
-"""The reference's top-level ORDER BY, LIMIT and OFFSET, as far as the comparison needs them."""
+"""The reference's top-level ORDER BY, LIMIT and OFFSET, as far as the comparison needs them.
+
+Sort keys are resolved to result columns conservatively: only where the key is the same
+expression as a returned expression (compared structurally, so a string literal or a quoted
+identifier keeps its case) or an unambiguous output name. A key that cannot be tied to a result
+column with certainty is left unresolved; the comparison then treats a positional difference as
+undecided instead of reporting it. This is not a lineage resolver.
+"""
 
 from __future__ import annotations
 
 from sqlglot import exp
+from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from isitright.packs.sql.models import OrderKey
 
@@ -10,8 +18,14 @@ _CUTS = ("limit", "offset", "fetch")
 
 
 def is_limited(expression: exp.Query) -> bool:
-    """Whether the query cuts its sorted rows with LIMIT, OFFSET or FETCH."""
+    """Whether the query cuts its rows with LIMIT, OFFSET or FETCH."""
     return any(expression.args.get(name) is not None for name in _CUTS)
+
+
+def selection_unspecified(expression: exp.Query) -> bool:
+    """A LIMIT, OFFSET or FETCH over rows with no ORDER BY: which rows come back is up to the
+    engine, so a different choice is not a disagreement with the reference."""
+    return is_limited(expression) and expression.args.get("order") is None
 
 
 def literal_offset(expression: exp.Query) -> int | None:
@@ -33,67 +47,110 @@ def without_cut(expression: exp.Query) -> exp.Query:
     return copy
 
 
-def order_keys(expression: exp.Query) -> list[OrderKey] | None:
+def order_keys(expression: exp.Query, dialect: str) -> list[OrderKey] | None:
     """The sort keys of the top-level ORDER BY, or None when there is no ORDER BY.
 
-    A key is resolved to a result column when it is a column number, an output alias, a column the
-    query returns, or an expression equal to a returned expression. With a ``*`` in the select list
-    the positions are unknown, so a column is kept by name and found among the result's columns
-    when the results are compared. Anything else is an unresolved key.
+    A key is resolved to a result column when it is a column number, an unambiguous output name,
+    or the same expression as exactly one returned expression. With a ``*`` in the select list
+    the positions are unknown, so a plain column is kept by name and found among the result's
+    columns when the results are compared (a name that occurs twice there is not found).
     """
     order = expression.args.get("order")
     if order is None:
         return None
-    projections = list(expression.selects)
+    tree = _normalized(expression, dialect)
+    projections = list(tree.selects)
     has_star = any(
         isinstance(item, exp.Star) or (isinstance(item, exp.Column) and item.is_star)
         for item in projections
     )
     keys: list[OrderKey] = []
-    for item in order.expressions:
+    for item in tree.args["order"].expressions:
         descending = bool(item.args.get("desc"))
         target = item.this if isinstance(item, exp.Ordered) else item
-        keys.append(_resolve(target, projections, has_star, descending))
+        keys.append(_resolve(target, tree, projections, has_star, descending))
     return keys
 
 
+def _normalized(expression: exp.Query, dialect: str) -> exp.Query:
+    """A copy with unquoted identifiers normalized as the dialect reads them (quoted ones and
+    string literals keep their case). When the query reads one table only, a column qualifier
+    cannot name another source and is dropped, so ``t.a`` and ``a`` are one column; with several
+    sources a qualifier is kept and ``t.a`` is not ``a``."""
+    tree = normalize_identifiers(expression.copy(), dialect=dialect)
+    sources = list(tree.find_all(exp.Table)) + list(tree.find_all(exp.Join))
+    if len(sources) <= 1:
+        for column in tree.find_all(exp.Column):
+            for part in ("table", "db", "catalog"):
+                column.set(part, None)
+    assert isinstance(tree, exp.Query)
+    return tree
+
+
+def _output_name(projection: exp.Expression) -> str | None:
+    if isinstance(projection, exp.Alias):
+        return projection.alias
+    if isinstance(projection, exp.Column):
+        return projection.name
+    return None
+
+
 def _resolve(
-    target: exp.Expression, projections: list[exp.Expression], has_star: bool, descending: bool
+    target: exp.Expression,
+    tree: exp.Query,
+    projections: list[exp.Expression],
+    has_star: bool,
+    descending: bool,
 ) -> OrderKey:
+    unresolved = OrderKey(descending=descending)
     if isinstance(target, exp.Literal) and not target.is_string and target.name.isdigit():
         position = int(target.name)
         if has_star or not 1 <= position <= len(projections):
-            return OrderKey(descending=descending)
+            return unresolved
         return OrderKey(ordinal=position, descending=descending)
     if has_star:
         if isinstance(target, exp.Column):
             return OrderKey(name=target.name, descending=descending)
-        return OrderKey(descending=descending)
+        return unresolved
     if isinstance(target, exp.Column) and not target.table:
-        for index, projection in enumerate(projections, start=1):
-            if (
-                isinstance(projection, exp.Alias)
-                and projection.alias.lower() == target.name.lower()
+        named = [
+            index
+            for index, projection in enumerate(projections, start=1)
+            if (_output_name(projection) or "").lower() == target.name.lower()
+            and isinstance(projection, exp.Alias)
+        ]
+        if named:  # a bare name that is an output alias is read as that alias, or not at all
+            if len(named) == 1 and _alias_is_clear(
+                target.name, projections[named[0] - 1], projections
             ):
-                return OrderKey(ordinal=index, descending=descending)
+                return OrderKey(ordinal=named[0], descending=descending)
+            return unresolved
     matches = [
         index
         for index, projection in enumerate(projections, start=1)
-        if _same_expression(_unalias(projection), target)
+        if _unalias(projection) == target
     ]
     if len(matches) == 1:
         return OrderKey(ordinal=matches[0], descending=descending)
-    return OrderKey(descending=descending)
+    return unresolved
+
+
+def _alias_is_clear(name: str, aliased: exp.Expression, projections: list[exp.Expression]) -> bool:
+    """An output alias is a clear reading of a bare name in ORDER BY when no other returned
+    expression reads a column of that name (``SELECT x * 2 AS x, x AS y ... ORDER BY x`` is not)."""
+    inner = _unalias(aliased)
+    if not isinstance(inner, exp.Column) and any(
+        column.name.lower() == name.lower() for column in inner.find_all(exp.Column)
+    ):
+        return False  # the alias hides a column it is computed from: two readings
+    for projection in projections:
+        if projection is aliased:
+            continue
+        for column in projection.find_all(exp.Column):
+            if column.name.lower() == name.lower():
+                return False
+    return True
 
 
 def _unalias(projection: exp.Expression) -> exp.Expression:
     return projection.this if isinstance(projection, exp.Alias) else projection
-
-
-def _same_expression(left: exp.Expression, right: exp.Expression) -> bool:
-    if isinstance(left, exp.Column) and isinstance(right, exp.Column):
-        if left.name.lower() != right.name.lower():
-            return False
-        # a qualifier on one side only names the same column of the one table that has it
-        return not (left.table and right.table) or left.table.lower() == right.table.lower()
-    return left.sql().lower() == right.sql().lower()

@@ -123,7 +123,7 @@ def _execute_postgres(
     schema: Schema,
     state: DatabaseState,
     reference: str,
-    candidate: str,
+    candidate: str | None,
     timeout_seconds: float,
     max_rows: int,
 ) -> tuple[QueryResult, QueryResult, str]:
@@ -151,7 +151,11 @@ def _execute_postgres(
                     (str(max(1, int(timeout_seconds * 1000))),),
                 )
                 left = _result(connection.execute(reference), max_rows)
-                right = _result(connection.execute(candidate), max_rows)
+                right = (
+                    QueryResult()
+                    if candidate is None  # one query only
+                    else _result(connection.execute(candidate), max_rows)
+                )
         except psycopg.Error as error:  # the transaction is rolled back by now
             if is_postgres_statement_timeout(error):  # skip the world, as SQLite does
                 raise QueryTimeoutError(

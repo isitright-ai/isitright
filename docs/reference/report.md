@@ -226,7 +226,11 @@ rows by position. A finding's `fidelity.verified_on` is `NATIVE_INLINE` once a n
 both queries on the inlined state and found the same category of disagreement there as on the
 emulating engine; `fidelity.verification` holds `status` (`VERIFIED`, `DIFFERENT_CATEGORY`,
 `EMULATION_ARTIFACT` or `NOT_VERIFIED`), `found_category` and `native_category` (`error`,
-`row_count` or `row_values`). `divergence.native_confirmation` lists each world tried
+`row_count` or `row_values`). The category is read under the comparison policy: with `rows_as_set`,
+duplicate rows count once, and with `numeric_policy: by_value` rows that differ only in the kind of
+a number are one row, so the raw row counts can differ from the category's. A native engine whose
+rows beyond a `LIMIT` show a tie at the cut, or cannot be read, leaves the finding `NOT_VERIFIED`.
+`comparison_policy.unordered_rows_are_multiset` is false when `rows_as_set` is true. `divergence.native_confirmation` lists each world tried
 (`minimized`, then `unminimized divergent`) and its result; the world shown is the one the native
 engine confirmed (see [One world per finding](#one-world-per-finding)). Native confirmation, here and on
 PostgreSQL, confirms the finding only when the native disagreement has the category of the one

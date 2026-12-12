@@ -21,9 +21,13 @@ Basis of the lists, per dialect (read 2026-12-11):
   functions. The vendors' pages do not classify them as volatile in words; the lists are from the
   function descriptions ("returns a random value", "current timestamp").
 
-Not covered: engine behavior that no function name shows (``TABLESAMPLE`` without a seed, ``LIMIT``
-without ``ORDER BY``). A reference like that is caught only by running it twice on the original
-state.
+This is a detector of known functions, not a guarantee: SQL it accepts can still be
+non-deterministic (a window function over an incompletely ordered frame, an aggregate that depends
+on the order of its input, ``LIMIT`` without ``ORDER BY``, a function this list does not name). A
+top-level ``LIMIT`` or ``OFFSET`` without ``ORDER BY`` is handled in the comparison, not here, and
+a reference that differs between two runs on the original data is caught by running it twice.
+In SQLite a date or time call is refused unless its time value is shown fixed (a literal other
+than ``'now'``, a column, or an expression over columns).
 """
 
 from __future__ import annotations
@@ -87,6 +91,13 @@ _NAMES = frozenset(
         "localtime",
         "localtimestamp",
         "session_user",
+        # DuckDB
+        "get_current_timestamp",
+        "get_current_time",
+        "current_localtime",
+        "current_localtimestamp",
+        "ago",
+        "txid_current",
     }
 )
 
@@ -124,6 +135,8 @@ def _volatile(node: exp.Expression, dialect: str) -> str | None:
             holder = node.parent if isinstance(node.parent, exp.Func) else node
             return _spell(holder, dialect)
         return None
+    if isinstance(node, exp.TableSample) and not node.args.get("seed"):
+        return "TABLESAMPLE without a seed"
     if (
         isinstance(node, exp.Cast)
         and isinstance(node.this, exp.Literal)
@@ -136,18 +149,33 @@ def _volatile(node: exp.Expression, dialect: str) -> str | None:
 
 
 def _reads_now(node: exp.Expression) -> bool:
-    """A SQLite date or time call whose time value is 'now', or that has no time value."""
+    """A SQLite date or time call whose time value is 'now', has no time value, or is computed in
+    a way that does not show it fixed. A value is fixed when it is a literal other than 'now',
+    a column, or an expression over columns and such literals; an expression of constants alone
+    (``'n' || 'ow'``) is not shown fixed and is refused, conservatively."""
     arguments = [
         value
         for key, item in node.args.items()
         for value in (item if isinstance(item, list) else [item])
-        if value is not None and key != "format"
+        if isinstance(value, exp.Expression) and key != "format"
     ]
+    if type(node).__name__ == "TimeToStr":
+        return node.args.get("this") is None  # the time value is its own node, checked on its own
     if not arguments and isinstance(node, exp.Anonymous | exp.Func):
         return True
-    return any(
+    return any(not _is_fixed(item) for item in arguments)
+
+
+def _is_fixed(argument: exp.Expression) -> bool:
+    if isinstance(argument, exp.Literal):
+        return not (argument.is_string and argument.name.strip().lower() == "now")
+    if argument.find(exp.Column) is None:
+        return False  # constants combined by an expression: the result is not shown
+    return not any(
         isinstance(item, exp.Literal) and item.is_string and item.name.strip().lower() == "now"
-        for item in arguments
+        for item in argument.walk()
+    ) and not any(
+        isinstance(item, exp.Subquery | exp.Placeholder | exp.Parameter) for item in argument.walk()
     )
 
 

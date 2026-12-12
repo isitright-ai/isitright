@@ -1,6 +1,10 @@
-"""Named comparison presets that follow the execution-accuracy rules of public benchmarks.
+"""Benchmark-inspired comparison presets: the rules of two public execution-accuracy evaluators,
+as far as they were read.
 
-A preset sets the comparison fields of ``CheckConfig`` listed in its entry and nothing else.
+A preset sets the comparison fields of ``CheckConfig`` listed in its entry and nothing else. It is
+inspired by the evaluator, not shown to conform to it: nobody has run the pinned evaluator on the
+cases in ``tests/preset_conformance_cases.json`` (``observed`` is empty there), and the differences
+known from reading the code are named in that file and in ``docs/sql/warehouses.md``.
 
 Basis (fetched 2026-12-11; the code was read, not run):
 

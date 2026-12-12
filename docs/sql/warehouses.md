@@ -385,13 +385,21 @@ Spider 2.0's evaluator needs options the strict default does not have, all recor
 `--reference-columns 0,2` (only those reference columns), `--column-vectors`, `--null-as-zero`, and
 `--float-atol 0.01`. With unordered comparison, columns are compared as independent sorted vectors.
 
-Two presets set these together. Each was derived from the evaluator's code, read (not run) on
-2026-12-11 at the commit named:
+Two benchmark-inspired presets set these together. Each was derived from the evaluator's code, read
+(not run) on 2026-12-11 at the commit named:
 
 | Preset | Sets | Derived from |
 | --- | --- | --- |
 | `bird` | unordered rows compared as a **set** (duplicates collapse), positional columns, `--numeric-policy by_value`, exact floats, NULL equals NULL and not 0 | `calculate_ex` in `bird-bench/mini_dev` (commit `1c49a375`, `evaluation/evaluation_ex.py`) and `execute_sql` in `AlibabaResearch/DAMO-ConvAI` (commit `faf75467`, `bird/llm/src/evaluation.py`): `set(predicted_res) == set(ground_truth_res)` on the rows `fetchall()` returns |
 | `spider2` | `--column-policy contained`, unordered, `--column-vectors`, `--null-as-zero`, `--float-atol 0.01`, `--numeric-policy by_value` | `compare_pandas_table` in `xlang-ai/Spider2` (commit `cafb8673`, `spider2-lite/evaluation_suite/evaluate.py`; the snow suite has the same function). It is the comparison the repository's Spider observations were checked against (`tests/spider_evaluator_observations.json`) |
+
+The presets are not shown to conform to the evaluators. `tests/preset_conformance_cases.json` holds
+cases with the answer each evaluator's code gives (a reading, not a run) and the answer isitright
+gives; running the pinned evaluators on them and recording the result is not done. Known
+differences: Spider's `isclose(abs_tol=0.01)` keeps its default relative tolerance of `1e-9` and
+isitright's vector comparison does not (they differ for values near a billion or more); Python's
+equality treats `True` as `1` and isitright keeps booleans apart from numbers; the evaluator's
+per-task `condition_cols` is `--reference-columns`.
 
 Where isitright cannot express a rule, the preset leaves it out: Spider's per-task `condition_cols`
 is `--reference-columns`, its `ignore_order` flag is fixed to "ignore" in the preset (every gold

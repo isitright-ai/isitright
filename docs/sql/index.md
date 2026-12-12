@@ -55,9 +55,14 @@ every report, so a reviewer can see what "the same" meant.
 Set `--ordering unordered` when the question does not care about order even though the reference
 sorts, and `--ordering ordered` when it does even though the reference does not sort.
 
-**Ties under `ORDER BY`.** With an ordered comparison, the reference's sort keys (a column, an
-output alias, a column number, or an expression the query also returns) split its rows into groups
-of equal keys. The candidate's rows must come in the same order across groups and may come in any
+**Ties under `ORDER BY`.** With an ordered comparison, the reference's sort keys split its rows
+into groups of equal keys. A key is resolved to a result column only when it is certainly that
+column: a column number, an unambiguous output alias, or an expression that is, structurally, one
+of the returned expressions (a string literal or a quoted identifier keeps its case; a qualified
+and an unqualified column are one only when the query reads a single table). Otherwise it is
+unresolved. Keys tie when they are exactly equal (numbers by exact value, never within a
+tolerance); text is read coarsely (case, accents and trailing spaces ignored) because the engine's
+collation is not known, so rows whose text keys a case-insensitive collation would tie are one group. The candidate's rows must come in the same order across groups and may come in any
 order within a group, so `ORDER BY amount_owed` against `ORDER BY amount_owed, province DESC` is
 not a counterexample when two rows owe the same amount, and `ORDER BY score ASC` against
 `ORDER BY score DESC` still is. Two cases are not decided by the reference, and a difference in
@@ -65,31 +70,53 @@ them is `INCONCLUSIVE` with the note "reference is underdetermined on this world
 counterexample:
 
 - the reference's `LIMIT` or `OFFSET` cuts through a tie group (`ORDER BY score DESC LIMIT 1` when
-  two rows share the top score), found by running the reference once more without the cut;
+  two rows share the top score), found by running the reference once more without the cut, on
+  the engine whose results are being compared (the emulating engine for the search, and the
+  native engine when a finding is confirmed there, which can disagree about what ties); a
+  boundary that cannot be read counts as a cut tie, never as clean;
 - the reference's sort keys are not among its result columns (`SELECT name ... ORDER BY score`),
-  so the groups cannot be read.
+  so the groups cannot be read;
+- the reference has a `LIMIT` or `OFFSET` and no `ORDER BY` and leaves rows out
+  (`SELECT id FROM customers LIMIT 1` on a world of several customers): which rows come back is
+  the engine's choice, so another choice is not a disagreement.
 
-A different row count is still a counterexample. A world in which the reference is
+A different row count (or output width) is still a counterexample, and so is a difference in a group
+the cut does not touch. A world in which the reference is
 underdetermined is skipped by the search; a search with no other world to judge is `INCONCLUSIVE`.
 A report written by 0.8 holds no sort keys and replays with the positional comparison it used.
+`isitright sql replay` reads the boundary again on the recorded engine; if the cut falls in a tie
+or cannot be read, the replay is inconclusive, not a counterexample. With `--column-vectors` or
+`--column-policy contained` and an ordered comparison, a positional difference that ties or
+unresolved sort keys could explain is also `INCONCLUSIVE`.
 
 **Queries that differ from themselves.** A query that calls a volatile function (`random`,
 `randomblob`, `now`, `current_timestamp` and the other current-time functions, `uuid` and its
 spellings, sequence functions; and in SQLite `'now'` or no time value in a date function) is
 `UNSUPPORTED`, and the message names the function. On the original data the reference is also run a
-second time; if the two results differ, the case is `INCONCLUSIVE` ("the reference returned
-different results on two runs over the same data"). This check needs your data, so a schema-only
-run skips it.
+second time and compared with the first as whole rows in their positions, as a multiset
+(duplicates count, order does not), with the audit's numeric policy; no benchmark option (column
+vectors, set semantics, NULL as 0, a column projection) applies to it. If the two results differ,
+or the second run fails, the case is `INCONCLUSIVE`. This check needs your data, so a schema-only
+run skips it. The list of volatile functions is a detector of known names, not a guarantee that
+accepted SQL is deterministic; in SQLite a date or time call is refused unless its time value is
+shown fixed (a literal other than `'now'`, a column, or an expression over columns).
 
 **Numbers.** `--numeric-policy strict` (the default) compares a number with a number of the same
 kind: the integer `1` and the float `1.0` differ. `--numeric-policy by_value` compares integers,
-decimals and floats as numbers, floats under the float tolerance. Booleans and text are never
-numbers.
+decimals and floats by value: integers and decimals exactly (`9007199254740992` differs from
+`9007199254740993`, `1.000000000000000001` from `1.0`), a float exactly under `--float-mode exact`
+(the float's exact value, so `0.1` is not the decimal `0.1`), and under the float tolerance
+otherwise. In a column that holds a float, the numbers are then compared as floats under that
+tolerance. Booleans and text are never numbers.
 
-**Benchmark presets.** `--preset bird` and `--preset spider2` set the comparison to what the
-evaluator of that benchmark does, as far as isitright can express it. They set the column,
-ordering, numeric, float, NULL and vector options, so combining a preset with one of those options
-is an error. See [Comparing the way a benchmark does](warehouses.md#comparing-the-way-a-benchmark-does)
+**Benchmark-inspired presets.** `--preset bird` and `--preset spider2` set the comparison in the
+manner of that benchmark's evaluator, as far as it was read and isitright can express it. They are
+inspired by the evaluators, not shown to conform: the pinned evaluators were read, not run on the
+cases of `tests/preset_conformance_cases.json`, and the differences known from the code are listed
+below the table. They set the column, ordering, numeric, float, NULL and vector options, so
+combining a preset with one of those options is an error. Set semantics (`rows_as_set`, used by
+`bird`) needs an unordered comparison of whole rows: it is refused with ordering, contained
+columns, column vectors or a column projection. See [Comparing the way a benchmark does](warehouses.md#comparing-the-way-a-benchmark-does)
 for what each rule was derived from.
 
 ## What the search tries
