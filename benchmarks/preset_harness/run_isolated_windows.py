@@ -44,7 +44,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 PROFILE = "isitright-preset-harness"
-NEEDED = ["pyproject.toml", "README.md", "src", "benchmarks/preset_harness"]
+NEEDED = ["pyproject.toml", "README.md", "LICENSE", "src", "benchmarks/preset_harness"]
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 userenv = ctypes.WinDLL("userenv", use_last_error=True)
