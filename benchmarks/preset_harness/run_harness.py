@@ -25,6 +25,7 @@ import json
 import math
 import os
 import platform
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -286,8 +287,11 @@ def main() -> None:
         modules = {"bird": load_extracted("bird_compare"), "spider2": load_extracted("spider2_compare")}
 
     records = []
-    with tempfile.TemporaryDirectory() as temp:
-        workdir = Path(temp)
+    # A plain mkdir: tempfile.mkdtemp restricts the new directory's ACL to the creating user,
+    # which an AppContainer cannot satisfy (it then retries forever).
+    workdir = Path(tempfile.gettempdir()) / f"preset-harness-{os.getpid()}"
+    workdir.mkdir()
+    try:
         cwd = os.getcwd()
         os.chdir(workdir)
         try:
@@ -321,6 +325,8 @@ def main() -> None:
                 )
         finally:
             os.chdir(cwd)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
     counts = {
         "cases": len(records),
