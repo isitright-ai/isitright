@@ -44,7 +44,17 @@ python -m venv .venv-harness
 
 (`requirements.txt` pins pandas 2.2.3 and its dependencies; it is the only network use, and it happens before the evaluation. `pip install -e .` installs isitright from the checkout. On Linux and macOS use `.venv-harness/bin/python`.)
 
-## Running it
+## Running it in a throwaway environment on Windows (no elevation)
+
+`run_isolated_windows.py` does the preparation and the run in one command, and is the procedure the owner accepted for the first execution:
+
+```console
+python benchmarks/preset_harness/run_isolated_windows.py --commit <full sha> --python <path to Python 3.12>
+```
+
+It copies only `pyproject.toml`, `README.md`, `src/` and this directory from the commit (`git archive`) into a new temporary folder; creates a fresh virtual environment there; installs `requirements.txt` and the copied isitright (the only network use, before any evaluator code is imported); checks the extracted evaluator files against `reviewed_sha256.json`; runs `run_harness.py` inside a Windows AppContainer (no network capability, access only to that folder, an environment of `SystemRoot`, `PATH`, `TEMP`, `TMP` and `PYTHONUTF8` so no credentials, not elevated, killed at the time or memory limit); copies `results.json`, `summary.md` and `run-info.json` into `benchmarks/preset_harness/results/`; and deletes the temporary folder and the profile. An AppContainer is an operating-system boundary for the network and for files, not a virtual machine; the script stops without running evaluator code if a precaution cannot be set up. `--dry-run` does all of it with the harness's `--dry-run` (no evaluator code) to test the procedure.
+
+## Running it by hand
 
 First isitright's side only (no evaluator code is imported):
 
