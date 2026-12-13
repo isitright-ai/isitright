@@ -223,6 +223,17 @@ def test_the_two_csv_inferences_are_not_reproduced() -> None:
     assert not _matches(_preset("spider2"), ["true"], [1])
 
 
+def test_what_a_preset_does_not_express() -> None:
+    # bird has no boolean rule: SQLite returns integers, an engine with booleans does not
+    assert not _matches(_preset("bird"), [True], [1])
+    # Spider's per-task condition_cols is --reference-columns; without it every column counts
+    reference = _result([(1, 7), (2, 8)], ("a", "b"))
+    candidate = _result([(1, 0), (2, 0)], ("a", "b"))
+    assert not compare_results(reference, candidate, policy=_preset("spider2")).matches
+    first = _preset("spider2", reference_columns=[0])
+    assert compare_results(reference, candidate, policy=first).matches
+
+
 # --- empty results -------------------------------------------------------------------------------
 
 
