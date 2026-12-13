@@ -732,6 +732,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             state: State,
             reference: QueryResult,
             read_full: Callable[[], QueryResult],
+            comparison: ComparisonPolicy | None = None,
         ) -> Callable[[], CutTies] | None:
             """How to learn, only if rows differ, whether the reference's LIMIT cuts a tie group.
             The rows beyond the cut are read on the engine whose results are being compared (its
@@ -748,7 +749,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     except Exception:  # a timeout, a limit or an engine error: not evidence
                         boundaries[key] = CutTies(False, False, unknown=True)
                     else:
-                        boundaries[key] = cut_ties_of(policy, reference, full)
+                        boundaries[key] = cut_ties_of(comparison or policy, reference, full)
                 return boundaries[key]
 
             return cut
@@ -830,6 +831,10 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             key = state.fingerprint()
             if key not in self._native_cache:
                 data = to_database_state(p.model, state)
+                # The user's own engine: its default collation (a BigQuery dataset or table
+                # default, a changed database default) is not something isitright can read, and
+                # what the emulating engine ties is no evidence about it.
+                native_policy = policy.model_copy(update={"collation_unknown": True})
                 try:
                     texts = [
                         inline_sql(s.expression, self.dialect, p.model.db, data)
@@ -853,7 +858,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     outcome = compare_results(
                         left,
                         right,
-                        policy=policy,
+                        policy=native_policy,
                         reference_has_order_by=ordered,
                         cut_ties=cutter(
                             host.engine,
@@ -870,6 +875,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                                 timeout_seconds=config.timeout_seconds,
                                 max_rows=config.max_result_rows,
                             ),
+                            native_policy,
                         ),
                     )
                     verdict = "agree" if outcome.matches else "differ"

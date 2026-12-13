@@ -79,6 +79,11 @@ def _execute_duckdb(
     duckdb = importlib.import_module("duckdb")
     catalog = catalog_of(schema.database)
     with duckdb.connect(":memory:", config={"enable_external_access": "false"}) as connection:
+        # The connection is ours: state its default collation (BINARY, the documented factory
+        # default) instead of assuming it, and refuse to compare under anything else.
+        connection.execute("RESET default_collation")
+        if connection.execute("SELECT current_setting('default_collation')").fetchone() != ("",):
+            raise QueryExecutionError("the DuckDB default collation could not be set to BINARY")
         if warehouse is not None:
             # BigQuery and Presto read timestamps in UTC; DuckDB would use the machine's zone.
             connection.execute(f"SET TimeZone = '{time_zone}'")

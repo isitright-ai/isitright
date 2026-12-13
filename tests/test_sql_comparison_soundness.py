@@ -1205,3 +1205,134 @@ def test_an_explicitly_ordered_comparison_without_order_by_replays_by_position(
     assert report.comparison_policy["order_keys"] is None  # the reference has no ORDER BY
     assert report.comparison_policy["effective_ordering"] == "ordered"
     assert replay_report(report)["reproduced"] is True
+
+
+# --- review round 4 ------------------------------------------------------------------------------
+
+
+def test_a_native_host_with_an_unknown_collation_confirms_nothing_that_depends_on_text_order() -> (
+    None
+):
+    """The emulating engine compares text exactly, and that is no evidence about the user's engine
+    (a dataset or table default collation is invisible to isitright): an order difference of text
+    keys that the native engine shows is not a verified counterexample."""
+    from isitright.packs.sql import ConnectionHost
+
+    def run(sql: str) -> tuple[list[str], list[list[Any]]]:
+        ascending = "DESC" not in sql.upper()
+        rows = [["a", 1], ["b", 2]]
+        return ["name", "id"], rows if ascending else rows[::-1]
+
+    report = check(
+        reference_sql="SELECT name, id FROM items ORDER BY id, name",
+        candidate_sql="SELECT name, id FROM items ORDER BY id DESC, name",
+        dialect="presto",
+        ddl="CREATE TABLE web.items (id bigint, name varchar)",
+        confirm=ConnectionHost(run=run),
+        config=CheckConfig(max_attempts=60),
+    )
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+    finding = report.findings[0]
+    assert report.comparison_policy["collation_unknown"] is False  # the emulating engine's reading
+    assert finding.fidelity.verification.status == "NOT_VERIFIED"  # type: ignore[union-attr]
+    assert finding.fidelity.verified_on is None
+    assert "native run failed" in finding.fidelity.verification.note  # type: ignore[union-attr]
+    assert UNDERDETERMINED in finding.fidelity.verification.note  # type: ignore[union-attr]
+
+
+def test_a_native_disagreement_that_does_not_depend_on_text_order_is_still_verified() -> None:
+    from isitright.packs.sql import ConnectionHost
+
+    report = check(
+        reference_sql="SELECT id FROM items ORDER BY id",
+        candidate_sql="SELECT id FROM items WHERE id < 0",
+        dialect="presto",
+        ddl="CREATE TABLE web.items (id bigint, name varchar)",
+        confirm=ConnectionHost(run=lambda sql: (["id"], [[1], [2]] if "<" not in sql else [])),
+        config=CheckConfig(max_attempts=40),
+    )
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+    assert report.findings[0].fidelity.verification.status == "VERIFIED"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "dialect, sql",
+    [
+        ("bigquery", "SELECT * REPLACE (0 AS score) FROM t ORDER BY t.score"),
+        ("bigquery", "SELECT * REPLACE (0 AS score) FROM t ORDER BY score"),
+        ("bigquery", "SELECT * EXCEPT (score), score + 0 AS score FROM t ORDER BY t.score"),
+        ("bigquery", "SELECT * EXCEPT (score) FROM t ORDER BY score"),
+        ("bigquery", "SELECT * EXCEPT (score) FROM t ORDER BY 1"),
+        ("duckdb", "SELECT * EXCLUDE (score), score + 0 AS score FROM t ORDER BY t.score"),
+        ("duckdb", "SELECT * RENAME (score AS s) FROM t ORDER BY score"),
+        ("duckdb", "SELECT * REPLACE (0 AS score) FROM t ORDER BY score"),
+    ],
+)
+def test_a_modified_star_leaves_every_key_unresolved(dialect: str, sql: str) -> None:
+    assert _keys(sql, dialect) == [(None, None)]
+    # the same query with a plain star still resolves a bare key by name
+    assert _keys("SELECT * FROM t ORDER BY score", dialect) == [(None, "score")]
+
+
+def test_a_modified_star_that_replaces_the_key_value_is_no_tie_group() -> None:
+    """The returned score is 0 for every row but the order is the source column's: the rows are
+    not a tie, and the comparison must not read them as one."""
+    tree = sqlglot.parse_one(
+        "SELECT * REPLACE (0 AS score) FROM t ORDER BY t.score", read="bigquery"
+    )
+    assert isinstance(tree, exp.Query)
+    policy = ComparisonPolicy(order_keys=order_keys(tree, "bigquery"))
+    reference = _result(["id", "score"], [(1, 0), (2, 0), (3, 0)])
+    other = _result(["id", "score"], [(3, 0), (2, 0), (1, 0)])
+    with pytest.raises(ComparisonError, match=UNDERDETERMINED):
+        compare_results(reference, other, policy=policy, reference_has_order_by=True)
+
+
+def test_sqlite_non_ascii_identifiers_that_differ_in_case_are_different_names() -> None:
+    from isitright.packs.sql.models import OrderKey
+
+    lower = "\u00e4"
+    upper = "\u00c4"
+    policy = ComparisonPolicy(order_keys=[OrderKey(name=lower, fold_case=True)])
+    reference = _result([upper, "x"], [(1, 1), (2, 2)])
+    other = _result([upper, "x"], [(2, 2), (1, 1)])
+    with pytest.raises(ComparisonError, match=UNDERDETERMINED):  # not the same name
+        compare_results(reference, other, policy=policy, reference_has_order_by=True)
+    ascii_policy = ComparisonPolicy(order_keys=[OrderKey(name="name", fold_case=True)])
+    named = _result(["Name", "x"], [(1, 1), (2, 2)])
+    swapped = _result(["Name", "x"], [(2, 2), (1, 1)])
+    assert not compare_results(
+        named, swapped, policy=ascii_policy, reference_has_order_by=True
+    ).matches  # ASCII case is folded: found, and the order differs
+    assert not compare_results(
+        named, named.model_copy(update={"rows": []}), policy=ascii_policy
+    ).matches
+
+
+def test_the_duckdb_default_collation_is_established_not_assumed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A connection whose default collation was changed is reset to BINARY before a query runs."""
+    import duckdb
+
+    from isitright.packs.sql.dialects import get_dialect
+    from isitright.packs.sql.hosts import DuckdbHost
+    from isitright.packs.sql.postgres_ddl import Schema
+    from isitright.packs.sql.state import DatabaseState, TableState
+    from isitright.packs.sql.warehouse_ddl import parse_warehouse_schema
+
+    real = duckdb.connect
+
+    def changed(*args: Any, **kwargs: Any) -> Any:
+        connection = real(*args, **kwargs)
+        connection.execute("SET default_collation = 'nocase'")
+        return connection
+
+    monkeypatch.setattr(duckdb, "connect", changed)
+    dialect = get_dialect("bigquery")
+    db = parse_warehouse_schema("CREATE TABLE d.t (g STRING)", dialect)
+    host = DuckdbHost(Schema(db), dialect)
+    sql = "SELECT 'a' = 'A' AS same, 'a' < 'B' AS before"
+    state = DatabaseState((TableState("t", ("g",), ()),))
+    left, _ = host.run_pair(state, sql, sql, timeout_seconds=10, max_result_rows=10)
+    assert [[c.value for c in r] for r in left.rows] == [[False, False]]  # BINARY: not NOCASE

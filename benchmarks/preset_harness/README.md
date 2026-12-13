@@ -58,6 +58,8 @@ Then the evaluators, after reading `extracted/`:
 .venv-harness/Scripts/python benchmarks/preset_harness/run_harness.py
 ```
 
+Before it imports the extracted files the runner checks them against `reviewed_sha256.json` and stops on a difference. In a directory without `.git` pass the provenance the caller knows, `--source-commit <sha> --source-tree-changes ""` (or a description of the changes): the results then say the source was given on the command line, and never report an unavailable commit as a clean tree.
+
 Expected output: a table with one row per case, printed and written to `benchmarks/preset_harness/results/summary.md`, and the same records in `results/results.json`: `dry_run`, `counts`, `environment` (Python, platform, SQLite and installed dependency versions, the isitright commit and whether the tree had uncommitted changes, the evaluator sources, a SHA-256 of every harness and extracted file), and per case `source_reading`, `observed`, `evaluator_error`, `isitright`, three comparison flags and the case's note. The summary reports separately how many cases the evaluator ran on, how many ended in an evaluator error, and how many isitright declined to decide: a count of zero discrepancies means nothing for the cases that did not run, and it never establishes conformance.
 
 The results of a reviewed execution are committed to the repository (`results/results.json` and `results/summary.md`) so that they can be reviewed independently.

@@ -247,6 +247,15 @@ def _compare(
     )
 
 
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _ascii_lower(name: str) -> str:
+    """Case folding of the ASCII letters only: SQLite compares identifiers that way (``"Ä"`` and
+    ``"ä"`` are two columns), and a name that is not ASCII is found only by its exact spelling."""
+    return name.translate(_ASCII_LOWER)
+
+
 def _key_indexes(policy: ComparisonPolicy, result: QueryResult) -> list[int] | None:
     """The positions of the reference's sort keys among the result's columns, or None when a key
     cannot be found there."""
@@ -259,11 +268,11 @@ def _key_indexes(policy: ComparisonPolicy, result: QueryResult) -> list[int] | N
             if not 0 <= index < len(columns):
                 return None
         elif key.name is not None:
-            wanted = key.name.lower() if key.fold_case else key.name
+            wanted = _ascii_lower(key.name) if key.fold_case else key.name
             found = [
                 i
                 for i, name in enumerate(columns)
-                if (name.lower() if key.fold_case else name) == wanted
+                if (_ascii_lower(name) if key.fold_case else name) == wanted
             ]
             if len(found) != 1:
                 return None
@@ -277,11 +286,12 @@ def _key_indexes(policy: ComparisonPolicy, result: QueryResult) -> list[int] | N
 def _tie_key(cell: CanonicalValue) -> object:
     """What decides whether two sort keys tie. Exact, never a tolerance (a tolerance is not
     transitive and the engine's sort has none): numbers by exact value across kinds, NULL with
-    NULL, text by its exact characters, which is how the default collations of the supported
-    engines tie (SQLite BINARY, PostgreSQL deterministic collations, DuckDB, BigQuery, Trino and
-    PrestoDB compare strings exactly; from memory, not fetched, and a changed database default
-    is not visible here). Text under a collation the comparison does not know is not read at all:
-    see ``_text_keys_under_unknown_collation``."""
+    NULL, text by its exact characters. That is the documented default of SQLite (BINARY),
+    PostgreSQL (deterministic collations) and DuckDB (BINARY), and of BigQuery without a
+    collation; see ``docs/sql/index.md`` for the vendor pages (fetched 2026-12-12). It is assumed
+    only where the collation is established: a native engine that isitright does not control,
+    and any collation named in the query or a table, count as unknown, and text under an unknown
+    collation is not read at all (see ``_text_keys_under_unknown_collation``)."""
     kind = cell.kind
     value = cell.value
     if kind is CanonicalValueKind.NULL:

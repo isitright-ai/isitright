@@ -35,7 +35,20 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 NAN_MARKER = "__nan__"
+SOURCE: dict[str, str | None] = {"commit": None, "tree_changes": None}
 CREDENTIAL_HINTS = ("GOOGLE", "AWS_", "AZURE", "OPENAI", "ANTHROPIC", "API_KEY", "TOKEN", "SECRET")
+
+
+def verify_reviewed_hashes() -> None:
+    """Refuse to import an extracted evaluator file whose hash is not the reviewed one."""
+    reviewed = json.loads((HERE / "reviewed_sha256.json").read_text("utf-8"))["extracted"]
+    for name, expected in reviewed.items():
+        actual = hashlib.sha256((HERE / "extracted" / name).read_bytes()).hexdigest()
+        if actual != expected:
+            sys.exit(f"refusing to run: extracted/{name} is not the reviewed file ({actual})")
+    present = {p.name for p in (HERE / "extracted").glob("*.py")}
+    if present != set(reviewed):
+        sys.exit(f"refusing to run: extracted files {sorted(present)} differ from the reviewed set")
 
 
 def refuse_credentials() -> None:
@@ -84,17 +97,33 @@ def environment(data: dict[str, Any]) -> dict[str, Any]:
             return None
         return out.stdout.strip() if out.returncode == 0 else None
 
+    # Where the isitright source came from. The caller can state it (a checkout copied into a
+    # directory without .git); otherwise git is asked about the whole checkout; otherwise the
+    # record says the metadata was unavailable. Unavailable is not the same as clean.
+    if SOURCE["commit"] is not None:
+        commit = SOURCE["commit"]
+        changes: str | None = SOURCE["tree_changes"]
+        source = "given on the command line"
+    else:
+        commit = git("rev-parse", "HEAD")
+        changes = git("status", "--porcelain") if commit is not None else None
+        source = "git" if commit is not None else "unavailable"
+
     files = [HERE / "run_harness.py", HERE / "cases.json", *sorted((HERE / "extracted").glob("*.py"))]
     return {
         "python": sys.version,
         "platform": platform.platform(),
         "sqlite": sqlite3.sqlite_version,
+        "installed_packages": sorted(
+            f"{d.metadata['Name']}=={d.version}" for d in importlib.metadata.distributions()
+        ),
         "dependencies": {
             name: version(name)
             for name in ("pandas", "numpy", "python-dateutil", "pytz", "six", "tzdata", "isitright")
         },
-        "isitright_commit": git("rev-parse", "HEAD"),
-        "isitright_tree_changes": git("status", "--porcelain", "--", ".."),
+        "isitright_source": source,
+        "isitright_commit": commit,
+        "isitright_tree_changes": changes,  # None: unknown; "": no changes; else the porcelain list
         "evaluator_sources": data["evaluators"],
         "file_sha256": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files},
     }
@@ -234,13 +263,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="isitright's side only; no evaluator code is imported")
     parser.add_argument("--cases", type=Path, default=HERE / "cases.json")
+    parser.add_argument(
+        "--source-commit",
+        help="the isitright commit that was copied into this environment (when there is no .git)",
+    )
+    parser.add_argument(
+        "--source-tree-changes",
+        default="",
+        help="'' if the copied tree had no uncommitted changes, else a description of them",
+    )
     parser.add_argument("--out", type=Path, default=HERE / "results")
     args = parser.parse_args()
 
     data = json.loads(args.cases.read_text("utf-8"))
+    SOURCE["commit"] = args.source_commit
+    SOURCE["tree_changes"] = args.source_tree_changes if args.source_commit else None
     modules: dict[str, Any] = {}
     if not args.dry_run:
         refuse_credentials()
+        verify_reviewed_hashes()
         block_network()
         modules = {"bird": load_extracted("bird_compare"), "spider2": load_extracted("spider2_compare")}
 
@@ -337,8 +378,15 @@ def main() -> None:
         "",
         f"- python: {env['python'].splitlines()[0]}; platform: {env['platform']}; "
         f"sqlite: {env['sqlite']}",
-        f"- isitright commit: {env['isitright_commit']} (uncommitted changes: "
-        f"{'yes' if env['isitright_tree_changes'] else 'no'})",
+        f"- isitright commit: {env['isitright_commit']} (source: {env['isitright_source']}; "
+        f"uncommitted changes: "
+        + (
+            "unknown"
+            if env["isitright_tree_changes"] is None
+            else ("yes" if env["isitright_tree_changes"] else "no")
+        )
+        + ")",
+        f"- installed packages: {len(env['installed_packages'])} (listed in results.json)",
         f"- dependencies: {', '.join(f'{k} {v}' for k, v in env['dependencies'].items())}",
         "",
         "## Cases",

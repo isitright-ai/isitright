@@ -64,10 +64,37 @@ of the returned expressions (a string literal or a quoted identifier keeps its c
 and an unqualified column are one only when the query reads a single table). Otherwise it is
 unresolved. A qualified column (`t.x`) is a source column and is never read as an output alias `x`.
 Keys tie when they are exactly equal (numbers by exact value, never within a tolerance; text by
-its exact characters). That is how the default collations of the supported engines behave (SQLite
-BINARY, PostgreSQL deterministic collations, DuckDB, BigQuery, Trino and PrestoDB compare strings
-exactly: stated from memory, not checked against the vendors' pages, and a database or dataset
-default that was changed is not visible to isitright).
+its exact characters). That is each engine's documented default (below), assumed only where
+isitright controls or can read the engine's collation.
+
+A modified star (`SELECT * EXCEPT (a)`, `* REPLACE (0 AS a)`, `* EXCLUDE`, `* RENAME`) leaves every
+sort key unresolved: a returned name no longer says which source column it is. Identifier names
+of an unqualified `SELECT *` key are matched to the result's columns with the dialect's rule:
+ASCII-only case folding for SQLite and BigQuery (a non-ASCII name matches only its exact
+spelling), exact for PostgreSQL, Trino and PrestoDB.
+
+**Where the default collation is established.**
+
+| Engine | What the vendor documents (fetched 2026-12-12) | What isitright does |
+| --- | --- | --- |
+| SQLite | "If no collating function is explicitly defined, then the collating function defaults to BINARY." and, for NOCASE, "only ASCII characters are case folded" ([datatype3](https://www.sqlite.org/datatype3.html)). A COLLATE inside a subquery or on an alias carrying into an outer ORDER BY is not described there | A collation declared in a table or named anywhere in the query makes the collation unknown |
+| PostgreSQL | "A deterministic collation ... considers strings to be equal only if they consist of the same byte sequence"; a nondeterministic one is created explicitly with `deterministic = false`; "All standard and predefined collations are deterministic" ([collation](https://www.postgresql.org/docs/current/collation.html)) | The disposable server's database collation is deterministic; a declared `COLLATE` makes it unknown |
+| DuckDB | "By default, the `BINARY` collation is used", and `default_collation` "can be used to specify the global default collator" ([collations](https://duckdb.org/docs/2.0/sql/expressions/collations.html)) | Every connection isitright opens runs `RESET default_collation` and checks the setting before a query |
+| BigQuery | "By default, GoogleSQL sorts strings case-sensitively"; a column inherits its table's default collation and a table the dataset's ([collation concepts](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/collation-concepts)) | A confirmation on your BigQuery is compared as if its collation were unknown: the dataset and table defaults are not visible |
+| Trino, PrestoDB | The type pages read do not describe collations or the ordering of strings ([Trino types](https://trino.io/docs/current/language/types.html), PrestoDB `types.rst`) | A confirmation on your engine is compared as if its collation were unknown |
+
+Any confirmation on an engine isitright does not control (BigQuery, Trino, PrestoDB, a
+`--connection` function) is compared under an unknown collation, whatever the emulating engine
+assumed: a text order difference it shows is not a verified counterexample.
+
+Identifier rules read: BigQuery column names are not case-sensitive (non-ASCII not stated) and
+Trino "identifiers are not treated as case sensitive" ([lexical](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/lexical),
+[Trino reserved words](https://trino.io/docs/current/language/reserved.html)); PostgreSQL folds
+unquoted names to lower case and keeps the case of quoted ones ([lexical structure](https://www.postgresql.org/docs/current/sql-syntax-lexical.html));
+DuckDB compares identifiers case-insensitively "using an ASCII-based comparison"
+([identifiers](https://duckdb.org/docs/2.0/sql/dialect/keywords_and_identifiers.html)). The
+SQLite pages read do not state the rule for identifiers; SQLite 3.49.1 was observed to accept
+the columns `"A"` and `"a"` as one name and `"Ä"` and `"ä"` as two.
 
 **Collations.** When the reference names a collation anywhere (`ORDER BY name COLLATE NOCASE`, or
 `SELECT name COLLATE NOCASE AS k ... ORDER BY k`) or a table is declared with one, the text sort

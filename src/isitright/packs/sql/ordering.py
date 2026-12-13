@@ -76,12 +76,26 @@ def order_keys(expression: exp.Query, dialect: str) -> list[OrderKey] | None:
         isinstance(item, exp.Star) or (isinstance(item, exp.Column) and item.is_star)
         for item in projections
     )
+    # ``SELECT * EXCEPT (a)``, ``* REPLACE (0 AS a)`` or ``* RENAME (a AS b)``: a returned name
+    # no longer says which source column it was, so no key can be placed by name
+    modified = any(_star_is_modified(item) for item in projections)
     keys: list[OrderKey] = []
     for item in tree.args["order"].expressions:
         descending = bool(item.args.get("desc"))
         target = item.this if isinstance(item, exp.Ordered) else item
-        keys.append(_resolve(target, projections, has_star, single, fold, descending))
+        keys.append(
+            _resolve(
+                target, projections, has_star and not modified, single, fold, descending, modified
+            )
+        )
     return keys
+
+
+def _star_is_modified(projection: exp.Expression) -> bool:
+    star = projection.this if isinstance(projection, exp.Column) else projection
+    return isinstance(star, exp.Star) and any(
+        star.args.get(name) for name in ("except", "except_", "replace", "rename", "exclude")
+    )
 
 
 def _flat(expression: exp.Expression, single: bool) -> exp.Expression:
@@ -102,8 +116,11 @@ def _resolve(
     single: bool,
     fold: bool,
     descending: bool,
+    modified_star: bool = False,
 ) -> OrderKey:
     unresolved = OrderKey(descending=descending)
+    if modified_star:
+        return unresolved
     if isinstance(target, exp.Literal) and not target.is_string and target.name.isdigit():
         position = int(target.name)
         if has_star or not 1 <= position <= len(projections):
