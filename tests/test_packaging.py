@@ -19,7 +19,11 @@ def test_package_metadata_and_runtime_contract() -> None:
     sdist_includes = set(pyproject["tool"]["hatch"]["build"]["targets"]["sdist"]["include"])
     assert "/src" in sdist_includes
     assert "/tests" in sdist_includes
-    assert "/benchmarks/preset_harness" in sdist_includes  # tests/test_preset_conformance.py
+    # tests/test_preset_conformance.py reads these; the extracted evaluator code is not shipped
+    assert {i for i in sdist_includes if i.startswith("/benchmarks")} == {
+        f"/benchmarks/preset_harness/{name}"
+        for name in ("cases.json", "results", "run_harness.py")
+    }
     assert "/tools/release.py" in sdist_includes  # tests/test_release.py runs it
     assert "/tools/check_wheel.py" in sdist_includes  # tests/test_check_wheel.py runs it
     assert all(not item.startswith("/.release-") for item in sdist_includes)

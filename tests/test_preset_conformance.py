@@ -69,6 +69,8 @@ def test_the_recorded_answers_are_those_of_the_run() -> None:
 def test_the_inputs_and_evaluators_are_those_that_were_run(name: str) -> None:
     """The run was made from a Windows checkout, so its hashes are of CRLF line endings."""
     path = HARNESS / name if name == "cases.json" else HARNESS / "extracted" / name
+    if not path.exists():
+        pytest.skip("the evaluator code is not part of the source distribution")
     content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
     assert hashlib.sha256(content).hexdigest() == RUN["environment"]["file_sha256"][name]
 
