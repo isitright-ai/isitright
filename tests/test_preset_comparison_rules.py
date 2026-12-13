@@ -159,6 +159,11 @@ def test_a_regular_vector_comparison_sorts_numbers_by_value() -> None:
         ([None, 10], [10, 0], True),
         # 1e16 is written with an exponent in a float column, so it sorts before 5.0
         ([10000000000000000.0, 5.0], [5.0, 10000000000000000.0], True),
+        # floats that differ only after the point are sorted by all their digits
+        ([1.5, 1.2], [1.2, 1.5], True),
+        # an int column and a float column write 1e16 differently ("10000000000000000" sorts
+        # before "12", "1e+16" after it), and the evaluator pairs unlike values then
+        ([10000000000000000.0, 12.0], [12, 10000000000000000], False),
         # other text keeps numbers as written
         (["b", "10", "9"], ["9", "b", "10"], True),
     ],
