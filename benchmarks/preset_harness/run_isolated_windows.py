@@ -244,6 +244,21 @@ def main() -> int:
         venv = root / "venv"
         subprocess.run([args.python, "-m", "venv", str(venv)], check=True)
         python = venv / "Scripts" / "python.exe"
+        # A Microsoft Store Python records its per-user alias as ``home``; the container cannot
+        # follow that alias. Point the venv at the real installation, which it can read.
+        base = subprocess.run(
+            [args.python, "-c", "import sys; print(sys.base_prefix)"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        cfg = venv / "pyvenv.cfg"
+        lines = []
+        for line in cfg.read_text("utf-8").splitlines():
+            if line.startswith("home ="):
+                line = f"home = {base}"
+            elif line.startswith("executable ="):
+                line = f"executable = {base}\\python.exe"
+            lines.append(line)
+        cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
         subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
                         "-r", str(harness / "requirements.txt")], check=True)
         subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
