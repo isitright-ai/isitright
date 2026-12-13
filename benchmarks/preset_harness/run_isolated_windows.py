@@ -244,8 +244,12 @@ def main() -> int:
         venv = root / "venv"
         subprocess.run([args.python, "-m", "venv", str(venv)], check=True)
         python = venv / "Scripts" / "python.exe"
+        subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
+                        "-r", str(harness / "requirements.txt")], check=True)
+        subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
+                        str(source)], check=True)
         # A Microsoft Store Python records its per-user alias as ``home``; the container cannot
-        # follow that alias. Point the venv at the real installation, which it can read.
+        # follow that alias. Once everything is installed, point the venv at the real installation, which it can read.
         base = subprocess.run(
             [args.python, "-c", "import sys; print(sys.base_prefix)"],
             capture_output=True, text=True, check=True,
@@ -259,10 +263,6 @@ def main() -> int:
                 line = f"executable = {base}\\python.exe"
             lines.append(line)
         cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
-                        "-r", str(harness / "requirements.txt")], check=True)
-        subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
-                        str(source)], check=True)
         # 4. the evaluator code runs only in the container, with nothing but what it needs
         temp = root / "tmp"
         temp.mkdir()
