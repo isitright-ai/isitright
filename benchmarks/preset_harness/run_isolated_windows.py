@@ -281,6 +281,32 @@ def main() -> int:
             "--out", str(out),
             *(["--dry-run"] if args.dry_run else []),
         ]
+        # the precautions, checked from inside the container before any evaluator code runs
+        check = (
+            "import os, socket, sys\n"
+            "bad = []\n"
+            "for target in (('1.1.1.1', 53), ('8.8.8.8', 53)):\n"
+            "    try:\n"
+            "        socket.create_connection(target, timeout=3).close(); bad.append('network ' + target[0])\n"
+            "    except OSError:\n"
+            "        pass\n"
+            "for path in sys.argv[1:]:\n"
+            "    try:\n"
+            "        os.listdir(path); bad.append('readable ' + path)\n"
+            "    except OSError:\n"
+            "        pass\n"
+            "print('precautions hold' if not bad else 'PRECAUTIONS FAIL: ' + ', '.join(bad))\n"
+            "sys.exit(1 if bad else 0)\n"
+        )
+        outside = [str(Path.home()), str(REPO), os.environ.get("SystemDrive", "C:") + "\\Users"]
+        probe = run_in_container(
+            [str(interpreter), "-c", check, *outside], cwd=root, folder=root, env=env,
+            timeout=60, memory_mb=256, stdout=root / "precheck.txt", stderr=root / "precheck-err.txt",
+        )
+        print((root / "precheck.txt").read_text("utf-8", errors="replace").strip())
+        if probe != 0:
+            print("the isolation precautions do not hold: stopping before the evaluator code runs")
+            return 125
         print("running the harness in an AppContainer (no network, no personal files) ...")
         started = time.monotonic()
         code = run_in_container(
