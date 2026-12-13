@@ -13,8 +13,9 @@ What it does (and the harness does not do by itself):
 3. Checks the extracted evaluator files against ``reviewed_sha256.json`` (the harness checks again).
 4. Runs ``run_harness.py`` inside a Windows AppContainer: a process with no network capability and
    with access only to files whose ACL names the container, here the temporary folder. The
-   environment it receives holds only ``SystemRoot``, ``PATH``, ``TEMP`` and ``TMP`` (so no
-   credentials, API keys or tokens), the process is not elevated, and a job object kills it after
+   environment it receives holds only ``SystemRoot``, ``PATH`` and the temporary folder as
+   ``TEMP``, ``TMP``, ``USERPROFILE``, ``LOCALAPPDATA`` and ``APPDATA`` (so no credentials, API
+   keys or tokens), the process is not elevated, and a job object kills it after
    the time limit or above the memory limit.
 5. Copies ``results.json`` and ``summary.md`` into ``benchmarks/preset_harness/results/`` of the
    checkout it was started from, and deletes the temporary folder and the AppContainer profile.
@@ -253,8 +254,12 @@ def main() -> int:
         env = {
             "SystemRoot": os.environ["SystemRoot"],
             "PATH": f"{venv / 'Scripts'};{os.environ['SystemRoot']}\\System32",
+            # the container's startup needs these set; all of them point into the temporary folder
             "TEMP": str(temp),
             "TMP": str(temp),
+            "USERPROFILE": str(temp),
+            "LOCALAPPDATA": str(temp),
+            "APPDATA": str(temp),
             "PYTHONUTF8": "1",
         }
         out = root / "results"
