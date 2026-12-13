@@ -163,11 +163,14 @@ never a match through lost precision. The benchmark-style vector comparison
 text that reads as one) as floats under the absolute tolerance. Booleans and text are never numbers.
 
 **Benchmark-inspired presets.** `--preset bird` and `--preset spider2` set the comparison in the
-manner of that benchmark's evaluator, as far as it was read and isitright can express it. They are
-inspired by the evaluators, not shown to conform: the pinned evaluators were read, not run on the
-cases of `tests/preset_conformance_cases.json`, and the differences known from the code are listed
-below the table. They set the column, ordering, numeric, float, NULL and vector options, so
-combining a preset with one of those options is an error. Set semantics (`rows_as_set`, used by
+manner of that benchmark's evaluator. A preset adopts that evaluator's idea of equivalence, which
+can itself be wrong; without one, the rules on this page apply. Spider's preset sorts unordered
+column vectors by the text of each value, applies a relative tolerance to them, and counts NaN as 0
+and booleans as numbers; BIRD's matches two empty results of different widths. The presets are not
+shown to conform: the pinned evaluators were run once on 37 synthetic cases, the presets were then
+aligned with what was observed (two differences are kept), and they have not been run again. A
+preset sets the column, ordering, numeric, float, NULL and vector options, so combining it with one
+of those options is an error. Set semantics (`rows_as_set`, used by
 `bird`) needs an unordered comparison of whole rows: it is refused with ordering, contained
 columns, column vectors or a column projection. See [Comparing the way a benchmark does](warehouses.md#comparing-the-way-a-benchmark-does)
 for what each rule was derived from.

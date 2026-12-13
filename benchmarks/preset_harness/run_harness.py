@@ -138,9 +138,10 @@ def isitright_side(case: dict[str, Any], rows_from_sqlite: bool) -> str:
     from isitright.packs.sql.models import (
         CanonicalValue,
         CanonicalValueKind,
-        ComparisonPolicy,
+        CheckConfig,
         QueryResult,
         ResultColumn,
+        comparison_policy,
     )
     from isitright.packs.sql.presets import preset_fields
 
@@ -163,18 +164,8 @@ def isitright_side(case: dict[str, Any], rows_from_sqlite: bool) -> str:
 
     fields = preset_fields(case["preset"])
     fields.update(case.get("isitright_options", {}))
-    policy = ComparisonPolicy(
-        columns=fields["column_policy"],
-        ordering=fields["ordering_policy"],
-        numeric_policy=fields["numeric_policy"],
-        float_mode=fields["float_mode"],
-        float_relative_tolerance=fields["float_relative_tolerance"],
-        float_absolute_tolerance=fields["float_absolute_tolerance"],
-        null_as_zero=fields["null_as_zero"],
-        column_vectors=fields["column_vectors"],
-        reference_columns=fields.get("reference_columns"),
-        rows_as_set=fields["rows_as_set"],
-    )
+    # the same construction as an audit, so every field a preset sets is applied
+    policy = comparison_policy(CheckConfig.model_validate(fields))
     sides = {}
     for side in ("reference", "candidate"):
         columns, rows = table(case, side)
@@ -273,8 +264,15 @@ def main() -> None:
         default="",
         help="'' if the copied tree had no uncommitted changes, else a description of them",
     )
-    parser.add_argument("--out", type=Path, default=HERE / "results")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=HERE / "results-local",
+        help="where to write; a directory that already holds results is refused",
+    )
     args = parser.parse_args()
+    if (args.out / "results.json").exists():  # a recorded run is evidence: never overwritten
+        sys.exit(f"refusing to overwrite the results in {args.out}: give another --out")
 
     data = json.loads(args.cases.read_text("utf-8"))
     SOURCE["commit"] = args.source_commit

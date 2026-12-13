@@ -52,6 +52,21 @@ class NumericPolicy(StrEnum):
     1, 1.0 and 1.00 are equal. Booleans and text stay distinct from numbers."""
 
 
+class VectorTolerance(StrEnum):
+    ABSOLUTE = "absolute"
+    """Column vectors compare numbers under ``float_absolute_tolerance`` only."""
+    ISCLOSE = "isclose"
+    """Column vectors apply the relative and the absolute tolerance (``math.isclose``)."""
+
+
+class VectorSort(StrEnum):
+    NUMERIC = "numeric"
+    """An unordered column vector is sorted by value: numbers first, then text, then NULL."""
+    TEXT = "text"
+    """An unordered column vector is sorted by the text of each value, so ``10`` comes before
+    ``5`` (the rule of the Spider 2.0 evaluator)."""
+
+
 class CanonicalValueKind(StrEnum):
     NULL = "null"
     BOOLEAN = "boolean"
@@ -117,6 +132,17 @@ class CheckConfig(ContractModel):
     unordered comparison of whole rows: see ``check_combination``."""
     reference_columns: list[int] | None = None
     """Compare only these reference columns (0-based), as the benchmark's ``condition_cols``."""
+    nan_as_zero: bool = False
+    """Count a numeric NaN as the number 0 before comparing (a benchmark rule). Text is never
+    read as NaN."""
+    booleans_as_numbers: bool = False
+    """Count true as 1 and false as 0 before comparing (a benchmark rule)."""
+    vector_tolerance: VectorTolerance = VectorTolerance.ABSOLUTE
+    """Which tolerances a column-vector comparison applies to numbers."""
+    vector_sort: VectorSort = VectorSort.NUMERIC
+    """How an unordered column vector is sorted before it is compared."""
+    empty_results_ignore_columns: bool = False
+    """Two results without rows match whatever their columns are (a benchmark rule)."""
     wall_time_seconds: float | None = Field(default=None, gt=0)
     """Stop the search after this long; the report says it was stopped by the time cap."""
     nested_scope: Literal["path", "column"] = "path"
@@ -198,6 +224,11 @@ class ComparisonPolicy(ContractModel):
     null_as_zero: bool = False
     reference_columns: list[int] | None = None
     rows_as_set: bool = False
+    nan_as_zero: bool = False
+    booleans_as_numbers: bool = False
+    vector_tolerance: VectorTolerance = VectorTolerance.ABSOLUTE
+    vector_sort: VectorSort = VectorSort.NUMERIC
+    empty_results_ignore_columns: bool = False
     numeric_policy: NumericPolicy = NumericPolicy.STRICT
     order_keys: list[OrderKey] | None = None
     """The reference's sort keys. Without them an ordered comparison is positional (a 0.8
@@ -226,6 +257,29 @@ class ComparisonPolicy(ContractModel):
         )
         self.unordered_rows_are_multiset = not self.rows_as_set
         return self
+
+
+def comparison_policy(config: CheckConfig, **fields: Any) -> ComparisonPolicy:
+    """The comparison a configuration asks for. ``fields`` are the policy fields that come from
+    the queries rather than the configuration (sort keys, the LIMIT, the collation)."""
+    return ComparisonPolicy(
+        columns=config.column_policy,
+        ordering=config.ordering_policy,
+        float_mode=config.float_mode,
+        float_relative_tolerance=config.float_relative_tolerance,
+        float_absolute_tolerance=config.float_absolute_tolerance,
+        numeric_policy=config.numeric_policy,
+        column_vectors=config.column_vectors,
+        null_as_zero=config.null_as_zero,
+        reference_columns=config.reference_columns,
+        rows_as_set=config.rows_as_set,
+        nan_as_zero=config.nan_as_zero,
+        booleans_as_numbers=config.booleans_as_numbers,
+        vector_tolerance=config.vector_tolerance,
+        vector_sort=config.vector_sort,
+        empty_results_ignore_columns=config.empty_results_ignore_columns,
+        **fields,
+    )
 
 
 class CanonicalValue(ContractModel):

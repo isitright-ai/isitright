@@ -1,12 +1,21 @@
 """Benchmark-inspired comparison presets: the rules of two public execution-accuracy evaluators,
 as far as they were read.
 
-A preset sets the comparison fields of ``CheckConfig`` listed in its entry and nothing else. It is
-inspired by the evaluator, not shown to conform to it: nobody has run the pinned evaluator on the
-cases in ``tests/preset_conformance_cases.json`` (``observed`` is empty there), and the differences
-known from reading the code are named in that file and in ``docs/sql/warehouses.md``.
+A preset sets the comparison fields of ``CheckConfig`` listed in its entry and nothing else, and
+every one of them is recorded in the report's comparison policy. Without a preset each of the
+benchmark rules is off. A preset adopts the benchmark's notion of equivalence, which can itself be
+wrong (a relative tolerance accepts large absolute errors; a text sort pairs unlike values).
 
-Basis (fetched 2026-12-11; the code was read, not run):
+A preset is inspired by the evaluator, not shown to conform to it. The pinned evaluator functions
+were run once, on 2026-12-13, on the 37 synthetic cases of ``benchmarks/preset_harness/cases.json``
+(``benchmarks/preset_harness/results/``, isitright at commit ``1d8ab9c``, before the rules below
+were aligned with what was observed). ``tests/preset_conformance_cases.json`` records what the
+evaluators answered and what the presets answer now. Two differences are intentional: the
+evaluator reads results back from CSV, where pandas takes the text ``NA`` for a missing value and
+the text ``true`` for a boolean; isitright keeps both as text. The presets as they are now have not
+been run against the evaluators.
+
+Basis (fetched 2026-12-11):
 
 * ``bird``: ``calculate_ex`` in ``bird-bench/mini_dev`` (commit ``1c49a375``, ``evaluation/
   evaluation_ex.py``) and ``execute_sql`` in ``AlibabaResearch/DAMO-ConvAI`` (commit ``faf75467``,
@@ -19,8 +28,9 @@ Basis (fetched 2026-12-11; the code was read, not run):
   column must equal some prediction column (names and column order ignored, extra prediction
   columns allowed); a column is compared as a sorted vector when the instance sets
   ``ignore_order`` (all gold entries shipped with the benchmark do); numbers match under
-  ``math.isclose(abs_tol=1e-2)``; row counts must match (duplicates count); NaN and NULL are read
-  as 0 in ``evaluate.py``.
+  ``math.isclose(abs_tol=1e-2)``, which keeps the default relative tolerance of ``1e-9``; a
+  sorted vector is sorted by ``str`` of its values; a boolean is a number; row counts must match
+  (duplicates count); NaN and NULL are read as 0.
 
 Where isitright cannot express a rule of the evaluator it is not in the preset and is listed in
 ``docs/sql/warehouses.md``: ``condition_cols`` per instance is ``--reference-columns``, and the
@@ -37,6 +47,8 @@ from isitright.packs.sql.models import (
     FloatComparisonMode,
     NumericPolicy,
     OrderingPolicy,
+    VectorSort,
+    VectorTolerance,
 )
 
 PRESETS: dict[str, dict[str, Any]] = {
@@ -50,19 +62,27 @@ PRESETS: dict[str, dict[str, Any]] = {
         "null_as_zero": False,
         "column_vectors": False,
         "rows_as_set": True,
+        "nan_as_zero": False,
+        "booleans_as_numbers": False,
+        "vector_tolerance": VectorTolerance.ABSOLUTE,
+        "vector_sort": VectorSort.NUMERIC,
+        "empty_results_ignore_columns": True,
     },
     "spider2": {
         "column_policy": ColumnComparisonPolicy.CONTAINED,
         "ordering_policy": OrderingPolicy.UNORDERED,
         "numeric_policy": NumericPolicy.BY_VALUE,
         "float_mode": FloatComparisonMode.ISCLOSE,
-        # the evaluator's isclose keeps its default relative tolerance of 1e-9; isitright's vector
-        # comparison applies the absolute tolerance only, and the policy records what is applied
-        "float_relative_tolerance": 0.0,
+        "float_relative_tolerance": 1e-9,
         "float_absolute_tolerance": 1e-2,
         "null_as_zero": True,
         "column_vectors": True,
         "rows_as_set": False,
+        "nan_as_zero": True,
+        "booleans_as_numbers": True,
+        "vector_tolerance": VectorTolerance.ISCLOSE,
+        "vector_sort": VectorSort.TEXT,
+        "empty_results_ignore_columns": False,
     },
 }
 

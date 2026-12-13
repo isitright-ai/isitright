@@ -83,6 +83,11 @@ def test_check_config_defaults_are_locked() -> None:
         "null_as_zero": False,
         "rows_as_set": False,
         "reference_columns": None,
+        "nan_as_zero": False,
+        "booleans_as_numbers": False,
+        "vector_tolerance": "absolute",
+        "vector_sort": "numeric",
+        "empty_results_ignore_columns": False,
         "wall_time_seconds": None,
         "nested_scope": "path",
     }

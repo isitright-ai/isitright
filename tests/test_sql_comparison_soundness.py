@@ -1127,12 +1127,6 @@ def test_the_postgres_host_stays_open_for_the_boundary_query(
     assert observed["disagrees"] is True  # not inconclusive: the boundary was read before closing
 
 
-def test_the_spider2_preset_records_the_tolerance_the_vector_comparison_applies() -> None:
-    fields = preset_fields("spider2")
-    assert fields["float_absolute_tolerance"] == 1e-2
-    assert fields["float_relative_tolerance"] == 0.0  # the vector comparison has no relative part
-
-
 # --- review round 3 ------------------------------------------------------------------------------
 
 

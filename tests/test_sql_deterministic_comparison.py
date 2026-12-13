@@ -39,6 +39,7 @@ from isitright.packs.sql.models import (
     OrderingPolicy,
     QueryResult,
     ResultColumn,
+    comparison_policy,
 )
 from isitright.packs.sql.ordering import is_limited, literal_offset, order_keys
 from isitright.packs.sql.presets import PRESETS, preset_fields
@@ -539,18 +540,7 @@ def test_presets_are_the_documented_ones() -> None:
 
 
 def _preset_policy(name: str) -> ComparisonPolicy:
-    fields = preset_fields(name)
-    return ComparisonPolicy(
-        columns=fields["column_policy"],
-        ordering=fields["ordering_policy"],
-        numeric_policy=fields["numeric_policy"],
-        float_mode=fields["float_mode"],
-        float_relative_tolerance=fields["float_relative_tolerance"],
-        float_absolute_tolerance=fields["float_absolute_tolerance"],
-        null_as_zero=fields["null_as_zero"],
-        column_vectors=fields["column_vectors"],
-        rows_as_set=fields["rows_as_set"],
-    )
+    return comparison_policy(CheckConfig.model_validate(preset_fields(name)))
 
 
 def test_bird_preset_compares_rows_as_a_set_with_python_equality() -> None:

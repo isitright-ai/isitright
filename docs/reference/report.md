@@ -219,7 +219,9 @@ the replayed program) and `verified_on` is `LIVE_AGENT` once the agent itself ra
 | `emulation_artifacts` | Divergences that did not reproduce natively, with the confirmation attempts |
 
 `comparison_policy` records `columns`, `column_vectors`, `null_as_zero`, `reference_columns` and
-the tolerances, `numeric_policy` (`strict` or `by_value`), `rows_as_set`, and, for an ordered
+the tolerances, `numeric_policy` (`strict` or `by_value`), `rows_as_set`, the rules a benchmark
+preset turns on (`nan_as_zero`, `booleans_as_numbers`, `vector_tolerance` as `absolute` or
+`isclose`, `vector_sort` as `numeric` or `text`, `empty_results_ignore_columns`), and, for an ordered
 comparison, the reference's `order_keys` (each with `ordinal` or `name` and `descending`),
 `order_limited`, `order_offset` and `collation_unknown`. A key is `{ordinal, name, fold_case,
 descending}`; a policy without `order_keys` means the reference has no top-level `ORDER BY` (an

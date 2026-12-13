@@ -22,6 +22,8 @@ from isitright.packs.sql.models import (
     NumericPolicy,
     OrderingPolicy,
     QueryResult,
+    VectorSort,
+    VectorTolerance,
 )
 from isitright.packs.sql.results import is_error_result
 
@@ -94,10 +96,17 @@ def _normalized_pair(
     policy: ComparisonPolicy,
     numbers: Literal["exact", "lossy"] = "exact",
 ) -> tuple[QueryResult, QueryResult]:
-    """The two results as the output comparison reads them: NULL as 0, numbers by value, duplicate
-    rows collapsed, each only when the policy asks. Sort keys and ties are never read from this
-    (NULL and 0, or two large integers, are different sort keys): they come from the reference as
-    the engine returned it."""
+    """The two results as the output comparison reads them: NaN or NULL as 0, booleans as
+    numbers, numbers by value, duplicate rows collapsed, each only when the policy asks. Sort keys
+    and ties are never read from this (NULL and 0, or two large integers, are different sort
+    keys): they come from the reference as the engine returned it."""
+    if policy.nan_as_zero:
+        reference, candidate = _map_cells(reference, _zero_nan), _map_cells(candidate, _zero_nan)
+    if policy.booleans_as_numbers:
+        reference, candidate = (
+            _map_cells(reference, _boolean_number),
+            _map_cells(candidate, _boolean_number),
+        )
     if policy.null_as_zero:
         reference, candidate = _zero_nulls(reference), _zero_nulls(candidate)
     if policy.numeric_policy is NumericPolicy.BY_VALUE:
@@ -179,14 +188,18 @@ def _compare(
     numbers: Literal["exact", "lossy"],
 ) -> ComparisonOutcome:
     original = reference  # sort keys and ties are read from the reference as returned
+    returned = candidate
     reference, candidate = _normalized_pair(reference, candidate, policy, numbers)
+    if policy.empty_results_ignore_columns and not reference.rows and not candidate.rows:
+        ordering = resolve_ordering(policy.ordering, reference_has_order_by=reference_has_order_by)
+        return ComparisonOutcome(True, None, ordering is EffectiveOrdering.ORDERED)
     if (
         policy.columns is ColumnComparisonPolicy.CONTAINED
         or policy.column_vectors
         or policy.reference_columns is not None
     ):
         return _compare_vectors(
-            reference, candidate, policy, reference_has_order_by, cut_ties, original
+            reference, candidate, policy, reference_has_order_by, cut_ties, (original, returned)
         )
     reference_rows, candidate_rows, column_difference = _align_columns(
         reference, candidate, policy.columns
@@ -965,25 +978,108 @@ def _columns_of(result: QueryResult) -> list[list[CanonicalValue]]:
     return [[row[i] for row in result.rows] for i in range(width)]
 
 
-def _vector_values_equal(left: CanonicalValue, right: CanonicalValue, tolerance: float) -> bool:
+def _map_cells(
+    result: QueryResult, change: Callable[[CanonicalValue], CanonicalValue]
+) -> QueryResult:
+    rows = [[change(cell) for cell in row] for row in result.rows]
+    return QueryResult(columns=result.columns, rows=rows)
+
+
+def _is_nan(cell: CanonicalValue) -> bool:
+    """A numeric NaN: a float or a decimal that is not a number. Text is never one."""
+    if cell.kind is CanonicalValueKind.FLOAT:
+        return math.isnan(float(cast(float, cell.value)))
+    if cell.kind is CanonicalValueKind.DECIMAL:
+        try:
+            return Decimal(cast(str, cell.value)).is_nan()
+        except InvalidOperation:
+            return False
+    return False
+
+
+def _zero_nan(cell: CanonicalValue) -> CanonicalValue:
+    return CanonicalValue(kind=CanonicalValueKind.INTEGER, value=0) if _is_nan(cell) else cell
+
+
+def _boolean_number(cell: CanonicalValue) -> CanonicalValue:
+    if cell.kind is not CanonicalValueKind.BOOLEAN:
+        return cell
+    return CanonicalValue(kind=CanonicalValueKind.INTEGER, value=int(bool(cell.value)))
+
+
+def _sort_texts(column: list[CanonicalValue], policy: ComparisonPolicy) -> list[tuple[int, str]]:
+    """The keys of ``VectorSort.TEXT``, from the column as the engine returned it: ``str`` of each
+    value as the Spider 2.0 evaluator holds it after writing the result to CSV and reading it
+    back. A column of numbers with a float, a decimal or a missing value is read as floats, so 5
+    is ``5.0`` there; a column that also holds other values keeps each number as written. A NULL
+    or NaN that the policy counts as 0 is ``0``. pandas' other type inference (text ``true``,
+    ``NA``) is not reproduced."""
+    zeroed = [
+        (cell.kind is CanonicalValueKind.NULL and policy.null_as_zero)
+        or (policy.nan_as_zero and _is_nan(cell))
+        for cell in column
+    ]
+    other = any(
+        cell.kind is not CanonicalValueKind.NULL and not _is_nan(cell) and _number(cell) is None
+        for cell in column
+    )
+    floating = not other and any(
+        cell.kind in (CanonicalValueKind.NULL, CanonicalValueKind.FLOAT, CanonicalValueKind.DECIMAL)
+        or (cell.kind is CanonicalValueKind.TEXT and set(str(cell.value)) & set(".eE"))
+        for cell in column
+    )
+    keys: list[tuple[int, str]] = []
+    for cell, zero in zip(column, zeroed, strict=True):
+        if zero:
+            keys.append((0, "0"))
+        elif cell.kind is CanonicalValueKind.NULL:
+            keys.append((1, ""))  # a NULL that stays NULL sorts last
+        else:
+            number = _number(cell)
+            if number is None or (other and cell.kind is not CanonicalValueKind.FLOAT):
+                keys.append((0, str(cell.value)))
+            elif floating or other:
+                keys.append((0, repr(number)))
+            else:
+                keys.append((0, str(int(cast(str | int, cell.value)))))
+    return keys
+
+
+def _sorted_vector(
+    vector: list[CanonicalValue], returned: list[CanonicalValue], policy: ComparisonPolicy
+) -> list[CanonicalValue]:
+    """An unordered column in the order it is compared in. ``returned`` is the same column before
+    any normalization, which is what the text sort reads."""
+    if policy.vector_sort is VectorSort.NUMERIC:
+        return sorted(vector, key=_sort_key)
+    keys = _sort_texts(returned, policy)
+    return [vector[i] for i in sorted(range(len(vector)), key=keys.__getitem__)]
+
+
+def _vector_values_equal(
+    left: CanonicalValue, right: CanonicalValue, policy: ComparisonPolicy
+) -> bool:
     if left.kind is CanonicalValueKind.NULL and right.kind is CanonicalValueKind.NULL:
         return True
     a, b = _number(left), _number(right)
     if a is not None and b is not None:
-        return math.isclose(a, b, rel_tol=0.0, abs_tol=tolerance)
+        relative = (
+            policy.float_relative_tolerance
+            if policy.vector_tolerance is VectorTolerance.ISCLOSE
+            else 0.0
+        )
+        return math.isclose(a, b, rel_tol=relative, abs_tol=policy.float_absolute_tolerance)
     if left.kind in _TEXT_LIKE and right.kind in _TEXT_LIKE:  # a date and its text are the same
         return str(left.value) == str(right.value)
     return left.kind is right.kind and left.value == right.value
 
 
 def _vectors_match(
-    left: list[CanonicalValue], right: list[CanonicalValue], *, ordered: bool, tolerance: float
+    left: list[CanonicalValue], right: list[CanonicalValue], policy: ComparisonPolicy
 ) -> bool:
-    if len(left) != len(right):
-        return False
-    if not ordered:
-        left, right = sorted(left, key=_sort_key), sorted(right, key=_sort_key)
-    return all(_vector_values_equal(a, b, tolerance) for a, b in zip(left, right, strict=True))
+    return len(left) == len(right) and all(
+        _vector_values_equal(a, b, policy) for a, b in zip(left, right, strict=True)
+    )
 
 
 def _order_is_ambiguous(
@@ -1009,14 +1105,16 @@ def _compare_vectors(
     policy: ComparisonPolicy,
     reference_has_order_by: bool,
     cut_ties: Callable[[], CutTies] | None = None,
-    original: QueryResult | None = None,
+    returned: tuple[QueryResult, QueryResult] | None = None,
 ) -> ComparisonOutcome:
     """Each reference column must equal a candidate column (any position if ``contained``, the
     same position otherwise); an unordered comparison sorts every column on its own."""
     ordered = resolve_ordering(policy.ordering, reference_has_order_by=reference_has_order_by) is (
         EffectiveOrdering.ORDERED
     )
+    original, unchanged = returned or (reference, candidate)
     wanted, got = _columns_of(reference), _columns_of(candidate)
+    wanted_returned, got_returned = _columns_of(original), _columns_of(unchanged)
     if policy.reference_columns is not None:
         if any(not 0 <= i < len(wanted) for i in policy.reference_columns):
             raise ComparisonError(
@@ -1024,10 +1122,10 @@ def _compare_vectors(
                 f"{len(wanted)} columns"
             )
         wanted = [wanted[i] for i in policy.reference_columns]
+        wanted_returned = [wanted_returned[i] for i in policy.reference_columns]
         names = [reference.columns[i].name for i in policy.reference_columns]
     else:
         names = [column.name for column in reference.columns]
-    tolerance = policy.float_absolute_tolerance
     contained = (
         policy.columns is ColumnComparisonPolicy.CONTAINED or policy.reference_columns is not None
     )
@@ -1043,11 +1141,18 @@ def _compare_vectors(
             f"row count differs: reference={len(reference.rows)}, candidate={len(candidate.rows)}",
             ordered,
         )
+    if not ordered:
+        wanted = [
+            _sorted_vector(vector, before, policy)
+            for vector, before in zip(wanted, wanted_returned, strict=True)
+        ]
+        got = [
+            _sorted_vector(vector, before, policy)
+            for vector, before in zip(got, got_returned, strict=True)
+        ]
     for index, vector in enumerate(wanted):
         pool = got if contained else [got[index]]
-        if not any(
-            _vectors_match(vector, other, ordered=ordered, tolerance=tolerance) for other in pool
-        ):
+        if not any(_vectors_match(vector, other, policy) for other in pool):
             candidate_names = ", ".join(column.name for column in candidate.columns)
             where = (
                 f"no candidate column holds the same values (candidate columns: {candidate_names})"
@@ -1055,7 +1160,7 @@ def _compare_vectors(
                 else "its values differ from the candidate's column in the same position"
             )
             _selection_open(policy, cut_ties)
-            if ordered and _order_is_ambiguous(original or reference, policy, cut_ties):
+            if ordered and _order_is_ambiguous(original, policy, cut_ties):
                 raise ComparisonError(
                     UNDERDETERMINED + ": ties in its sort keys (or keys it does not return) "
                     "leave the order of the rows open"

@@ -106,6 +106,7 @@ from isitright.packs.sql.models import (
     OrderingPolicy,
     QueryResult,
     SuiteCase,
+    comparison_policy,
 )
 from isitright.packs.sql.native import InlineHost, NativeHostError
 from isitright.packs.sql.nested import NestedEdit, nested_hints, nested_trees, shrink_nested
@@ -614,17 +615,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         host_texts = (
             self._executed if self.dialect.warehouse else (case.reference_sql, case.candidate_sql)
         )
-        policy = ComparisonPolicy(
-            columns=config.column_policy,
-            ordering=config.ordering_policy,
-            float_mode=config.float_mode,
-            float_relative_tolerance=config.float_relative_tolerance,
-            float_absolute_tolerance=config.float_absolute_tolerance,
-            column_vectors=config.column_vectors,
-            null_as_zero=config.null_as_zero,
-            reference_columns=config.reference_columns,
-            numeric_policy=config.numeric_policy,
-            rows_as_set=config.rows_as_set,
+        policy = comparison_policy(
+            config,
             order_keys=order_keys(reference_statement.expression, self.dialect.read),
             order_limited=is_limited(reference_statement.expression),
             order_offset=literal_offset(reference_statement.expression),

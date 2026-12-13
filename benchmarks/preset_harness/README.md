@@ -2,7 +2,7 @@
 
 The presets `--preset bird` and `--preset spider2` are benchmark-inspired. Reading the evaluators' source is not evidence that isitright agrees with them. This directory holds a harness that runs the pinned evaluators' own comparison functions on small synthetic cases and puts their answers next to isitright's.
 
-**Evaluator conformance has not been established.** Nobody has run this harness yet. Until its results are obtained and reviewed, the documentation and the CLI call the presets benchmark-inspired.
+**Evaluator conformance has not been established.** The harness was run once, on 2026-12-13, at isitright commit `1d8ab9c` (`results/`, kept as recorded). The presets of that commit differed from the evaluators on seven of the 37 cases; the presets have since been changed to follow five of them and have not been run against the evaluators again. `tests/preset_conformance_cases.json` records the observed answers beside what the presets answer now, and names the two differences that are kept. Every further execution of the evaluator code needs the repository owner's authorization.
 
 Nothing here is used by isitright or by its test suite (`pytest` collects `tests/` only; `ruff` is told to ignore this directory by its own `ruff.toml`).
 
@@ -15,7 +15,9 @@ Nothing here is used by isitright or by its test suite (`pytest` collects `tests
 | `extracted/LICENSE-*.txt` | the two upstream licences (MIT) |
 | `cases.json` | 37 cases: the 20 of `tests/preset_conformance_cases.json` and 17 added (lexicographic against numeric vector sorting, empty results with different widths, NaN, mixed numeric types, CSV type inference, per-task options) |
 | `run_harness.py` | runs a case through the extracted evaluator, through isitright, and records both beside the reading made from the source |
-| `requirements.txt` | pinned dependencies |
+| `requirements.txt` | the pinned dependencies of the Spider evaluator |
+| `requirements.lock` | those, isitright's dependencies and its build backend, with their hashes |
+| `results/` | the run of 2026-12-13; never overwritten |
 
 ## Provenance
 
@@ -38,21 +40,27 @@ Read `extracted/*.py` first: it is third-party code. The harness refuses to run 
 
 ```console
 python -m venv .venv-harness
-.venv-harness/Scripts/python -m pip install -r benchmarks/preset_harness/requirements.txt
-.venv-harness/Scripts/python -m pip install -e .
+.venv-harness/Scripts/python -m pip install --require-hashes --only-binary :all: -r benchmarks/preset_harness/requirements.lock
+.venv-harness/Scripts/python -m pip install --no-deps --no-build-isolation .
 ```
 
-(`requirements.txt` pins pandas 2.2.3 and its dependencies; it is the only network use, and it happens before the evaluation. `pip install -e .` installs isitright from the checkout. On Linux and macOS use `.venv-harness/bin/python`.)
+(Installing is the only network use, and it happens before the evaluation. `requirements.lock` holds exact versions and hashes; it was made with the command in its header. On Linux and macOS use `.venv-harness/bin/python`.)
 
 ## Running it in a throwaway environment on Windows (no elevation)
-
-`run_isolated_windows.py` does the preparation and the run in one command, and is the procedure the owner accepted for the first execution:
 
 ```console
 python benchmarks/preset_harness/run_isolated_windows.py --commit <full sha> --python <path to Python 3.12>
 ```
 
-It copies only `pyproject.toml`, `README.md`, `LICENSE`, `src/` and this directory from the commit (`git archive`) into a new temporary folder; creates a fresh virtual environment there; installs `requirements.txt` and the copied isitright (the only network use, before any evaluator code is imported); checks the extracted evaluator files against `reviewed_sha256.json`; runs `run_harness.py` inside a Windows AppContainer (no network capability, access only to that folder, an environment of `SystemRoot`, `PATH`, `PYTHONUTF8` and the temporary folder as `TEMP`, `TMP`, `USERPROFILE`, `LOCALAPPDATA` and `APPDATA`, so no credentials, not elevated, killed at the time or memory limit); copies `results.json`, `summary.md` and `run-info.json` into `benchmarks/preset_harness/results/`; and deletes the temporary folder and the profile. An AppContainer is an operating-system boundary for the network and for files, not a virtual machine; the script stops without running evaluator code if a precaution cannot be set up. `--dry-run` does all of it with the harness's `--dry-run` (no evaluator code) to test the procedure.
+It copies only `pyproject.toml`, `README.md`, `LICENSE`, `src/` and this directory from the commit (`git archive`) into a new temporary folder; checks the extracted evaluator files against `reviewed_sha256.json`; creates a fresh virtual environment there and installs `requirements.lock` and the copied isitright; runs `run_harness.py` inside a Windows AppContainer with a profile made for this execution (no network capability, access to that folder, an environment of `SystemRoot`, `PATH`, `PYTHONPATH`, `PYTHONUTF8` and the temporary folder as `TEMP`, `TMP`, `USERPROFILE`, `LOCALAPPDATA` and `APPDATA`, so no credentials, not elevated, only its two output handles inherited, killed at the time or memory limit); writes `results.json`, `summary.md` and `run-info.json` into a new `results-<commit>/` directory (it refuses one that exists); and deletes the temporary folder and the profile. It stops if the restrictions cannot be established. `--dry-run` does all of it with the harness's `--dry-run` (no evaluator code) to test the procedure.
+
+**What this does not protect against.**
+
+* Dependencies are installed, and isitright is built, outside the AppContainer, with the network and the user's own permissions. The lock file's hashes show that the files are the locked ones, not that they are harmless.
+* An AppContainer is not a virtual machine, and the isolation has not been formally verified. The check made from inside before the run tries two network addresses and three folders, not every path of access.
+* CPU is not limited.
+
+This is a utility for these reviewed files, not a sandbox for untrusted code.
 
 ## Running it by hand
 
@@ -62,17 +70,17 @@ First isitright's side only (no evaluator code is imported):
 .venv-harness/Scripts/python benchmarks/preset_harness/run_harness.py --dry-run
 ```
 
-Then the evaluators, after reading `extracted/`:
+Then the evaluators, after reading `extracted/` and with the owner's authorization:
 
 ```console
-.venv-harness/Scripts/python benchmarks/preset_harness/run_harness.py
+.venv-harness/Scripts/python benchmarks/preset_harness/run_harness.py --out <new directory>
 ```
 
-Before it imports the extracted files the runner checks them against `reviewed_sha256.json` and stops on a difference. In a directory without `.git` pass the provenance the caller knows, `--source-commit <sha> --source-tree-changes ""` (or a description of the changes): the results then say the source was given on the command line, and never report an unavailable commit as a clean tree.
+Before it imports the extracted files the runner checks them against `reviewed_sha256.json` and stops on a difference. It writes to `results-local/` unless `--out` says otherwise and refuses a directory that already holds results. In a directory without `.git` pass the provenance the caller knows, `--source-commit <sha> --source-tree-changes ""` (or a description of the changes): the results then say the source was given on the command line, and never report an unavailable commit as a clean tree.
 
-Expected output: a table with one row per case, printed and written to `benchmarks/preset_harness/results/summary.md`, and the same records in `results/results.json`: `dry_run`, `counts`, `environment` (Python, platform, SQLite and installed dependency versions, the isitright commit and whether the tree had uncommitted changes, the evaluator sources, a SHA-256 of every harness and extracted file), and per case `source_reading`, `observed`, `evaluator_error`, `isitright`, three comparison flags and the case's note. The summary reports separately how many cases the evaluator ran on, how many ended in an evaluator error, and how many isitright declined to decide: a count of zero discrepancies means nothing for the cases that did not run, and it never establishes conformance.
+Expected output: a table with one row per case, printed and written to `summary.md`, and the same records in `results.json`: `dry_run`, `counts`, `environment` (Python, platform, SQLite and installed dependency versions, the isitright commit and whether the tree had uncommitted changes, the evaluator sources, a SHA-256 of every harness and extracted file), and per case `source_reading`, `observed`, `evaluator_error`, `isitright`, three comparison flags and the case's note. The summary reports separately how many cases the evaluator ran on, how many ended in an evaluator error, and how many isitright declined to decide: a count of zero discrepancies means nothing for the cases that did not run, and it never establishes conformance.
 
-The results of a reviewed execution are committed to the repository (`results/results.json` and `results/summary.md`) so that they can be reviewed independently.
+The results of a reviewed execution are committed to the repository so that they can be reviewed independently.
 
 Each of `match`, `differ` and `inconclusive: ...` is a verdict on "does the candidate result count as the reference result". `source_reading` is what the evaluator's source predicts, written by hand before any run.
 

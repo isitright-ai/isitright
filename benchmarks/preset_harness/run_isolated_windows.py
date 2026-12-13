@@ -5,25 +5,30 @@
 What it does (and the harness does not do by itself):
 
 1. Copies only what the run needs from the given commit (``git archive``: ``pyproject.toml``,
-   ``README.md``, ``LICENSE*``, ``src/`` and ``benchmarks/preset_harness/``) into a new temporary
+   ``README.md``, ``LICENSE``, ``src/`` and ``benchmarks/preset_harness/``) into a new temporary
    folder, so nothing of the working tree (uncommitted changes, notes, credentials files) comes
    along.
-2. Creates a fresh virtual environment there and installs the pinned requirements and the copied
-   isitright. This is the only step that uses the network, and it runs before the evaluator code.
-3. Checks the extracted evaluator files against ``reviewed_sha256.json`` (the harness checks again).
-4. Runs ``run_harness.py`` inside a Windows AppContainer: a process with no network capability and
-   with access only to files whose ACL names the container, here the temporary folder. The
-   environment it receives holds only ``SystemRoot``, ``PATH`` and the temporary folder as
-   ``TEMP``, ``TMP``, ``USERPROFILE``, ``LOCALAPPDATA`` and ``APPDATA`` (so no credentials, API
-   keys or tokens), the process is not elevated, and a job object kills it after
-   the time limit or above the memory limit.
-5. Copies ``results.json`` and ``summary.md`` into ``benchmarks/preset_harness/results/`` of the
-   checkout it was started from, and deletes the temporary folder and the AppContainer profile.
+2. Checks the extracted evaluator files against ``reviewed_sha256.json`` (the harness checks again).
+3. Creates a fresh virtual environment there and installs ``requirements.lock`` (exact versions,
+   checked by hash, wheels only) and the copied isitright. This is the only step that uses the
+   network. It runs before the evaluator code, **outside** the AppContainer.
+4. Runs ``run_harness.py`` inside a Windows AppContainer whose profile is made for this execution:
+   a process with no network capability and with access to files whose ACL names the container,
+   here the temporary folder. The environment it receives holds only ``SystemRoot``, ``PATH``,
+   ``PYTHONPATH``, ``PYTHONUTF8`` and the temporary folder as ``TEMP``, ``TMP``, ``USERPROFILE``,
+   ``LOCALAPPDATA`` and ``APPDATA`` (so no credentials, API keys or tokens). The process is not
+   elevated, inherits only its two output handles, and a job object kills it after the time limit
+   or above the memory limit.
+5. Writes ``results.json``, ``summary.md`` and ``run-info.json`` into a new ``results-<commit>/``
+   directory beside this file (one that exists is refused), and deletes the temporary folder and
+   the AppContainer profile.
 
 An AppContainer is an operating-system boundary for network and files; it is not a virtual
-machine. It does not limit CPU, and a local administrator could open the folder. It is the
-isolation this procedure accepts. If any precaution cannot be set up, the script stops without
-running the evaluator code.
+machine, and it has not been formally verified here. It does not limit CPU. The dependencies are
+installed with the user's own permissions, so the hashes show that they are the locked files, not
+that they are harmless. This is a utility for these reviewed files, not a sandbox for untrusted
+code. If a restriction cannot be established, the script stops without running the evaluator code.
+Every execution of the evaluator code needs the repository owner's authorization.
 """
 
 from __future__ import annotations
@@ -39,12 +44,12 @@ import sys
 import tarfile
 import tempfile
 import time
+import uuid
 from ctypes import wintypes
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-PROFILE = "isitright-preset-harness"
 NEEDED = ["pyproject.toml", "README.md", "LICENSE", "src", "benchmarks/preset_harness"]
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -56,6 +61,9 @@ CREATE_UNICODE_ENVIRONMENT = 0x00000400
 CREATE_NO_WINDOW = 0x08000000
 CREATE_SUSPENDED = 0x00000004
 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
+PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+WAIT_FAILED = 0xFFFFFFFF
 WAIT_TIMEOUT = 0x102
 LIMIT_PROCESS_MEMORY = 0x100
 LIMIT_KILL_ON_JOB_CLOSE = 0x2000
@@ -120,80 +128,152 @@ class EXTENDED_LIMITS(ctypes.Structure):
     ]
 
 
-def container_sid() -> tuple[PSID, str]:
+def declare(dll: ctypes.WinDLL, name: str, result: type, *arguments: type) -> None:
+    function = getattr(dll, name)
+    function.restype = result
+    function.argtypes = list(arguments)
+
+
+# handles and pointers are 64 bits wide: without these ctypes would pass them as C ints
+declare(kernel32, "CreateFileW", wintypes.HANDLE, wintypes.LPCWSTR, wintypes.DWORD,
+        wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+declare(kernel32, "CreateJobObjectW", wintypes.HANDLE, ctypes.c_void_p, wintypes.LPCWSTR)
+declare(kernel32, "SetHandleInformation", wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD,
+        wintypes.DWORD)
+declare(kernel32, "SetInformationJobObject", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int,
+        ctypes.c_void_p, wintypes.DWORD)
+declare(kernel32, "AssignProcessToJobObject", wintypes.BOOL, wintypes.HANDLE, wintypes.HANDLE)
+declare(kernel32, "ResumeThread", wintypes.DWORD, wintypes.HANDLE)
+declare(kernel32, "WaitForSingleObject", wintypes.DWORD, wintypes.HANDLE, wintypes.DWORD)
+declare(kernel32, "TerminateProcess", wintypes.BOOL, wintypes.HANDLE, wintypes.UINT)
+declare(kernel32, "GetExitCodeProcess", wintypes.BOOL, wintypes.HANDLE,
+        ctypes.POINTER(wintypes.DWORD))
+declare(kernel32, "CloseHandle", wintypes.BOOL, wintypes.HANDLE)
+declare(kernel32, "LocalFree", ctypes.c_void_p, ctypes.c_void_p)
+declare(advapi32, "FreeSid", ctypes.c_void_p, PSID)
+
+
+def require(ok: object, what: str) -> None:
+    if not ok:
+        raise OSError(f"{what} failed: Windows error {ctypes.get_last_error()}")
+
+
+def create_container(name: str) -> tuple[PSID, str]:
+    """A new AppContainer profile. A name that exists already is an error, not reused."""
     sid = PSID()
-    hr = userenv.CreateAppContainerProfile(PROFILE, PROFILE, PROFILE, None, 0, ctypes.byref(sid))
-    if (hr & 0xFFFFFFFF) == 0x800700B7:  # the profile exists from an earlier run
-        hr = userenv.DeriveAppContainerSidFromAppContainerName(PROFILE, ctypes.byref(sid))
+    hr = userenv.CreateAppContainerProfile(name, name, name, None, 0, ctypes.byref(sid))
     if hr != 0:
         raise OSError(f"cannot create the AppContainer profile: {hr & 0xFFFFFFFF:#x}")
     text = wintypes.LPWSTR()
-    advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text))
-    return sid, str(text.value)
+    if not advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+        userenv.DeleteAppContainerProfile(name)
+        raise OSError("cannot read the AppContainer SID")
+    value = str(text.value)
+    kernel32.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+    return sid, value
 
 
 def run_in_container(
-    command: list[str], *, cwd: Path, folder: Path, env: dict[str, str], timeout: float, memory_mb: int,
-    stdout: Path, stderr: Path,
+    command: list[str], *, sid: PSID, sid_text: str, cwd: Path, folder: Path, env: dict[str, str],
+    timeout: float, memory_mb: int, stdout: Path, stderr: Path,
 ) -> int:
-    """Run ``command`` in the AppContainer with ``folder`` as its only writable place."""
-    sid, sid_text = container_sid()
+    """Run ``command`` in the AppContainer with ``folder`` as its writable place. Every handle is
+    closed, and a process that was started is ended, however this returns."""
     subprocess.run(
         ["icacls", str(folder), "/grant", f"*{sid_text}:(OI)(CI)M", "/T", "/C", "/Q"],
         check=True, capture_output=True,
     )
-    capabilities = SECURITY_CAPABILITIES(sid, None, 0, 0)  # no capability: no network access
-    size = ctypes.c_size_t()
-    kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
-    attributes = ctypes.create_string_buffer(size.value)
-    if not kernel32.InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(size)):
-        raise OSError("InitializeProcThreadAttributeList failed")
-    if not kernel32.UpdateProcThreadAttribute(
-        attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-        ctypes.byref(capabilities), ctypes.sizeof(capabilities), None, None,
-    ):
-        raise OSError("UpdateProcThreadAttribute failed")
-    block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
-    data = block.encode("utf-16-le")
-    environment = ctypes.create_string_buffer(data, len(data) + 2)  # a double NUL ends the block
-    # the container may write only to files it was given: open the two output files here
-    handles = []
-    for path in (stdout, stderr):
-        path.write_text("", encoding="utf-8")
-        subprocess.run(["icacls", str(path), "/grant", f"*{sid_text}:(M)", "/Q"],
-                       check=True, capture_output=True)
-        handle = kernel32.CreateFileW(str(path), 0x40000000, 3, None, 2, 0x80, None)
-        kernel32.SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
-        handles.append(handle)
-    startup = STARTUPINFOEXW()
-    startup.StartupInfo.cb = ctypes.sizeof(startup)
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES
-    startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError = handles
-    startup.StartupInfo.hStdInput = None
-    startup.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
+    handles: list[int] = []
+    attributes = None
+    job = None
     info = PROCESS_INFORMATION()
-    ok = kernel32.CreateProcessW(
-        None, ctypes.create_unicode_buffer(subprocess.list2cmdline(command)), None, None, True,
-        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
-        environment, str(cwd), ctypes.byref(startup), ctypes.byref(info),
-    )
-    if not ok:
-        raise OSError(f"CreateProcess failed: {ctypes.get_last_error()}")
-    job = kernel32.CreateJobObjectW(None, None)
-    limits = EXTENDED_LIMITS()
-    limits.BasicLimitInformation.LimitFlags = LIMIT_PROCESS_MEMORY | LIMIT_KILL_ON_JOB_CLOSE
-    limits.ProcessMemoryLimit = memory_mb * 1024 * 1024
-    kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
-    kernel32.AssignProcessToJobObject(job, info.hProcess)
-    kernel32.ResumeThread(info.hThread)
-    if kernel32.WaitForSingleObject(info.hProcess, int(timeout * 1000)) == WAIT_TIMEOUT:
-        kernel32.TerminateProcess(info.hProcess, 1)
-        return 124
-    code = wintypes.DWORD()
-    kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
-    for handle in handles:
-        kernel32.CloseHandle(handle)
-    return int(code.value)
+    finished = False
+    try:
+        # the container may write only to files it was given: open the two output files here
+        for path in (stdout, stderr):
+            path.write_text("", encoding="utf-8")
+            subprocess.run(["icacls", str(path), "/grant", f"*{sid_text}:(M)", "/Q"],
+                           check=True, capture_output=True)
+            handle = kernel32.CreateFileW(str(path), 0x40000000, 3, None, 2, 0x80, None)
+            require(handle not in (None, INVALID_HANDLE_VALUE), "CreateFileW")
+            handles.append(handle)
+            require(
+                kernel32.SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT),
+                "SetHandleInformation",
+            )
+        size = ctypes.c_size_t()
+        kernel32.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
+        buffer = ctypes.create_string_buffer(size.value)
+        require(
+            kernel32.InitializeProcThreadAttributeList(buffer, 2, 0, ctypes.byref(size)),
+            "InitializeProcThreadAttributeList",
+        )
+        attributes = buffer
+        capabilities = SECURITY_CAPABILITIES(sid, None, 0, 0)  # no capability: no network access
+        inherited = (wintypes.HANDLE * len(handles))(*handles)  # nothing else is inherited
+        for attribute, value in (
+            (PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, capabilities),
+            (PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited),
+        ):
+            require(
+                kernel32.UpdateProcThreadAttribute(
+                    attributes, 0, ctypes.c_size_t(attribute), ctypes.byref(value),
+                    ctypes.c_size_t(ctypes.sizeof(value)), None, None,
+                ),
+                "UpdateProcThreadAttribute",
+            )
+        job = kernel32.CreateJobObjectW(None, None)
+        require(job, "CreateJobObjectW")
+        limits = EXTENDED_LIMITS()
+        limits.BasicLimitInformation.LimitFlags = LIMIT_PROCESS_MEMORY | LIMIT_KILL_ON_JOB_CLOSE
+        limits.ProcessMemoryLimit = memory_mb * 1024 * 1024
+        require(
+            kernel32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)),
+            "SetInformationJobObject",
+        )
+        block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
+        data = block.encode("utf-16-le")
+        environment = ctypes.create_string_buffer(data, len(data) + 2)  # a double NUL ends it
+        startup = STARTUPINFOEXW()
+        startup.StartupInfo.cb = ctypes.sizeof(startup)
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES
+        startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError = handles
+        startup.StartupInfo.hStdInput = None
+        startup.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
+        require(
+            kernel32.CreateProcessW(
+                None, ctypes.create_unicode_buffer(subprocess.list2cmdline(command)), None, None,
+                True,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW
+                | CREATE_SUSPENDED,
+                environment, str(cwd), ctypes.byref(startup), ctypes.byref(info),
+            ),
+            "CreateProcessW",
+        )
+        # suspended until it is inside the job: it never runs without the limits
+        require(kernel32.AssignProcessToJobObject(job, info.hProcess), "AssignProcessToJobObject")
+        require(kernel32.ResumeThread(info.hThread) != 0xFFFFFFFF, "ResumeThread")
+        waited = kernel32.WaitForSingleObject(info.hProcess, int(timeout * 1000))
+        require(waited != WAIT_FAILED, "WaitForSingleObject")
+        if waited == WAIT_TIMEOUT:
+            return 124
+        code = wintypes.DWORD()
+        require(kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code)), "GetExitCodeProcess")
+        finished = True
+        return int(code.value)
+    finally:
+        if info.hProcess:
+            if not finished:
+                kernel32.TerminateProcess(info.hProcess, 1)
+                kernel32.WaitForSingleObject(info.hProcess, 10_000)
+            kernel32.CloseHandle(info.hThread)
+            kernel32.CloseHandle(info.hProcess)
+        if job:
+            kernel32.CloseHandle(job)  # ends anything still in the job
+        for handle in handles:
+            kernel32.CloseHandle(handle)
+        if attributes is not None:
+            kernel32.DeleteProcThreadAttributeList(attributes)
 
 
 def sha256(path: Path) -> str:
@@ -208,6 +288,9 @@ def main() -> int:
     parser.add_argument("--memory-mb", type=int, default=2048)
     parser.add_argument("--keep", action="store_true", help="keep the temporary folder")
     parser.add_argument(
+        "--out", type=Path, help="the new directory for the results (default: results-<commit>)"
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="prepare everything and run the harness's --dry-run (no evaluator code is imported)",
@@ -220,10 +303,16 @@ def main() -> int:
         ["git", "-C", str(REPO), "rev-parse", "--verify", f"{args.commit}^{{commit}}"],
         capture_output=True, text=True, check=True,
     ).stdout.strip()
+    suffix = "-dry-run" if args.dry_run else ""
+    target = args.out or HERE / f"results-{commit[:12]}{suffix}"
+    if target.exists():  # a recorded run is evidence: never overwritten
+        sys.exit(f"{target} exists: give another --out")
     root = Path(tempfile.mkdtemp(prefix="isitright-harness-run-", dir=os.environ.get("TEMP")))
     source = root / "source"
     source.mkdir()
     print(f"temporary folder: {root}")
+    profile = f"isitright-preset-{uuid.uuid4().hex}"  # one per execution
+    sid: PSID | None = None
     try:
         # 1. only what the run needs, from the commit
         archive = subprocess.run(
@@ -235,19 +324,20 @@ def main() -> int:
         with tarfile.open(tar_path) as tar:
             tar.extractall(source, filter="data")
         harness = source / "benchmarks" / "preset_harness"
-        # 3. the reviewed evaluator files, before anything is installed or run
+        # 2. the reviewed evaluator files, before anything is installed or run
         reviewed = json.loads((harness / "reviewed_sha256.json").read_text("utf-8"))["extracted"]
         for name, expected in reviewed.items():
             if sha256(harness / "extracted" / name) != expected:
                 sys.exit(f"extracted/{name} is not the reviewed file: stopping before any install")
-        # 2. a fresh environment with the pinned requirements (the only network use)
+        # 3. a fresh environment with the locked requirements (the only network use)
         venv = root / "venv"
         subprocess.run([args.python, "-m", "venv", str(venv)], check=True)
         python = venv / "Scripts" / "python.exe"
-        subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
-                        "-r", str(harness / "requirements.txt")], check=True)
-        subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
-                        str(source)], check=True)
+        pip = [str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q"]
+        subprocess.run([*pip, "--require-hashes", "--only-binary", ":all:",
+                        "-r", str(harness / "requirements.lock")], check=True)
+        # built with the locked build backend, and nothing resolved beside the lock file
+        subprocess.run([*pip, "--no-deps", "--no-build-isolation", str(source)], check=True)
         # A Microsoft Store Python's venv launcher cannot start the real interpreter from inside
         # the container, so the container runs the real interpreter itself with the venv's
         # packages on its path (the same packages, from the same fresh environment).
@@ -299,8 +389,10 @@ def main() -> int:
             "sys.exit(1 if bad else 0)\n"
         )
         outside = [str(Path.home()), str(REPO), os.environ.get("SystemDrive", "C:") + "\\Users"]
+        sid, sid_text = create_container(profile)
         probe = run_in_container(
-            [str(interpreter), "-c", check, *outside], cwd=root, folder=root, env=env,
+            [str(interpreter), "-c", check, *outside], sid=sid, sid_text=sid_text, cwd=root,
+            folder=root, env=env,
             timeout=60, memory_mb=256, stdout=root / "precheck.txt", stderr=root / "precheck-err.txt",
         )
         print((root / "precheck.txt").read_text("utf-8", errors="replace").strip())
@@ -310,7 +402,8 @@ def main() -> int:
         print("running the harness in an AppContainer (no network, no personal files) ...")
         started = time.monotonic()
         code = run_in_container(
-            command, cwd=harness, folder=root, env=env, timeout=args.timeout,
+            command, sid=sid, sid_text=sid_text, cwd=harness, folder=root, env=env,
+            timeout=args.timeout,
             memory_mb=args.memory_mb, stdout=root / "stdout.txt", stderr=root / "stderr.txt",
         )
         print(f"exit code {code} after {time.monotonic() - started:.1f} s")
@@ -318,9 +411,8 @@ def main() -> int:
         if code != 0:
             print("stderr:", (root / "stderr.txt").read_text("utf-8", errors="replace")[-3000:])
             return code
-        # 5. the results, into the checkout this script was started from
-        target = HERE / ("results-dry-run" if args.dry_run else "results")
-        target.mkdir(exist_ok=True)
+        # 5. the results, into a new directory
+        target.mkdir(parents=True)
         for name in ("results.json", "summary.md"):
             shutil.copy2(out / name, target / name)
         (target / "run-info.json").write_text(
@@ -341,8 +433,10 @@ def main() -> int:
         print(f"results copied to {target}")
         return 0
     finally:
+        if sid is not None:
+            advapi32.FreeSid(sid)
+            userenv.DeleteAppContainerProfile(profile)
         if not args.keep:
-            userenv.DeleteAppContainerProfile(PROFILE)
             shutil.rmtree(root, ignore_errors=True)
 
 
