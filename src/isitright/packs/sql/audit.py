@@ -70,6 +70,7 @@ from isitright.packs.sql.analysis import (
 from isitright.packs.sql.comparison import (
     ComparisonError,
     CutTies,
+    as_observed,
     compare_results,
     cut_ties_of,
     difference_kind,
@@ -107,6 +108,7 @@ from isitright.packs.sql.models import (
     QueryResult,
     SuiteCase,
     comparison_policy,
+    portable,
 )
 from isitright.packs.sql.native import InlineHost, NativeHostError
 from isitright.packs.sql.nested import NestedEdit, nested_hints, nested_trees, shrink_nested
@@ -963,7 +965,9 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             try:
                 assert isinstance(reference_again, QueryResult)
                 if not compare_results(
-                    left, reference_again, policy=_stability_policy(policy)
+                    as_observed(left),
+                    as_observed(reference_again),
+                    policy=_stability_policy(policy),
                 ).matches:
                     raise ComparisonError(
                         "the reference returned different results on two runs over the same data"
@@ -1551,7 +1555,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             )
         rows = {
             t.name: [
-                dict(zip(t.columns, row, strict=True)) for row in _json_rows(p.model, state, t.name)
+                portable(dict(zip(t.columns, row, strict=True)))
+                for row in _json_rows(p.model, state, t.name)
             ]
             for t in data.tables
         }
@@ -1682,12 +1687,12 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 target=m.target,
                 description=m.description,
                 hints=m.hints,
-                atoms=[list(a) for a in m.atoms],
+                atoms=[portable(list(a)) for a in m.atoms],
             )
             for m in kept
         ]
         # on the original data the difference is what minimization took out of it
-        world_diff = diff_states(base if base is not None else p.original, shown.state)
+        world_diff = portable(diff_states(base if base is not None else p.original, shown.state))
         minimized_world: dict[str, Any] = {}
         if attached is not None:
             attached_rows, attached_script = self._world_artifacts(

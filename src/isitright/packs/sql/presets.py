@@ -12,7 +12,9 @@ were run once, on 2026-12-13, on the 37 synthetic cases of ``benchmarks/preset_h
 were aligned with what was observed). ``tests/preset_conformance_cases.json`` records what the
 evaluators answered and what the presets answer now. Two differences are intentional: the
 evaluator reads results back from CSV, where pandas takes the text ``NA`` for a missing value and
-the text ``true`` for a boolean; isitright keeps both as text. The presets as they are now have not
+the text ``true`` for a boolean; isitright keeps both as text. Those are the known differences on
+the 37 cases, not necessarily the only ones: pandas' type inference over whole columns, and across
+columns when the table is transposed, is only approximated. The presets as they are now have not
 been run against the evaluators.
 
 Basis (fetched 2026-12-11):

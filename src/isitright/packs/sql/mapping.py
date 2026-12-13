@@ -33,6 +33,7 @@ from isitright.core.values import UnsupportedPattern, nth_pattern_value
 from isitright.core.world import State
 from isitright.packs.sql.dialects import Dialect as DialectRules
 from isitright.packs.sql.dialects import get_dialect
+from isitright.packs.sql.models import from_portable
 from isitright.packs.sql.schema import ColumnSchema, DatabaseSchema, TableSchema
 from isitright.packs.sql.state import DatabaseState, SqlValue, TableState
 from isitright.packs.sql.typetree import NESTED, shape
@@ -173,6 +174,7 @@ def encode(value: SqlValue) -> Any:
 def decode(value: Any, column: ColumnSchema) -> SqlValue:
     if isinstance(value, dict) and "$bytes" in value:
         return base64.b64decode(value["$bytes"])
+    value = from_portable(value)  # NaN and the infinities as a report wrote them
     if column.declared_type.upper() == "DECIMAL" and isinstance(value, str | int | float):
         return Decimal(str(value))
     return cast(SqlValue, value)

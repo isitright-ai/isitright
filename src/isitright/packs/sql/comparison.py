@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import re
 from bisect import bisect_left, bisect_right
@@ -24,6 +25,8 @@ from isitright.packs.sql.models import (
     QueryResult,
     VectorSort,
     VectorTolerance,
+    non_finite_name,
+    portable,
 )
 from isitright.packs.sql.results import is_error_result
 
@@ -976,6 +979,37 @@ def _sort_key(value: CanonicalValue) -> tuple[int, float, str]:
 def _columns_of(result: QueryResult) -> list[list[CanonicalValue]]:
     width = len(result.columns)
     return [[row[i] for row in result.rows] for i in range(width)]
+
+
+def as_observed(result: QueryResult) -> QueryResult:
+    """The result for asking whether two runs returned the same thing, not whether two queries
+    agree: a NaN or an infinity equals the same one and nothing else (not NULL, not 0, not a
+    number within a tolerance). Ordinary comparison never equates NaN with NaN."""
+    return _map_cells(result, _observed_cell)
+
+
+def _observed_cell(cell: CanonicalValue) -> CanonicalValue:
+    name: str | None = None
+    if cell.kind is CanonicalValueKind.FLOAT:
+        name = non_finite_name(float(cast(float, cell.value)))
+    elif cell.kind is CanonicalValueKind.DECIMAL:
+        try:
+            number = Decimal(cast(str, cell.value))
+        except InvalidOperation:
+            return cell
+        name = None if number.is_finite() else str(number)
+    elif cell.kind is CanonicalValueKind.JSON:
+        tagged = json.dumps(portable(cell.value), sort_keys=True)
+        return CanonicalValue(
+            kind=CanonicalValueKind.ENGINE_SPECIFIC, value=tagged, engine_type="NESTED"
+        )
+    if name is None:
+        return cell
+    return CanonicalValue(
+        kind=CanonicalValueKind.ENGINE_SPECIFIC,
+        value=f"{cell.kind}:{name}",
+        engine_type="NON_FINITE",
+    )
 
 
 def _map_cells(

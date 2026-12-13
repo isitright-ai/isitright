@@ -218,6 +218,13 @@ the replayed program) and `verified_on` is `LIVE_AGENT` once the agent itself ra
 | `native_verification` | `NATIVE_VERIFIED`, `ARTIFACTS_EXCLUDED` or `NATIVE_UNVERIFIED` |
 | `emulation_artifacts` | Divergences that did not reproduce natively, with the confirmation attempts |
 
+A float that JSON has no number for is written by name: a result cell is
+`{"kind": "float", "value": "NaN"}` (or `"Infinity"`, `"-Infinity"`), and inside a nested value
+or a row of a recorded state it is `{"$float": "NaN"}`. None of them is SQL NULL. A comparison
+rule such as `nan_as_zero` changes what is compared, never what is recorded. To ask whether the
+reference returned the same thing twice, a NaN or an infinity equals the same one; to ask
+whether two queries agree, NaN does not equal NaN.
+
 `comparison_policy` records `columns`, `column_vectors`, `null_as_zero`, `reference_columns` and
 the tolerances, `numeric_policy` (`strict` or `by_value`), `rows_as_set`, the rules a benchmark
 preset turns on (`nan_as_zero`, `booleans_as_numbers`, `vector_tolerance` as `absolute` or

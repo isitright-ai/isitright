@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_serializer,
+    model_validator,
+)
 
 SQL_EVIDENCE_VERSION = "0.9"
 """Recorded in ``extensions.sql.evidence_version`` of every SQL case report, and the version of
@@ -50,6 +58,43 @@ class NumericPolicy(StrEnum):
     BY_VALUE = "by_value"
     """Integers, decimals and floats are compared as numbers, floats under the float tolerance:
     1, 1.0 and 1.00 are equal. Booleans and text stay distinct from numbers."""
+
+
+_NON_FINITE = {"NaN": float("nan"), "Infinity": float("inf"), "-Infinity": float("-inf")}
+
+
+def non_finite_name(value: float) -> str | None:
+    """``NaN``, ``Infinity`` or ``-Infinity``; None for a finite number."""
+    if math.isfinite(value):
+        return None
+    if math.isnan(value):
+        return "NaN"
+    return "Infinity" if value > 0 else "-Infinity"
+
+
+def portable(value: Any) -> Any:
+    """A state or nested value as standard JSON can hold it. A float that JSON has no number for
+    is ``{"$float": name}`` (as bytes are ``{"$bytes": ...}``): written as a number it would come
+    back as NULL."""
+    if isinstance(value, float):
+        name = non_finite_name(value)
+        return value if name is None else {"$float": name}
+    if isinstance(value, list | tuple):
+        return [portable(item) for item in value]
+    if isinstance(value, dict):
+        return {key: portable(item) for key, item in value.items()}
+    return value
+
+
+def from_portable(value: Any) -> Any:
+    """The reverse of ``portable``."""
+    if isinstance(value, list):
+        return [from_portable(item) for item in value]
+    if isinstance(value, dict):
+        if set(value) == {"$float"} and value["$float"] in _NON_FINITE:
+            return _NON_FINITE[value["$float"]]
+        return {key: from_portable(item) for key, item in value.items()}
+    return value
 
 
 class VectorTolerance(StrEnum):
@@ -292,6 +337,27 @@ class CanonicalValue(ContractModel):
     kind: CanonicalValueKind
     value: JsonValue
     engine_type: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_non_finite(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        kind, value = data.get("kind"), data.get("value")
+        if kind == CanonicalValueKind.FLOAT and isinstance(value, str) and value in _NON_FINITE:
+            return {**data, "value": _NON_FINITE[value]}
+        if kind == CanonicalValueKind.JSON:
+            return {**data, "value": from_portable(value)}
+        return data
+
+    @field_serializer("value", when_used="json")
+    def write_non_finite(self, value: Any) -> Any:
+        """In memory a non-finite float stays a float. In JSON it is its name (``"NaN"``,
+        ``"Infinity"``, ``"-Infinity"``), which is neither a number that becomes NULL nor SQL
+        NULL; inside a nested value it is tagged (``portable``)."""
+        if self.kind is CanonicalValueKind.FLOAT and isinstance(value, float):
+            return non_finite_name(value) or value
+        return portable(value)
 
     @model_validator(mode="after")
     def value_matches_kind(self) -> Self:

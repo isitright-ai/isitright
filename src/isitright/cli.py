@@ -216,6 +216,7 @@ def _config(
     nested_scope: str = "path",
     numeric_policy: NumericPolicy = NumericPolicy.STRICT,
     preset: str | None = None,
+    nan_as_zero: bool = False,
 ) -> CheckConfig:
     config = CheckConfig(
         seed=seed,
@@ -229,6 +230,7 @@ def _config(
         float_relative_tolerance=float_rtol,
         float_absolute_tolerance=float_atol,
         null_as_zero=null_as_zero,
+        nan_as_zero=nan_as_zero,
         column_vectors=column_vectors,
         reference_columns=_columns(reference_columns),
         wall_time_seconds=wall_time,
@@ -252,6 +254,7 @@ _PRESET_OPTIONS = {
     "float_rtol": "float_relative_tolerance",
     "float_atol": "float_absolute_tolerance",
     "null_as_zero": "null_as_zero",
+    "nan_as_zero": "nan_as_zero",
     "column_vectors": "column_vectors",
 }
 
@@ -349,6 +352,9 @@ def check_command(
     ] = None,
     null_as_zero: Annotated[
         bool, typer.Option(help="Count NULL as 0 when comparing (a benchmark rule).")
+    ] = False,
+    nan_as_zero: Annotated[
+        bool, typer.Option(help="Count a numeric NaN as 0 when comparing (a benchmark rule).")
     ] = False,
     numeric_policy: Annotated[
         NumericPolicy,
@@ -505,6 +511,7 @@ def check_command(
                 nested_scope.value,
                 numeric_policy,
                 preset,
+                nan_as_zero,
             ),
             _progress=lambda event: progress.update("Candidate states", event),
             **source,
@@ -582,6 +589,9 @@ def suite_command(
     ] = None,
     null_as_zero: Annotated[
         bool, typer.Option(help="Count NULL as 0 when comparing (a benchmark rule).")
+    ] = False,
+    nan_as_zero: Annotated[
+        bool, typer.Option(help="Count a numeric NaN as 0 when comparing (a benchmark rule).")
     ] = False,
     numeric_policy: Annotated[
         NumericPolicy,
@@ -736,6 +746,7 @@ def suite_command(
                 nested_scope.value,
                 numeric_policy,
                 preset,
+                nan_as_zero,
             ),
             _progress=progress.update if not quiet else None,
             **source,
