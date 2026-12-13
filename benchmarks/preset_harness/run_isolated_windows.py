@@ -248,27 +248,22 @@ def main() -> int:
                         "-r", str(harness / "requirements.txt")], check=True)
         subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "-q",
                         str(source)], check=True)
-        # A Microsoft Store Python records its per-user alias as ``home``; the container cannot
-        # follow that alias. Once everything is installed, point the venv at the real installation, which it can read.
+        # A Microsoft Store Python's venv launcher cannot start the real interpreter from inside
+        # the container, so the container runs the real interpreter itself with the venv's
+        # packages on its path (the same packages, from the same fresh environment).
         base = subprocess.run(
             [args.python, "-c", "import sys; print(sys.base_prefix)"],
             capture_output=True, text=True, check=True,
         ).stdout.strip()
-        cfg = venv / "pyvenv.cfg"
-        lines = []
-        for line in cfg.read_text("utf-8").splitlines():
-            if line.startswith("home ="):
-                line = f"home = {base}"
-            elif line.startswith("executable ="):
-                line = f"executable = {base}\\python.exe"
-            lines.append(line)
-        cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        interpreter = Path(base) / "python.exe"
+        site = venv / "Lib" / "site-packages"
         # 4. the evaluator code runs only in the container, with nothing but what it needs
         temp = root / "tmp"
         temp.mkdir()
         env = {
             "SystemRoot": os.environ["SystemRoot"],
-            "PATH": f"{venv / 'Scripts'};{os.environ['SystemRoot']}\\System32",
+            "PATH": f"{base};{os.environ['SystemRoot']}\\System32",
+            "PYTHONPATH": str(site),
             # the container's startup needs these set; all of them point into the temporary folder
             "TEMP": str(temp),
             "TMP": str(temp),
@@ -280,7 +275,7 @@ def main() -> int:
         out = root / "results"
         out.mkdir()
         command = [
-            str(python), str(harness / "run_harness.py"),
+            str(interpreter), str(harness / "run_harness.py"),
             "--source-commit", commit,
             "--source-tree-changes", "",
             "--out", str(out),
