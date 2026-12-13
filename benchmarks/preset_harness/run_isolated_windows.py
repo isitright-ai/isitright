@@ -153,7 +153,8 @@ def run_in_container(
     ):
         raise OSError("UpdateProcThreadAttribute failed")
     block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
-    environment = ctypes.create_unicode_buffer(block, len(block))
+    data = block.encode("utf-16-le")
+    environment = ctypes.create_string_buffer(data, len(data) + 2)  # a double NUL ends the block
     # the container may write only to files it was given: open the two output files here
     handles = []
     for path in (stdout, stderr):
