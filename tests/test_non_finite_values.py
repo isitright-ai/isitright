@@ -19,6 +19,7 @@ from isitright.core.evidence import AuditReport, CaseReport, DivergenceStatus
 from isitright.core.world import State, diff_states
 from isitright.packs.sql.audit import _portable_diff, _stability_policy
 from isitright.packs.sql.comparison import compare_results
+from isitright.packs.sql.duckdb_exec import _may_compute_non_finite
 from isitright.packs.sql.hosts import SqliteHost
 from isitright.packs.sql.mapping import decode
 from isitright.packs.sql.models import (
@@ -644,6 +645,23 @@ def test_text_that_stays_text_is_not_affected(dialect: str) -> None:
         config=CheckConfig(max_attempts=5, minimization_max_attempts=0),
     )
     assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, report.errors
+
+
+@pytest.mark.parametrize(
+    ("sql", "refused"),
+    [
+        # a column may hold '1e400', which no literal in the query shows
+        ("SELECT CAST(s AS DOUBLE) FROM t", True),
+        ("SELECT TRY_CAST(s AS DOUBLE) FROM t", True),
+        ("SELECT CAST(v AS REAL) FROM t", True),
+        ("SELECT CAST([s] AS DOUBLE[]) FROM t", True),
+        ("SELECT s, v FROM t", False),
+        ("SELECT CAST(v AS BIGINT), CAST(v AS VARCHAR) FROM t", False),
+    ],
+)
+def test_converting_a_column_to_a_float_type_is_an_operation(sql: str, refused: bool) -> None:
+    for target in (None, "bigquery", "trino"):
+        assert _may_compute_non_finite(sql, target) is refused, target
 
 
 def test_a_refused_candidate_is_not_reported_as_a_candidate_error() -> None:
