@@ -1,0 +1,7 @@
+{
+  "isitright_commit": "3864fca49b7824eecf342ca781f63407c6b1022b",
+  "checkout_had_uncommitted_changes_when_started": false,
+  "isolation": "Windows AppContainer without network capability, folder ACL, clean environment, job object limits (not a virtual machine)",
+  "timeout_seconds": 900.0,
+  "memory_limit_mb": 2048
+}
