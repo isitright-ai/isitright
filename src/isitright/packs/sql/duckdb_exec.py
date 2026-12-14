@@ -159,13 +159,18 @@ def _cast_passes_values(cast_node: exp.Cast, target: str | None) -> bool:
     )
 
 
-def _is_overflowing_text(text: str) -> bool:
-    """A number too large to hold, written out: converted (also implicitly) it is an infinity."""
+def _is_unsafe_text(text: str, target: str | None) -> bool:
+    """A string that DuckDB may convert, without a ``CAST``, into a NaN or an infinity the emulated
+    database would not produce: a number beyond ``_SAFE_MAGNITUDE`` (an infinity in a 4-byte float
+    or a double), or a spelling of a non-finite value that database does not read. Text that stays
+    text is unaffected: this counts only when a non-finite number is returned."""
     try:
         number = float(text)
     except ValueError:
         return False
-    return math.isinf(number) and any(character.isdigit() for character in text)
+    if math.isfinite(number):
+        return abs(number) > _SAFE_MAGNITUDE
+    return not _spells_non_finite(text, target)
 
 
 def _may_compute_non_finite(sql: str, target: str | None) -> bool:
@@ -182,9 +187,9 @@ def _may_compute_non_finite(sql: str, target: str | None) -> bool:
             if not _cast_passes_values(node, target):
                 return True
         elif isinstance(node, exp.Literal):
-            # a number out of range is an infinity to DuckDB, written as a number or as text
+            # a number out of range is an infinity to DuckDB; text may be converted implicitly
             if (
-                _is_overflowing_text(node.this)
+                _is_unsafe_text(node.this, target)
                 if node.is_string
                 else not _is_small_number(node.this)
             ):

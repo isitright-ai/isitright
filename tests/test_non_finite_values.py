@@ -16,7 +16,8 @@ from typer.testing import CliRunner
 from isitright import CheckConfig, check
 from isitright.cli import app
 from isitright.core.evidence import AuditReport, CaseReport, DivergenceStatus
-from isitright.packs.sql.audit import _stability_policy
+from isitright.core.world import State, diff_states
+from isitright.packs.sql.audit import _portable_diff, _stability_policy
 from isitright.packs.sql.comparison import compare_results
 from isitright.packs.sql.hosts import SqliteHost
 from isitright.packs.sql.mapping import decode
@@ -477,8 +478,26 @@ def test_a_row_removed_by_minimization_keeps_its_value(tmp_path: Path) -> None:
     assert [atom["entity"]["v"] for atom in removed] == [{"$float": "Infinity"}]
 
 
+@pytest.mark.parametrize("column", ["$float", "$literal"])
+def test_a_changed_column_named_like_a_tag_keeps_its_name_and_values(column: str) -> None:
+    def state(value: Any) -> State:
+        return State({"t": ({"id": 1, column: value},)}, {"t": "id"}, {})
+
+    for before, after, written in (
+        ("a", "b", "b"),
+        (1.0, INF, {"$float": "Infinity"}),
+        ("a", {"$float": "NaN"}, {"$literal": {"$float": "NaN"}}),
+    ):
+        diff = json.loads(_strict_json(_portable_diff(diff_states(state(before), state(after)))))
+        (changed,) = diff["changed"]
+        assert set(changed["fields"]) == {column}
+        fields = changed["fields"][column]
+        assert (fields["before"], fields["after"]) == (before, written)
+        assert from_portable(fields["after"]) == after
+
+
 def test_a_persisted_report_with_a_nan_keeps_it_and_replays(tmp_path: Path) -> None:
-    """The DuckDB engine refuses a NaN as a whole cell and returns one inside an array."""
+    """A NaN the query was given, inside an array, on the DuckDB engine."""
     report = check(
         ddl="CREATE TABLE d.t (id INT64 NOT NULL, v FLOAT64)",
         dialect="bigquery",
@@ -569,7 +588,13 @@ def test_a_computed_infinity_inside_a_container_is_not_a_result(expression: str)
         ("bigquery", "1e400"),
         ("postgres", "CAST('1e400' AS DOUBLE PRECISION)"),
         ("trino", "CAST('1e400' AS DOUBLE)"),
-        ("bigquery", "COALESCE(CAST(NULL AS FLOAT64), '1e400')"),  # converted implicitly
+        # converted implicitly, without a CAST
+        ("bigquery", "COALESCE(CAST(NULL AS FLOAT64), '1e400')"),
+        ("postgres", "COALESCE(CAST(NULL AS REAL), '1e39')"),
+        ("postgres", "COALESCE(CAST(NULL AS DOUBLE PRECISION), '+infinity')"),
+        ("trino", "COALESCE(CAST(NULL AS DOUBLE), 'inf')"),
+        ("trino", "COALESCE(CAST(NULL AS DOUBLE), 'nan')"),
+        ("presto", "COALESCE(CAST(NULL AS DOUBLE), 'infinity')"),
         # DuckDB reads these words and the emulated database does not
         ("trino", "CAST('inf' AS DOUBLE)"),
         ("trino", "CAST('nan' AS DOUBLE)"),
@@ -577,7 +602,7 @@ def test_a_computed_infinity_inside_a_container_is_not_a_result(expression: str)
         ("postgres", "CAST('+infinity' AS DOUBLE PRECISION)"),
     ],
 )
-def test_a_conversion_the_database_does_not_make_is_not_a_result(
+def test_an_unverified_non_finite_conversion_is_not_accepted_as_evidence(
     dialect: str, expression: str
 ) -> None:
     _refused(_emulated(dialect, expression))
@@ -593,6 +618,7 @@ def test_a_conversion_the_database_does_not_make_is_not_a_result(
         ("bigquery", "STRUCT(CAST('nan' AS FLOAT64) AS a, [CAST('+inf' AS FLOAT64)] AS b)"),
         ("postgres", "CAST('Infinity' AS DOUBLE PRECISION)"),
         ("postgres", "CAST('nan' AS DOUBLE PRECISION)"),
+        ("postgres", "COALESCE(CAST(NULL AS DOUBLE PRECISION), 'Infinity')"),
         ("trino", "CAST('Infinity' AS DOUBLE)"),
         ("trino", "CAST('NaN' AS DOUBLE)"),
         ("presto", "CAST('-Infinity' AS DOUBLE)"),
@@ -600,6 +626,23 @@ def test_a_conversion_the_database_does_not_make_is_not_a_result(
 )
 def test_a_non_finite_value_the_database_accepts_is_a_result(dialect: str, expression: str) -> None:
     report = _emulated(dialect, expression)
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, report.errors
+
+
+@pytest.mark.parametrize("dialect", ["bigquery", "trino", "presto"])
+def test_text_that_stays_text_is_not_affected(dialect: str) -> None:
+    ddl = (
+        "CREATE TABLE d.t (id INT64 NOT NULL)"
+        if dialect == "bigquery"
+        else ("CREATE TABLE d.t (id BIGINT NOT NULL)")
+    )
+    report = check(
+        ddl=ddl,
+        dialect=dialect,
+        reference_sql="SELECT 'nan' AS a, '1e39' AS b FROM t",
+        candidate_sql="SELECT 'nan' AS a, 'inf' AS b FROM t",
+        config=CheckConfig(max_attempts=5, minimization_max_attempts=0),
+    )
     assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, report.errors
 
 

@@ -78,7 +78,7 @@ columns. Its findings remain labeled emulated.
 
 SQLite stores a NaN as NULL and returns infinities. A PostgreSQL server returns both, and they are results like any other. DuckDB, where it emulates PostgreSQL, BigQuery, Trino or PrestoDB, returns an infinity or a NaN for some things those databases reject (a division by zero, a numeric overflow, an oversized number). There a non-finite number, on its own or inside an array, struct or map, is a result only when nothing in the query could have made it: the query reads, picks and safely converts values. Otherwise the case is `INCONCLUSIVE` ("non-finite numeric result is unsupported"). That says isitright cannot tell what the database would return, not that the query fails there, and it also happens where the database would have returned the value (for example `v / 0.0` under Trino).
 
-Safe conversions are those to a type without NaN or infinity, and those of a literal that is a number of ordinary size or one of these spellings:
+Safe conversions are those to a type without NaN or infinity, and those of a literal that is a number of ordinary size (magnitude at most 1e38) or one of these spellings. The same two tests apply to any string in the query, because DuckDB may convert it without a `CAST`: a string holding a larger number, or a spelling the emulated database does not read, refuses a non-finite result. A string that stays text changes nothing.
 
 | Emulated | Spellings of NaN and infinity taken from a `CAST` | Basis (read 2026-12-14) |
 | --- | --- | --- |
