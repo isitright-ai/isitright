@@ -167,8 +167,8 @@ manner of that benchmark's evaluator. A preset adopts that evaluator's idea of e
 can itself be wrong; without one, the rules on this page apply. Spider's preset sorts unordered
 column vectors by the text of each value, applies a relative tolerance to them, and counts NaN as 0
 and booleans as numbers; BIRD's matches two empty results of different widths. The presets are not
-shown to conform: the pinned evaluators were run once on 37 synthetic cases, the presets were then
-aligned with what was observed (two differences are kept), and they have not been run again. A
+shown to conform: on 37 synthetic cases run against the pinned evaluators they agree on 35, and
+the other two differences are kept; that says nothing about other inputs. A
 preset sets the column, ordering, numeric, float, NULL and vector options, so combining it with one
 of those options is an error. Set semantics (`rows_as_set`, used by
 `bird`) needs an unordered comparison of whole rows: it is refused with ordering, contained

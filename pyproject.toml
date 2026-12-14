@@ -86,6 +86,7 @@ include = [
   # the inputs, harness and recorded run a test reads; not the third-party evaluator code
   "/benchmarks/preset_harness/cases.json",
   "/benchmarks/preset_harness/results",
+  "/benchmarks/preset_harness/results-3864fca49b78",
   "/benchmarks/preset_harness/run_harness.py",
   "/docs",
   "/examples",

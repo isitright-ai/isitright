@@ -14,8 +14,9 @@ evaluators answered and what the presets answer now. Two differences are intenti
 evaluator reads results back from CSV, where pandas takes the text ``NA`` for a missing value and
 the text ``true`` for a boolean; isitright keeps both as text. Those are the known differences on
 the 37 cases, not necessarily the only ones: pandas' type inference over whole columns, and across
-columns when the table is transposed, is only approximated. The presets as they are now have not
-been run against the evaluators.
+columns when the table is transposed, is only approximated. A second run on 2026-12-13, of the
+presets as they are now (commit ``3864fca``, ``results-3864fca49b78/``), agreed on the other 35
+cases.
 
 Basis (fetched 2026-12-11):
 

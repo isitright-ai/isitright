@@ -56,6 +56,20 @@ def test_a_preset_differs_from_its_evaluator_only_where_intended(name: str) -> N
     assert differs == ("intentional_difference" in entry) == (name in INTENTIONAL)
 
 
+def test_the_second_run_saw_the_answers_the_fixture_holds() -> None:
+    """The presets as they are now, against the evaluators: the second recorded run."""
+    second = json.loads((ROOT / TABLE["second_observation"]["run"]).read_text("utf-8"))
+    assert second["dry_run"] is False and second["counts"]["evaluator_errors"] == 0
+    assert second["environment"]["isitright_commit"] == (
+        TABLE["second_observation"]["isitright_commit"]
+    )
+    assert {c["id"]: (c["observed"], c["isitright"]) for c in second["cases"]} == {
+        name: (entry["observed"], entry["isitright"]) for name, entry in RECORD.items()
+    }
+    for name in ("cases.json", "bird_compare.py", "spider2_compare.py"):
+        assert second["environment"]["file_sha256"][name] == RUN["environment"]["file_sha256"][name]
+
+
 def test_the_recorded_answers_are_those_of_the_run() -> None:
     assert set(RECORD) == set(CASES)
     assert {c["id"]: c["observed"] for c in RUN["cases"]} == {

@@ -2,7 +2,7 @@
 
 The presets `--preset bird` and `--preset spider2` are benchmark-inspired. Reading the evaluators' source is not evidence that isitright agrees with them. This directory holds a harness that runs the pinned evaluators' own comparison functions on small synthetic cases and puts their answers next to isitright's.
 
-**Evaluator conformance has not been established.** The harness was run once, on 2026-12-13, at isitright commit `1d8ab9c` (`results/`, kept as recorded). The presets of that commit differed from the evaluators on seven of the 37 cases; the presets have since been changed to follow five of them and have not been run against the evaluators again. `tests/preset_conformance_cases.json` records the observed answers beside what the presets answer now, and names the two differences that are kept. Every further execution of the evaluator code needs the repository owner's authorization.
+**Evaluator conformance has not been established.** The harness was run twice, on 2026-12-13. At isitright commit `1d8ab9c` (`results/`) the presets differed from the evaluators on seven of the 37 cases. At `3864fca` (`results-3864fca49b78/`), after five of those were followed, they differed on two, which are kept; the evaluators answered the same both times. `tests/preset_conformance_cases.json` records the answers and names the two differences. Agreement on these synthetic cases says nothing about other inputs. Every further execution of the evaluator code needs the repository owner's authorization.
 
 Nothing here is used by isitright or by its test suite (`pytest` collects `tests/` only; `ruff` is told to ignore this directory by its own `ruff.toml`).
 
@@ -17,7 +17,7 @@ Nothing here is used by isitright or by its test suite (`pytest` collects `tests
 | `run_harness.py` | runs a case through the extracted evaluator, through isitright, and records both beside the reading made from the source |
 | `requirements.txt` | the pinned dependencies of the Spider evaluator |
 | `requirements.lock` | those, isitright's dependencies and its build backend, with their hashes |
-| `results/` | the run of 2026-12-13; never overwritten |
+| `results/`, `results-3864fca49b78/` | the two recorded runs; never overwritten |
 
 ## Provenance
 
