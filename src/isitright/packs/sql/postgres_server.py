@@ -48,7 +48,17 @@ def _constraint_error(error: Exception, engine: Literal["postgres", "duckdb"]) -
     }
 
 
-def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> QueryResult:
+_NON_FINITE_REFUSED = (
+    "non-finite numeric result is unsupported: an operation of this query returned it where the "
+    "emulated database may raise an error"
+)
+
+
+def _result(
+    cursor: Any, limit: int, *, dialect: Dialect | None = None, refuse_non_finite: bool = False
+) -> QueryResult:
+    """The rows as canonical values. ``refuse_non_finite``: a NaN or infinity here may stand for
+    an error of the database being emulated, so it is not a result."""
     rows = cursor.fetchmany(limit + 1)
     if len(rows) > limit:
         raise RuntimeError(f"query exceeded {limit} result rows")
@@ -62,8 +72,8 @@ def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> Query
         if isinstance(value, bool):
             return CanonicalValue(kind=CanonicalValueKind.BOOLEAN, value=value)
         if isinstance(value, Decimal):
-            if not value.is_finite():
-                raise RuntimeError("non-finite numeric result is unsupported")
+            if refuse_non_finite and not value.is_finite():
+                raise RuntimeError(_NON_FINITE_REFUSED)
             return CanonicalValue(kind=CanonicalValueKind.DECIMAL, value=str(value))
         if isinstance(value, datetime):
             return CanonicalValue(kind=CanonicalValueKind.DATETIME, value=value.isoformat())
@@ -75,8 +85,8 @@ def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> Query
             return CanonicalValue(
                 kind=CanonicalValueKind.ENGINE_SPECIFIC, value=str(value), engine_type="UUID"
             )
-        if isinstance(value, float) and not math.isfinite(value):
-            raise RuntimeError("non-finite numeric result is unsupported")
+        if refuse_non_finite and isinstance(value, float) and not math.isfinite(value):
+            raise RuntimeError(_NON_FINITE_REFUSED)
         if value is not None and not isinstance(value, (bool, int, float, str)):
             raise RuntimeError(f"unsupported result type: {type(value).__name__}")
         return canonicalize_sqlite_value(value)

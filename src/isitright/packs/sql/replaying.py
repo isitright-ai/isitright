@@ -35,6 +35,7 @@ from isitright.packs.sql.models import (
     SQL_EVIDENCE_VERSION,
     ComparisonPolicy,
     QueryResult,
+    from_portable,
 )
 from isitright.packs.sql.ordering import without_cut
 from isitright.packs.sql.postgres_ddl import (
@@ -179,7 +180,8 @@ def _state(model: SqlModel, rows: dict[str, list[dict[str, Any]]]) -> DatabaseSt
         columns = model.columns(table.name)
         by_name = {c.name: c for c in table.columns}
         data = tuple(
-            tuple(decode(row.get(c), by_name[c]) for c in columns)
+            # the one place a recorded row is read: the tags it was written with end here
+            tuple(decode(from_portable(row.get(c)), by_name[c]) for c in columns)
             for row in rows.get(table.name, [])
         )
         tables.append(TableState(table.name, columns, data))

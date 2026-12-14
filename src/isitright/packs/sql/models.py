@@ -11,6 +11,7 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    ValidationInfo,
     field_serializer,
     model_validator,
 )
@@ -72,29 +73,44 @@ def non_finite_name(value: float) -> str | None:
     return "Infinity" if value > 0 else "-Infinity"
 
 
+_TAGS = ("$float", "$literal")
+
+
 def portable(value: Any) -> Any:
-    """A state or nested value as standard JSON can hold it. A float that JSON has no number for
-    is ``{"$float": name}`` (as bytes are ``{"$bytes": ...}``): written as a number it would come
-    back as NULL."""
+    """A state or nested value as standard JSON can hold it, reversibly (``from_portable``).
+
+    A float that JSON has no number for is ``{"$float": name}``: written as a number it would come
+    back as NULL. A mapping that itself looks like a tag (one key, ``$float`` or ``$literal``) is
+    wrapped, ``{"$literal": {...}}``, so data is never read back as something it was not."""
     if isinstance(value, float):
         name = non_finite_name(value)
         return value if name is None else {"$float": name}
     if isinstance(value, list | tuple):
         return [portable(item) for item in value]
     if isinstance(value, dict):
-        return {key: portable(item) for key, item in value.items()}
+        written = {key: portable(item) for key, item in value.items()}
+        return {"$literal": written} if len(value) == 1 and next(iter(value)) in _TAGS else written
     return value
 
 
 def from_portable(value: Any) -> Any:
-    """The reverse of ``portable``."""
+    """The reverse of ``portable``, for data that was written by it and nothing else: it is applied
+    where a report or artifact is read, never to what an engine returned."""
     if isinstance(value, list):
         return [from_portable(item) for item in value]
-    if isinstance(value, dict):
-        if set(value) == {"$float"} and value["$float"] in _NON_FINITE:
-            return _NON_FINITE[value["$float"]]
-        return {key: from_portable(item) for key, item in value.items()}
-    return value
+    if not isinstance(value, dict):
+        return value
+    if len(value) == 1:
+        ((tag, inner),) = value.items()
+        if tag == "$literal" and isinstance(inner, dict):
+            return {key: from_portable(item) for key, item in inner.items()}
+        if tag == "$float" and isinstance(inner, str) and inner in _NON_FINITE:
+            return _NON_FINITE[inner]
+    return {key: from_portable(item) for key, item in value.items()}
+
+
+SERIALIZED = {"serialized": True}
+"""The validation context that says a ``dict`` being read is the JSON form of a result."""
 
 
 class VectorTolerance(StrEnum):
@@ -340,13 +356,17 @@ class CanonicalValue(ContractModel):
 
     @model_validator(mode="before")
     @classmethod
-    def read_non_finite(cls, data: Any) -> Any:
+    def read_serialized(cls, data: Any, info: ValidationInfo) -> Any:
         if not isinstance(data, dict):
             return data
         kind, value = data.get("kind"), data.get("value")
+        # a float cell cannot hold text, so a name there can only be a written non-finite float
         if kind == CanonicalValueKind.FLOAT and isinstance(value, str) and value in _NON_FINITE:
             return {**data, "value": _NON_FINITE[value]}
-        if kind == CanonicalValueKind.JSON:
+        # a nested value can look like anything: tags are read only from serialized data
+        if kind == CanonicalValueKind.JSON and (
+            info.mode == "json" or (info.context or {}).get("serialized")
+        ):
             return {**data, "value": from_portable(value)}
         return data
 

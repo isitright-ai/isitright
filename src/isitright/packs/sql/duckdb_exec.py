@@ -6,7 +6,8 @@ import importlib
 import threading
 
 import sqlglot
-from sqlglot.errors import ErrorLevel
+from sqlglot import exp
+from sqlglot.errors import ErrorLevel, SqlglotError
 
 from isitright.packs.sql.dialect_fidelity import catalog_of, translate_for_duckdb
 from isitright.packs.sql.dialects import Dialect
@@ -59,6 +60,51 @@ def _data_errors() -> tuple[type[Exception], ...]:
             duckdb.InvalidInputException,
         )
     return _DATA_ERRORS
+
+
+# what only picks, converts, collects or counts values: it cannot make a NaN or an infinity
+_PASSES_VALUES: tuple[type[exp.Expression], ...] = (
+    exp.Abs,
+    exp.Array,
+    exp.ArrayAgg,
+    exp.Case,
+    exp.Cast,
+    exp.Coalesce,
+    exp.Connector,
+    exp.Count,
+    exp.Greatest,
+    exp.If,
+    exp.Least,
+    exp.Max,
+    exp.Min,
+    exp.Nullif,
+    exp.Struct,
+    exp.TryCast,
+)
+_ARITHMETIC: tuple[type[exp.Expression], ...] = (
+    exp.Add,
+    exp.Div,
+    exp.IntDiv,
+    exp.Mod,
+    exp.Mul,
+    exp.Sub,
+)
+
+
+def _may_compute_non_finite(sql: str) -> bool:
+    """Whether an operation of the query could be what returns a NaN or an infinity. DuckDB returns
+    one for operations the emulated database rejects (a division by zero, an overflow), so then it
+    is not taken as a result. A query that only reads, converts and picks values returns the
+    non-finite values it was given. Anything unknown counts as an operation."""
+    try:
+        tree = sqlglot.parse_one(sql, read="duckdb")
+    except SqlglotError:
+        return True
+    return any(
+        isinstance(node, _ARITHMETIC)
+        or (isinstance(node, exp.Func) and not isinstance(node, _PASSES_VALUES))
+        for node in tree.walk()
+    )
 
 
 def _execute_duckdb(
@@ -120,7 +166,11 @@ def _execute_duckdb(
                 if warehouse is None:
                     text = translate_for_duckdb(query, catalog).sql
                     try:
-                        return _result(connection.execute(text), max_rows)
+                        return _result(
+                            connection.execute(text),
+                            max_rows,
+                            refuse_non_finite=_may_compute_non_finite(text),
+                        )
                     except _data_errors() as error:  # emulated PostgreSQL: the same rule
                         if tolerate:
                             return error_result(f"{type(error).__name__}: {error}")
@@ -130,6 +180,7 @@ def _execute_duckdb(
                         connection.execute(query),
                         max_rows,
                         dialect=warehouse if result_rules else None,
+                        refuse_non_finite=_may_compute_non_finite(query),
                     )
                 except QueryDataError as error:
                     if tolerate:

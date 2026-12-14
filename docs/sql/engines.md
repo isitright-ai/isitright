@@ -74,6 +74,17 @@ PostgreSQL), and floating-point division by zero is reported inconclusive.
 DuckDB may reject or behave differently on some supported PostgreSQL features, such as identity
 columns. Its findings remain labeled emulated.
 
+### NaN and infinity
+
+SQLite stores a NaN as NULL and returns infinities. A PostgreSQL server returns both, and they are
+results like any other. DuckDB, where it emulates PostgreSQL, BigQuery, Trino or PrestoDB, returns
+an infinity or a NaN for some operations those databases reject (a division by zero, a numeric
+overflow). There a non-finite number is a result only when no operation of the query could have
+made it: the query reads, casts, selects or collects values. With arithmetic or any other function
+in the query the case is `INCONCLUSIVE` ("non-finite numeric result is unsupported"), also where
+the emulated database would have returned the value. This applies to whole result cells; elements
+inside an array or struct are recorded as DuckDB returned them.
+
 ## Large databases
 
 The whole database is the base world, read into memory once, so a database with many rows makes each

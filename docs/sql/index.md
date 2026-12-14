@@ -57,6 +57,9 @@ sorts, and `--ordering ordered` when it does even though the reference does not 
 
 **Ties under `ORDER BY`.** With an ordered comparison, the reference's sort keys split its rows
 into groups of equal keys. The groups are read from the reference as the engine returned it, so
+A NaN or an infinity that both queries return in the same place is no disagreement (results are
+compared, not the SQL expression `NaN = NaN`).
+
 `--null-as-zero`, `--nan-as-zero` or `--numeric-policy by_value` change how the output is compared, never which
 sort keys tie (NULL and 0 are different keys). A key is resolved to a result column only when it is certainly that
 column: a column number, an unambiguous output alias, or an expression that is, structurally, one

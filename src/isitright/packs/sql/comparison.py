@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import json
 import math
 import re
 from bisect import bisect_left, bisect_right
@@ -25,8 +24,6 @@ from isitright.packs.sql.models import (
     QueryResult,
     VectorSort,
     VectorTolerance,
-    non_finite_name,
-    portable,
 )
 from isitright.packs.sql.results import is_error_result
 
@@ -592,7 +589,11 @@ def _by_value_cell(cell: CanonicalValue, *, as_float: bool) -> CanonicalValue:
     except (ValueError, OverflowError, InvalidOperation):
         return cell
     if not number.is_finite():
-        return cell  # NaN and infinity keep their own kind
+        # no decimal form is kept for these: a decimal and a float one are the same number
+        return CanonicalValue(
+            kind=CanonicalValueKind.FLOAT,
+            value=float("nan") if number.is_nan() else float(number),
+        )
     return CanonicalValue(kind=CanonicalValueKind.DECIMAL, value=format(number, "f"))
 
 
@@ -630,8 +631,8 @@ _NEVER_EQUAL = object()
 
 def _exact_key(value: CanonicalValue, side: str, serial: int) -> object:
     """A hashable key that is equal for two cells exactly when `_values_equal` says so, for a cell
-    that is not compared with a tolerance. A cell that equals nothing (NaN, a non-finite decimal)
-    gets a key no other cell has."""
+    that is not compared with a tolerance. A NaN has the key of every other NaN of its kind. A
+    decimal that cannot be read equals nothing and gets a key no other cell has."""
     kind = value.kind
     raw = value.value
     if kind is CanonicalValueKind.DECIMAL:
@@ -639,13 +640,13 @@ def _exact_key(value: CanonicalValue, side: str, serial: int) -> object:
             number = Decimal(cast(str, raw))
         except InvalidOperation:
             return (kind, _NEVER_EQUAL, side, serial)
-        if not number.is_finite():
-            return (kind, _NEVER_EQUAL, side, serial)
+        if number.is_nan():
+            return (kind, "NaN")
         return (kind, number)  # equal decimals hash alike (1.0 and 1.00)
     if kind is CanonicalValueKind.FLOAT:
         as_float = float(cast(float, raw))
         if math.isnan(as_float):
-            return (kind, _NEVER_EQUAL, side, serial)
+            return (kind, "NaN")
         return (kind, as_float)
     return (kind, _nested_key(raw))
 
@@ -653,7 +654,9 @@ def _exact_key(value: CanonicalValue, side: str, serial: int) -> object:
 def _nested_key(value: object) -> object:
     """A hashable key for a JSON value that is equal exactly when Python's ``==`` is, which is what
     the ordered comparison uses for these kinds: [1] and [1.0], {"n": 2} and {"n": 2.0}, and [True]
-    and [1] are equal, and the key order of an object does not matter."""
+    and [1] are equal, and the key order of an object does not matter. One NaN equals another."""
+    if isinstance(value, float) and math.isnan(value):
+        return ("nan",)
     if isinstance(value, list):
         return ("list", tuple(_nested_key(item) for item in value))
     if isinstance(value, dict):
@@ -674,7 +677,11 @@ def _group_rows(
         floats: list[float] = []
         for cell in row:
             serial += 1
-            if tolerant and cell.kind is CanonicalValueKind.FLOAT:
+            if (
+                tolerant
+                and cell.kind is CanonicalValueKind.FLOAT
+                and not math.isnan(float(cast(float, cell.value)))
+            ):
                 key.append((cell.kind, "within tolerance"))
                 floats.append(float(cast(float, cell.value)))
             else:
@@ -730,7 +737,8 @@ def _floats_match(
     if sum(supply) != sum(demand):
         return False
 
-    # candidate classes that can match something, ordered by their first float
+    # candidate classes that can match something, ordered by their first float (rows reach this
+    # without NaN: it is grouped as an exact value; a NaN tuple given here matches nothing)
     order = sorted(
         (j for j, key in enumerate(candidate_keys) if not any(math.isnan(x) for x in key)),
         key=lambda j: candidate_keys[j][0] if candidate_keys[j] else 0.0,
@@ -919,13 +927,20 @@ def _values_equal(
         try:
             left = Decimal(cast(str, reference.value))
             right = Decimal(cast(str, candidate.value))
-            return left.is_finite() and right.is_finite() and left == right
         except InvalidOperation:
             return False
+        if left.is_nan() or right.is_nan():
+            return left.is_nan() and right.is_nan()
+        return left == right
+    if reference.kind is CanonicalValueKind.JSON:
+        return _nested_key(reference.value) == _nested_key(candidate.value)
     if reference.kind is not CanonicalValueKind.FLOAT:
         return reference.value == candidate.value
     reference_float = cast(float, reference.value)
     candidate_float = cast(float, candidate.value)
+    # two observed NaNs are the same observation (this is not the SQL expression NaN = NaN)
+    if math.isnan(reference_float) or math.isnan(candidate_float):
+        return math.isnan(reference_float) and math.isnan(candidate_float)
     if policy.float_mode is FloatComparisonMode.EXACT:
         return reference_float == candidate_float
     return math.isclose(
@@ -972,44 +987,14 @@ def _number(value: CanonicalValue) -> float | None:
 def _sort_key(value: CanonicalValue) -> tuple[int, float, str]:
     number = _number(value)
     if number is not None:
-        return (0, number, "")
+        # a NaN is unordered: give it its own place so that both columns sort alike
+        return (3, 0.0, "") if math.isnan(number) else (0, number, "")
     return (2 if value.kind is CanonicalValueKind.NULL else 1, 0.0, str(value.value))
 
 
 def _columns_of(result: QueryResult) -> list[list[CanonicalValue]]:
     width = len(result.columns)
     return [[row[i] for row in result.rows] for i in range(width)]
-
-
-def as_observed(result: QueryResult) -> QueryResult:
-    """The result for asking whether two runs returned the same thing, not whether two queries
-    agree: a NaN or an infinity equals the same one and nothing else (not NULL, not 0, not a
-    number within a tolerance). Ordinary comparison never equates NaN with NaN."""
-    return _map_cells(result, _observed_cell)
-
-
-def _observed_cell(cell: CanonicalValue) -> CanonicalValue:
-    name: str | None = None
-    if cell.kind is CanonicalValueKind.FLOAT:
-        name = non_finite_name(float(cast(float, cell.value)))
-    elif cell.kind is CanonicalValueKind.DECIMAL:
-        try:
-            number = Decimal(cast(str, cell.value))
-        except InvalidOperation:
-            return cell
-        name = None if number.is_finite() else str(number)
-    elif cell.kind is CanonicalValueKind.JSON:
-        tagged = json.dumps(portable(cell.value), sort_keys=True)
-        return CanonicalValue(
-            kind=CanonicalValueKind.ENGINE_SPECIFIC, value=tagged, engine_type="NESTED"
-        )
-    if name is None:
-        return cell
-    return CanonicalValue(
-        kind=CanonicalValueKind.ENGINE_SPECIFIC,
-        value=f"{cell.kind}:{name}",
-        engine_type="NON_FINITE",
-    )
 
 
 def _map_cells(
@@ -1032,7 +1017,12 @@ def _is_nan(cell: CanonicalValue) -> bool:
 
 
 def _zero_nan(cell: CanonicalValue) -> CanonicalValue:
-    return CanonicalValue(kind=CanonicalValueKind.INTEGER, value=0) if _is_nan(cell) else cell
+    """A NaN as the zero of its own kind: under the strict numeric policy a float NaN then equals
+    the float 0.0, as the kinds of the column require."""
+    if not _is_nan(cell):
+        return cell
+    value: float | str = 0.0 if cell.kind is CanonicalValueKind.FLOAT else "0"
+    return CanonicalValue(kind=cell.kind, value=value, engine_type=cell.engine_type)
 
 
 def _boolean_number(cell: CanonicalValue) -> CanonicalValue:
@@ -1097,6 +1087,8 @@ def _vector_values_equal(
         return True
     a, b = _number(left), _number(right)
     if a is not None and b is not None:
+        if math.isnan(a) or math.isnan(b):
+            return math.isnan(a) and math.isnan(b)
         relative = (
             policy.float_relative_tolerance
             if policy.vector_tolerance is VectorTolerance.ISCLOSE

@@ -220,10 +220,16 @@ the replayed program) and `verified_on` is `LIVE_AGENT` once the agent itself ra
 
 A float that JSON has no number for is written by name: a result cell is
 `{"kind": "float", "value": "NaN"}` (or `"Infinity"`, `"-Infinity"`), and inside a nested value
-or a row of a recorded state it is `{"$float": "NaN"}`. None of them is SQL NULL. A comparison
-rule such as `nan_as_zero` changes what is compared, never what is recorded. To ask whether the
-reference returned the same thing twice, a NaN or an infinity equals the same one; to ask
-whether two queries agree, NaN does not equal NaN.
+or a row of a recorded state it is `{"$float": "NaN"}`. None of them is SQL NULL. Data that looks
+like one of these tags is wrapped as `{"$literal": {...}}`, so an object of the data is read back as
+itself; in a result, an object that looks like the bytes marker `{"$bytes": ...}` is wrapped the same
+way. A comparison rule such as `nan_as_zero` changes what is compared, never what is recorded.
+
+Two results are compared as observations, not with the SQL expression `NaN = NaN`: a NaN matches a
+NaN of the same numeric kind and an infinity matches the infinity of the same sign, in every
+comparison mode and inside nested values. Under `numeric_policy: strict` a float NaN and a decimal
+NaN are of different kinds; under `by_value` they match. A NaN differs from 0, from NULL and from
+every other value.
 
 `comparison_policy` records `columns`, `column_vectors`, `null_as_zero`, `reference_columns` and
 the tolerances, `numeric_policy` (`strict` or `by_value`), `rows_as_set`, the rules a benchmark

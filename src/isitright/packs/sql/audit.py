@@ -70,7 +70,6 @@ from isitright.packs.sql.analysis import (
 from isitright.packs.sql.comparison import (
     ComparisonError,
     CutTies,
-    as_observed,
     compare_results,
     cut_ties_of,
     difference_kind,
@@ -965,9 +964,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             try:
                 assert isinstance(reference_again, QueryResult)
                 if not compare_results(
-                    as_observed(left),
-                    as_observed(reference_again),
-                    policy=_stability_policy(policy),
+                    left, reference_again, policy=_stability_policy(policy)
                 ).matches:
                     raise ComparisonError(
                         "the reference returned different results on two runs over the same data"

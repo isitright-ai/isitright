@@ -1,6 +1,6 @@
 # Proposed fixture: pending owner review
-"""NaN and the infinities as evidence: written without loss, told apart from SQL NULL, stable when
-the reference returns them twice, and replayed. Ordinary comparison is not changed by any of it."""
+"""NaN and the infinities: written without loss, told apart from SQL NULL and from data that looks
+like the writing, equal to themselves when two results are compared, and replayed."""
 
 import json
 import math
@@ -16,20 +16,23 @@ from isitright import CheckConfig, check
 from isitright.cli import app
 from isitright.core.evidence import AuditReport, CaseReport, DivergenceStatus
 from isitright.packs.sql.audit import _stability_policy
-from isitright.packs.sql.comparison import as_observed, compare_results
+from isitright.packs.sql.comparison import compare_results
 from isitright.packs.sql.hosts import SqliteHost
 from isitright.packs.sql.mapping import decode
 from isitright.packs.sql.models import (
+    SERIALIZED,
     CanonicalValue,
     CanonicalValueKind,
     ComparisonPolicy,
     QueryResult,
     ResultColumn,
+    comparison_policy,
     from_portable,
     portable,
 )
 from isitright.packs.sql.replaying import export_eval_cases, replay_report, rerun_eval_case
 from isitright.packs.sql.reports import ReportFormat, write_case_report
+from isitright.packs.sql.results import nested_value
 from isitright.packs.sql.schema import ColumnSchema
 
 NAN, INF = float("nan"), float("inf")
@@ -103,53 +106,247 @@ def test_a_recorded_state_row_keeps_non_finite_values() -> None:
     row = {"v": NAN, "w": [INF], "x": None}
     written = json.loads(_strict_json(portable(row)))
     column = ColumnSchema(0, "v", "REAL", False, None, 0, 0)
-    assert math.isnan(decode(written["v"], column))  # type: ignore[arg-type]
-    assert decode(written["w"], column) == [INF]
+    assert math.isnan(decode(from_portable(written["v"]), column))  # type: ignore[arg-type]
+    assert decode(from_portable(written["w"]), column) == [INF]
     assert decode(written["x"], column) is None
+    # decode alone reads no tags: it is applied to engine values too
+    assert decode(written["v"], column) == {"$float": "NaN"}
     assert from_portable({"$float": "large"}) == {"$float": "large"}  # not a tag
 
 
-# --- stability is not equivalence ----------------------------------------------------------------
+# --- two observed results ------------------------------------------------------------------------
+
+DUCKDB_DDL = "CREATE TABLE d.t (id INT64 NOT NULL, v FLOAT64)"
 
 
+def _value(value: Any, kind: str = "float") -> CanonicalValue:
+    return CanonicalValue.model_validate({"kind": kind, "value": value})
+
+
+def _rows(*cells: CanonicalValue, width: int = 1) -> QueryResult:
+    rows = [list(cells[i : i + width]) for i in range(0, len(cells), width)]
+    return QueryResult(columns=[ResultColumn(name=f"c{i}") for i in range(width)], rows=rows)
+
+
+def _match(left: QueryResult, right: QueryResult, **policy: Any) -> bool:
+    built = comparison_policy(CheckConfig.model_validate(policy))
+    return compare_results(left, right, policy=built).matches
+
+
+MODES: dict[str, dict[str, Any]] = {
+    "ordered": {"ordering_policy": "ordered"},
+    "unordered": {"ordering_policy": "unordered"},
+    "unordered exact floats": {"ordering_policy": "unordered", "float_mode": "exact"},
+    "set": {"ordering_policy": "unordered", "rows_as_set": True},
+    "vectors": {"ordering_policy": "unordered", "column_vectors": True},
+    "ordered vectors": {"ordering_policy": "ordered", "column_vectors": True},
+    "text-sorted vectors": {
+        "ordering_policy": "unordered",
+        "column_vectors": True,
+        "vector_sort": "text",
+    },
+    "by value": {"ordering_policy": "unordered", "numeric_policy": "by_value"},
+}
+
+
+@pytest.mark.parametrize("mode", list(MODES))
+def test_matching_non_finite_values_match_in_every_comparison(mode: str) -> None:
+    values = [NAN, 1.0, INF, -INF, 2.0]
+    left = _result(*values)
+    ordered = MODES[mode]["ordering_policy"] == "ordered"
+    right = _result(*(values if ordered else reversed(values)))
+    assert _match(left, right, **MODES[mode])
+
+
+@pytest.mark.parametrize("mode", list(MODES))
 @pytest.mark.parametrize(
-    ("first", "second", "stable"),
-    [
+    ("reference", "candidate"),
+    [(NAN, 0.0), (NAN, None), (NAN, 42.0), (NAN, INF), (INF, -INF), (INF, 1e308), (-INF, 0.0)],
+)
+def test_a_non_finite_value_differs_from_everything_else(
+    mode: str, reference: float, candidate: float | None
+) -> None:
+    assert not _match(_result(reference), _result(candidate), **MODES[mode])
+
+
+@pytest.mark.parametrize("mode", list(MODES))
+def test_nan_as_zero_is_a_separate_rule(mode: str) -> None:
+    assert _match(_result(NAN), _result(NAN), **MODES[mode], nan_as_zero=True)
+    assert _match(_result(NAN), _result(0.0), **MODES[mode], nan_as_zero=True)
+    assert not _match(_result(NAN), _result(0.0), **MODES[mode])
+    assert not _match(_result(NAN), _result(None), **MODES[mode], nan_as_zero=True)
+
+
+@pytest.mark.parametrize("mode", ["unordered", "unordered exact floats", "vectors"])
+def test_the_number_of_nans_counts_in_a_multiset(mode: str) -> None:
+    assert not _match(_result(NAN, NAN, 1.0), _result(NAN, 1.0, 1.0), **MODES[mode])
+    assert _match(_result(NAN, 1.0, NAN), _result(1.0, NAN, NAN), **MODES[mode])
+
+
+def test_a_set_counts_nan_once() -> None:
+    assert _match(_result(NAN, NAN, 1.0), _result(NAN, 1.0), **MODES["set"])
+
+
+def test_nan_beside_a_tolerance_in_the_same_rows() -> None:
+    left = _rows(_value(NAN), _value(1.0), _value(2.0), _value(NAN), width=2)
+    right = _rows(_value(2.0 + 1e-12), _value(NAN), _value(NAN), _value(1.0 + 1e-12), width=2)
+    assert _match(left, right, ordering_policy="unordered")
+    assert not _match(left, right, ordering_policy="unordered", float_mode="exact")
+
+
+@pytest.mark.parametrize("name", ["NaN", "Infinity", "-Infinity"])
+def test_decimal_non_finite_values_compare_like_numbers(name: str) -> None:
+    decimal = _rows(_value(name, "decimal"))
+    other = _rows(_value("Infinity" if name != "Infinity" else "-Infinity", "decimal"))
+    same_float = _rows(_value(name))
+    for mode in ("ordered", "unordered", "set", "vectors", "by value"):
+        assert _match(decimal, decimal, **MODES[mode]), mode
+        assert not _match(decimal, other, **MODES[mode]), mode
+    # the numeric policy still decides whether a decimal equals a float
+    for mode in ("ordered", "unordered"):
+        assert not _match(decimal, same_float, **MODES[mode]), mode
+        assert _match(decimal, same_float, **MODES[mode], numeric_policy="by_value"), mode
+
+
+def test_nested_nan_matches_in_every_comparison_and_ordinary_nesting_is_unchanged() -> None:
+    nan = _rows(_value([NAN, {"a": NAN}], "json"))
+    again = _rows(_value([float("nan"), {"a": float("nan")}], "json"))
+    for mode in ("ordered", "unordered", "set"):
+        assert _match(nan, again, **MODES[mode]), mode
+        assert _match(_rows(_value([1], "json")), _rows(_value([1.0], "json")), **MODES[mode])
+        assert not _match(nan, _rows(_value([0.0, {"a": NAN}], "json")), **MODES[mode]), mode
+
+
+def test_two_runs_of_a_reference_are_compared_as_any_results() -> None:
+    policy = _stability_policy(ComparisonPolicy())
+    for first, second, stable in (
         (NAN, NAN, True),
         (NAN, None, False),
         (NAN, 0.0, False),
         (INF, INF, True),
         (INF, -INF, False),
-        (INF, 1e308, False),
+    ):
+        outcome = compare_results(_result(first), _result(second), policy=policy)
+        assert outcome.matches is stable, (first, second)
+
+
+# --- data that looks like the writing ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        {"$float": "NaN"},
+        {"$float": [1, 2]},
+        {"$float": {"$float": "NaN"}},
+        {"$literal": {"$float": "NaN"}},
+        {"$literal": 1},
+        {"$bytes": "AA=="},
+        [{"a": {"$float": "Infinity"}}],
+    ],
+    ids=lambda v: json.dumps(v),
+)
+def test_data_that_looks_like_a_tag_comes_back_as_it_was(literal: Any) -> None:
+    assert from_portable(json.loads(_strict_json(portable(literal)))) == literal
+    cell = CanonicalValue(kind=CanonicalValueKind.JSON, value=literal)
+    assert cell.value == literal  # building a value never decodes it
+    text = cell.model_dump_json()
+    assert CanonicalValue.model_validate_json(text).value == literal
+    loaded = CanonicalValue.model_validate(json.loads(text), context=SERIALIZED)
+    assert loaded.value == literal
+
+
+def test_a_real_nan_differs_from_a_literal_that_looks_like_it() -> None:
+    real = CanonicalValue(kind=CanonicalValueKind.JSON, value=[NAN])
+    literal = CanonicalValue(kind=CanonicalValueKind.JSON, value=[{"$float": "NaN"}])
+    assert real.model_dump_json() != literal.model_dump_json()
+    assert not _match(_rows(real), _rows(literal))
+    loaded = [CanonicalValue.model_validate_json(c.model_dump_json()) for c in (real, literal)]
+    assert math.isnan(loaded[0].value[0])  # type: ignore[index,arg-type]
+    assert loaded[1].value == [{"$float": "NaN"}]
+
+
+def test_an_engine_mapping_that_looks_like_bytes_is_not_bytes() -> None:
+    real = nested_value({"v": b"\x00"}, None)
+    literal = nested_value({"v": {"$bytes": "AA=="}}, None)
+    assert real.value == {"v": {"$bytes": "AA=="}}
+    assert literal.value == {"v": {"$literal": {"$bytes": "AA=="}}}
+    assert not _match(_rows(real), _rows(literal))
+
+
+def test_a_nested_column_keeps_a_mapping_that_looks_like_bytes() -> None:
+    marker = {"$bytes": "AA=="}
+    blob = ColumnSchema(0, "v", "BLOB", False, None, 0, 0)
+    document = ColumnSchema(0, "v", "JSONB", False, None, 0, 0)
+    assert decode(marker, blob) == b"\x00"
+    assert decode(marker, document) == marker
+
+
+# --- engines -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value", ["CAST('nan' AS FLOAT64)", "CAST('inf' AS FLOAT64)", "[CAST('nan' AS FLOAT64)]"]
+)
+def test_a_query_returning_a_non_finite_value_agrees_with_itself(value: str) -> None:
+    sql = f"SELECT {value} AS v FROM t"
+    report = check(
+        ddl=DUCKDB_DDL,
+        dialect="bigquery",
+        reference_sql=sql,
+        candidate_sql=sql,
+        config=CheckConfig(max_attempts=10, minimization_max_attempts=10),
+    )
+    assert report.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET, report.errors
+
+
+@pytest.mark.parametrize(
+    ("literal", "written"),
+    [("nan", "NaN"), ("inf", "Infinity"), ("-inf", "-Infinity")],
+)
+def test_a_scalar_duckdb_non_finite_value_is_recorded_and_replayed(
+    tmp_path: Path, literal: str, written: str
+) -> None:
+    report = check(
+        ddl=DUCKDB_DDL,
+        dialect="bigquery",
+        reference_sql=f"SELECT CAST('{literal}' AS FLOAT64) AS v FROM t",
+        candidate_sql="SELECT CAST(0 AS FLOAT64) AS v FROM t",
+        config=CheckConfig(max_attempts=10, minimization_max_attempts=10),
+    )
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, report.errors
+    loaded, _ = _round_trip(report, tmp_path / "out")
+    cell = loaded.findings[0].divergence["reference_result"]["rows"][0][0]
+    assert (cell["kind"], cell["value"]) == ("float", written)
+    _replays(loaded)
+
+
+@pytest.mark.parametrize(
+    ("expression", "dialect"),
+    [
+        ("v / 0.0", "postgres"),
+        ("(v + 1) * 1e308 * 10", "postgres"),
+        ("EXP(v + 1000)", "bigquery"),
+        ("SUM(v * 1e308)", "bigquery"),
     ],
 )
-def test_two_runs_of_a_reference_are_the_same_observation_or_not(
-    first: float, second: float | None, stable: bool
+def test_an_infinity_from_an_operation_the_database_rejects_is_not_a_result(
+    expression: str, dialect: str
 ) -> None:
-    policy = _stability_policy(ComparisonPolicy())
-    outcome = compare_results(
-        as_observed(_result(first)), as_observed(_result(second)), policy=policy
+    """DuckDB returns an infinity where PostgreSQL and BigQuery raise an error."""
+    postgres = dialect == "postgres"
+    ddl = "CREATE TABLE t (id INTEGER PRIMARY KEY, v DOUBLE PRECISION NOT NULL)"
+    report = check(
+        ddl=ddl if postgres else "CREATE TABLE d.t (id INT64 NOT NULL, v FLOAT64 NOT NULL)",
+        reference_sql=f"SELECT {expression} AS x FROM t",
+        candidate_sql="SELECT v AS x FROM t"
+        if "SUM" not in expression
+        else "SELECT SUM(v) AS x FROM t",
+        config=CheckConfig(max_attempts=5, minimization_max_attempts=0),
+        **({"engine": "duckdb"} if postgres else {"dialect": dialect}),  # type: ignore[arg-type]
     )
-    assert outcome.matches is stable
-
-
-def test_a_nested_non_finite_value_is_the_same_observation_twice() -> None:
-    def nested(number: float) -> QueryResult:
-        cell = CanonicalValue(kind=CanonicalValueKind.JSON, value=[number, 1.0])
-        return QueryResult(columns=[ResultColumn(name="x")], rows=[[cell]])
-
-    policy = _stability_policy(ComparisonPolicy())
-    assert compare_results(
-        as_observed(nested(NAN)), as_observed(nested(NAN)), policy=policy
-    ).matches
-    assert not compare_results(
-        as_observed(nested(NAN)), as_observed(nested(INF)), policy=policy
-    ).matches
-
-
-def test_ordinary_comparison_still_does_not_equate_nan_with_nan() -> None:
-    assert not compare_results(_result(NAN), _result(NAN), policy=ComparisonPolicy()).matches
-    assert compare_results(_result(INF), _result(INF), policy=ComparisonPolicy()).matches
+    assert report.divergence_status is DivergenceStatus.INCONCLUSIVE
+    assert "non-finite" in report.errors[0]["message"]
 
 
 def _database(path: Path, values: list[float]) -> Path:
