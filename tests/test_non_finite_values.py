@@ -2,6 +2,7 @@
 """NaN and the infinities: written without loss, told apart from SQL NULL and from data that looks
 like the writing, equal to themselves when two results are compared, and replayed."""
 
+import importlib.util
 import json
 import math
 import sqlite3
@@ -327,6 +328,7 @@ def test_a_scalar_duckdb_non_finite_value_is_recorded_and_replayed(
         ("v / 0.0", "postgres"),
         ("(v + 1) * 1e308 * 10", "postgres"),
         ("EXP(v + 1000)", "bigquery"),
+        ("EXP(1000)", "bigquery"),  # a function alone
         ("SUM(v * 1e308)", "bigquery"),
     ],
 )
@@ -472,6 +474,34 @@ def test_a_persisted_report_with_a_nan_keeps_it_and_replays(tmp_path: Path) -> N
     cell = loaded.findings[0].divergence["reference_result"]["rows"][0][0]
     assert cell["value"] == [{"$float": "NaN"}, 1.0]
     _replays(loaded)
+
+
+PG_DDL = "CREATE TABLE t (id INTEGER PRIMARY KEY, v DOUBLE PRECISION NOT NULL)"
+HAS_POSTGRES = all(
+    importlib.util.find_spec(name) is not None for name in ("embedded_postgres", "psycopg")
+)
+
+
+@pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
+def test_a_postgresql_server_returns_non_finite_values_as_results(tmp_path: Path) -> None:
+    """PostgreSQL raises its own errors, so a NaN or infinity it returns is a result."""
+    for value in ("NaN", "Infinity"):
+        sql = f"SELECT CAST('{value}' AS DOUBLE PRECISION) AS v FROM t"
+        same, different = (
+            check(
+                engine="postgres",
+                ddl=PG_DDL,
+                reference_sql=sql,
+                candidate_sql=candidate,
+                config=CheckConfig(max_attempts=5, minimization_max_attempts=5),
+            )
+            for candidate in (sql, "SELECT CAST(0 AS DOUBLE PRECISION) AS v FROM t")
+        )
+        assert same.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET, same.errors
+        assert different.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+        loaded, _ = _round_trip(different, tmp_path / value)
+        assert loaded.findings[0].divergence["reference_result"]["rows"][0][0]["value"] == value
+        _replays(loaded)
 
 
 # --- --nan-as-zero -------------------------------------------------------------------------------

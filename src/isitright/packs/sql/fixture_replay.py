@@ -53,10 +53,7 @@ def replay_fixture(report_path: str | Path, fixture_path: str | Path) -> dict[st
         candidate,
         QueryResult.model_validate(divergence["reference_result"], context=SERIALIZED),
         QueryResult.model_validate(divergence["candidate_result"], context=SERIALIZED),
-        # as written: a NaN read back is not the same object as the NaN observed now
-        matches=lambda actual, expected: (
-            actual.model_dump(mode="json") == expected.model_dump(mode="json")
-        ),
+        matches=lambda actual, expected: actual == expected,
     )
     return {
         "reproduced": reproduced,
