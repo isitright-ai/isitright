@@ -171,5 +171,6 @@ def test_decimal_comparison_is_exact_but_not_sensitive_to_display_scale() -> Non
         decimal("123456789012345678901234567890.2"),
         policy=ComparisonPolicy(),
     ).matches
-    assert not compare_results(decimal("NaN"), decimal("NaN"), policy=ComparisonPolicy()).matches
+    assert compare_results(decimal("NaN"), decimal("NaN"), policy=ComparisonPolicy()).matches
+    assert not compare_results(decimal("NaN"), decimal("0"), policy=ComparisonPolicy()).matches
     assert not compare_results(decimal("bad"), decimal("bad"), policy=ComparisonPolicy()).matches
