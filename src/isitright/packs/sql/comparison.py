@@ -1097,7 +1097,7 @@ def _vector_values_equal(
         return math.isclose(a, b, rel_tol=relative, abs_tol=policy.float_absolute_tolerance)
     if left.kind in _TEXT_LIKE and right.kind in _TEXT_LIKE:  # a date and its text are the same
         return str(left.value) == str(right.value)
-    return left.kind is right.kind and left.value == right.value
+    return left.kind is right.kind and _nested_key(left.value) == _nested_key(right.value)
 
 
 def _vectors_match(

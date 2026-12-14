@@ -76,14 +76,21 @@ columns. Its findings remain labeled emulated.
 
 ### NaN and infinity
 
-SQLite stores a NaN as NULL and returns infinities. A PostgreSQL server returns both, and they are
-results like any other. DuckDB, where it emulates PostgreSQL, BigQuery, Trino or PrestoDB, returns
-an infinity or a NaN for some operations those databases reject (a division by zero, a numeric
-overflow). There a non-finite number is a result only when no operation of the query could have
-made it: the query reads, casts, selects or collects values. With arithmetic or any other function
-in the query the case is `INCONCLUSIVE` ("non-finite numeric result is unsupported"), also where
-the emulated database would have returned the value. This applies to whole result cells; elements
-inside an array or struct are recorded as DuckDB returned them.
+SQLite stores a NaN as NULL and returns infinities. A PostgreSQL server returns both, and they are results like any other. DuckDB, where it emulates PostgreSQL, BigQuery, Trino or PrestoDB, returns an infinity or a NaN for some things those databases reject (a division by zero, a numeric overflow, an oversized number). There a non-finite number, on its own or inside an array, struct or map, is a result only when nothing in the query could have made it: the query reads, picks and safely converts values. Otherwise the case is `INCONCLUSIVE` ("non-finite numeric result is unsupported"). That says isitright cannot tell what the database would return, not that the query fails there, and it also happens where the database would have returned the value (for example `v / 0.0` under Trino).
+
+Safe conversions are those to a type without NaN or infinity, and those of a literal that is a number of ordinary size or one of these spellings:
+
+| Emulated | Spellings of NaN and infinity taken from a `CAST` | Basis (read 2026-12-14) |
+| --- | --- | --- |
+| BigQuery | `nan`, `inf`, `infinity`, with an optional sign, in any case | [conversion functions](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/conversion_functions): casts from `"[+,-]inf"`, `"[+,-]infinity"` and `"[+,-]nan"`; "Conversions are case-insensitive." |
+| PostgreSQL | `nan`, `inf`, `-inf`, `infinity`, `-infinity`, in any case | [numeric types](https://www.postgresql.org/docs/current/datatype-numeric.html): "these strings are recognized in a case-insensitive manner"; "Values that are too large or too small will cause an error." |
+| Trino, PrestoDB | `NaN`, `Infinity`, with an optional sign, exactly | both parse with Java (`NumberParser.parseDouble` in `trinodb/trino`, `VarcharOperators.castToDouble` in `prestodb/presto`); [`Double.valueOf`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Double.html) lists `NaN` and `Infinity` |
+
+Java turns an oversized numeric string into an infinity, so Trino and PrestoDB may return one for `CAST('1e400' AS DOUBLE)`; isitright declines it all the same.
+
+### Known limitation: `mod` by zero under Trino and PrestoDB
+
+With integer operands, the DuckDB emulation (1.5.6) returns NULL for `mod(n, 0)`, where Trino and PrestoDB are expected to raise an error. A finding that rests on it is emulated evidence: check `verification.status`, and confirm it on your engine before relying on it.
 
 ## Large databases
 

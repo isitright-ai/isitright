@@ -1552,7 +1552,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             )
         rows = {
             t.name: [
-                portable(dict(zip(t.columns, row, strict=True)))
+                _portable_fields(dict(zip(t.columns, row, strict=True)))
                 for row in _json_rows(p.model, state, t.name)
             ]
             for t in data.tables
@@ -1689,7 +1689,9 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             for m in kept
         ]
         # on the original data the difference is what minimization took out of it
-        world_diff = portable(diff_states(base if base is not None else p.original, shown.state))
+        world_diff = _portable_diff(
+            diff_states(base if base is not None else p.original, shown.state)
+        )
         minimized_world: dict[str, Any] = {}
         if attached is not None:
             attached_rows, attached_script = self._world_artifacts(
@@ -2036,6 +2038,32 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             elapsed_seconds=time.monotonic() - started,
             metadata={"engine": self.engine},
         )
+
+
+def _portable_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    """A mapping keyed by column or parameter names, with each value written as JSON can hold it.
+    The mapping itself is structure, not data: a column may be called ``$float``."""
+    return {name: portable(value) for name, value in fields.items()}
+
+
+def _portable_diff(diff: dict[str, Any]) -> dict[str, Any]:
+    """``diff_states`` for a report: atoms and values encoded, names left as they are."""
+
+    def entity(entry: dict[str, Any]) -> dict[str, Any]:
+        return {"atom": portable(entry["atom"]), "entity": _portable_fields(entry["entity"])}
+
+    return {
+        "added": [entity(e) for e in diff["added"]],
+        "removed": [entity(e) for e in diff["removed"]],
+        "changed": [
+            {
+                "atom": portable(e["atom"]),
+                "fields": {k: _portable_fields(v) for k, v in e["fields"].items()},
+            }
+            for e in diff["changed"]
+        ],
+        "params": {k: _portable_fields(v) for k, v in diff["params"].items()},
+    }
 
 
 def _stability_policy(policy: ComparisonPolicy) -> ComparisonPolicy:

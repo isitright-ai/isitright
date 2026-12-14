@@ -223,7 +223,8 @@ A float that JSON has no number for is written by name: a result cell is
 or a row of a recorded state it is `{"$float": "NaN"}`. None of them is SQL NULL. Data that looks
 like one of these tags is wrapped as `{"$literal": {...}}`, so an object of the data is read back as
 itself; in a result, an object that looks like the bytes marker `{"$bytes": ...}` is wrapped the same
-way. A comparison rule such as `nan_as_zero` changes what is compared, never what is recorded.
+way. Column and parameter names are never wrapped: only values are. A comparison rule such as
+`nan_as_zero` changes what is compared, never what is recorded.
 
 Two results are compared as observations, not with the SQL expression `NaN = NaN`: a NaN matches a
 NaN of the same numeric kind and an infinity matches the infinity of the same sign, in every

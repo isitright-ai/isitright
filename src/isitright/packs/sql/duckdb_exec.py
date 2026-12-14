@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import math
 import threading
 
 import sqlglot
@@ -68,7 +69,6 @@ _PASSES_VALUES: tuple[type[exp.Expression], ...] = (
     exp.Array,
     exp.ArrayAgg,
     exp.Case,
-    exp.Cast,
     exp.Coalesce,
     exp.Connector,
     exp.Count,
@@ -79,7 +79,6 @@ _PASSES_VALUES: tuple[type[exp.Expression], ...] = (
     exp.Min,
     exp.Nullif,
     exp.Struct,
-    exp.TryCast,
 )
 _ARITHMETIC: tuple[type[exp.Expression], ...] = (
     exp.Add,
@@ -91,20 +90,110 @@ _ARITHMETIC: tuple[type[exp.Expression], ...] = (
 )
 
 
-def _may_compute_non_finite(sql: str) -> bool:
+# the types a value can be converted to without ever becoming a NaN or an infinity
+_CANNOT_HOLD_NON_FINITE = frozenset(
+    {
+        "ARRAY",
+        "BIGINT",
+        "BINARY",
+        "BLOB",
+        "BOOLEAN",
+        "CHAR",
+        "DATE",
+        "DATETIME",
+        "DECIMAL",
+        "INT",
+        "INT128",
+        "LIST",
+        "MAP",
+        "SMALLINT",
+        "STRUCT",
+        "TEXT",
+        "TIME",
+        "TIMESTAMP",
+        "TIMESTAMPTZ",
+        "TINYINT",
+        "VARBINARY",
+        "VARCHAR",
+    }
+)
+# comfortably inside the range of a 4-byte float: a literal this small cannot overflow any type
+_SAFE_MAGNITUDE = 1e38
+
+
+def _spells_non_finite(text: str, target: str | None) -> bool:
+    """Whether the emulated database reads ``text`` as a NaN or an infinity (sources in
+    ``docs/sql/engines.md``). DuckDB accepts more spellings than some of them do."""
+    if target in ("presto", "trino"):  # Java's Double.parseDouble: these exact words
+        return text.lstrip("+-") in ("NaN", "Infinity") and len(text) - len(text.lstrip("+-")) <= 1
+    lowered = text.lower()
+    if target == "bigquery":
+        return lowered in {s + w for s in ("", "+", "-") for w in ("nan", "inf", "infinity")}
+    return lowered in ("nan", "inf", "-inf", "infinity", "-infinity")  # PostgreSQL
+
+
+def _is_small_number(text: str) -> bool:
+    try:
+        return abs(float(text)) <= _SAFE_MAGNITUDE
+    except ValueError:
+        return False
+
+
+def _cast_passes_values(cast_node: exp.Cast, target: str | None) -> bool:
+    """A conversion to a type that has no NaN or infinity, or of a literal that is either a small
+    number or a spelling of a non-finite value the emulated database accepts. Anything else (a
+    column, an expression, a numeric string out of range) may overflow to an infinity in DuckDB
+    where the emulated database raises an error."""
+    kinds = {node.this.name for node in cast_node.to.find_all(exp.DataType)}
+    if kinds <= _CANNOT_HOLD_NON_FINITE:
+        return True
+    value = cast_node.this
+    if isinstance(value, exp.Neg):
+        value = value.this
+    if isinstance(value, exp.Null):
+        return True
+    if not isinstance(value, exp.Literal):
+        return False
+    return _is_small_number(value.this) or (
+        value.is_string and _spells_non_finite(value.this, target)
+    )
+
+
+def _is_overflowing_text(text: str) -> bool:
+    """A number too large to hold, written out: converted (also implicitly) it is an infinity."""
+    try:
+        number = float(text)
+    except ValueError:
+        return False
+    return math.isinf(number) and any(character.isdigit() for character in text)
+
+
+def _may_compute_non_finite(sql: str, target: str | None) -> bool:
     """Whether an operation of the query could be what returns a NaN or an infinity. DuckDB returns
     one for operations the emulated database rejects (a division by zero, an overflow), so then it
-    is not taken as a result. A query that only reads, converts and picks values returns the
+    is not taken as a result. A query that only reads, picks and safely converts values returns the
     non-finite values it was given. Anything unknown counts as an operation."""
     try:
         tree = sqlglot.parse_one(sql, read="duckdb")
     except SqlglotError:
         return True
-    return any(
-        isinstance(node, _ARITHMETIC)
-        or (isinstance(node, exp.Func) and not isinstance(node, _PASSES_VALUES))
-        for node in tree.walk()
-    )
+    for node in tree.walk():
+        if isinstance(node, exp.Cast):
+            if not _cast_passes_values(node, target):
+                return True
+        elif isinstance(node, exp.Literal):
+            # a number out of range is an infinity to DuckDB, written as a number or as text
+            if (
+                _is_overflowing_text(node.this)
+                if node.is_string
+                else not _is_small_number(node.this)
+            ):
+                return True
+        elif isinstance(node, _ARITHMETIC) or (
+            isinstance(node, exp.Func) and not isinstance(node, _PASSES_VALUES)
+        ):
+            return True
+    return False
 
 
 def _execute_duckdb(
@@ -169,7 +258,7 @@ def _execute_duckdb(
                         return _result(
                             connection.execute(text),
                             max_rows,
-                            refuse_non_finite=_may_compute_non_finite(text),
+                            refuse_non_finite=_may_compute_non_finite(text, None),
                         )
                     except _data_errors() as error:  # emulated PostgreSQL: the same rule
                         if tolerate:
@@ -180,7 +269,7 @@ def _execute_duckdb(
                         connection.execute(query),
                         max_rows,
                         dialect=warehouse if result_rules else None,
-                        refuse_non_finite=_may_compute_non_finite(query),
+                        refuse_non_finite=_may_compute_non_finite(query, warehouse.name),
                     )
                 except QueryDataError as error:
                     if tolerate:

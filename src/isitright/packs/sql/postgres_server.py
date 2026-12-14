@@ -54,6 +54,19 @@ _NON_FINITE_REFUSED = (
 )
 
 
+def _holds_non_finite(value: Any) -> bool:
+    """Whether a NaN or an infinity is anywhere in a nested value, keys of a mapping included."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, Decimal):
+        return not value.is_finite()
+    if isinstance(value, dict):
+        return any(_holds_non_finite(k) or _holds_non_finite(v) for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return any(_holds_non_finite(item) for item in value)
+    return False
+
+
 def _result(
     cursor: Any, limit: int, *, dialect: Dialect | None = None, refuse_non_finite: bool = False
 ) -> QueryResult:
@@ -66,6 +79,8 @@ def _result(
 
     def canonical(value: Any, array_typed: bool = False) -> CanonicalValue:
         if isinstance(value, list | dict):
+            if refuse_non_finite and _holds_non_finite(value):
+                raise RuntimeError(_NON_FINITE_REFUSED)
             return nested_value(value, dialect)
         if value is None and array_typed and dialect is not None and not dialect.null_arrays:
             return empty_array(dialect)

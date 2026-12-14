@@ -212,10 +212,27 @@ def test_decimal_non_finite_values_compare_like_numbers(name: str) -> None:
 def test_nested_nan_matches_in_every_comparison_and_ordinary_nesting_is_unchanged() -> None:
     nan = _rows(_value([NAN, {"a": NAN}], "json"))
     again = _rows(_value([float("nan"), {"a": float("nan")}], "json"))
-    for mode in ("ordered", "unordered", "set"):
+    for mode in (
+        "ordered",
+        "unordered",
+        "set",
+        "vectors",
+        "ordered vectors",
+        "text-sorted vectors",
+    ):
         assert _match(nan, again, **MODES[mode]), mode
         assert _match(_rows(_value([1], "json")), _rows(_value([1.0], "json")), **MODES[mode])
         assert not _match(nan, _rows(_value([0.0, {"a": NAN}], "json")), **MODES[mode]), mode
+
+
+@pytest.mark.parametrize("mode", ["vectors", "ordered vectors", "text-sorted vectors"])
+def test_matching_nested_nans_in_a_column_of_several_match(mode: str) -> None:
+    def column() -> QueryResult:
+        return _rows(_value([float("nan"), 1.0], "json"), _value([2.0, float("nan")], "json"))
+
+    assert _match(column(), column(), **MODES[mode])
+    other = _rows(_value([float("nan"), 1.0], "json"), _value([2.0, 0.0], "json"))
+    assert not _match(column(), other, **MODES[mode])
 
 
 def test_two_runs_of_a_reference_are_compared_as_any_results() -> None:
@@ -502,6 +519,130 @@ def test_a_postgresql_server_returns_non_finite_values_as_results(tmp_path: Path
         loaded, _ = _round_trip(different, tmp_path / value)
         assert loaded.findings[0].divergence["reference_result"]["rows"][0][0]["value"] == value
         _replays(loaded)
+
+
+# --- emulated non-finite values: inside containers, and from conversions -------------------------
+
+
+def _emulated(dialect: str, expression: str) -> CaseReport:
+    """``expression`` as the reference against a finite candidate, on the DuckDB emulation."""
+    if dialect == "postgres":
+        ddl = "CREATE TABLE t (id INTEGER PRIMARY KEY, v DOUBLE PRECISION NOT NULL)"
+        engine: dict[str, str] = {"engine": "duckdb"}
+    else:
+        integer, real = ("INT64", "FLOAT64") if dialect == "bigquery" else ("BIGINT", "DOUBLE")
+        ddl = f"CREATE TABLE d.t (id {integer} NOT NULL, v {real} NOT NULL)"
+        engine = {"dialect": dialect}
+    return check(
+        ddl=ddl,
+        reference_sql=f"SELECT {expression} AS x FROM t",
+        candidate_sql="SELECT v AS x FROM t",
+        config=CheckConfig(max_attempts=5, minimization_max_attempts=0),
+        **engine,  # type: ignore[arg-type]
+    )
+
+
+def _refused(report: CaseReport) -> None:
+    assert report.divergence_status is DivergenceStatus.INCONCLUSIVE, report.findings
+    assert "non-finite" in report.errors[0]["message"]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "[EXP(1000)]",
+        "[[EXP(v + 1000)]]",
+        "STRUCT(EXP(1000) AS a)",
+        "STRUCT([EXP(1000)] AS a)",
+    ],
+)
+def test_a_computed_infinity_inside_a_container_is_not_a_result(expression: str) -> None:
+    _refused(_emulated("bigquery", expression))
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expression"),
+    [
+        ("bigquery", "CAST('1e400' AS FLOAT64)"),
+        ("bigquery", "[CAST('1e400' AS FLOAT64)]"),
+        ("bigquery", "SAFE_CAST('1e400' AS FLOAT64)"),
+        ("bigquery", "1e400"),
+        ("postgres", "CAST('1e400' AS DOUBLE PRECISION)"),
+        ("trino", "CAST('1e400' AS DOUBLE)"),
+        ("bigquery", "COALESCE(CAST(NULL AS FLOAT64), '1e400')"),  # converted implicitly
+        # DuckDB reads these words and the emulated database does not
+        ("trino", "CAST('inf' AS DOUBLE)"),
+        ("trino", "CAST('nan' AS DOUBLE)"),
+        ("presto", "CAST('infinity' AS DOUBLE)"),
+        ("postgres", "CAST('+infinity' AS DOUBLE PRECISION)"),
+    ],
+)
+def test_a_conversion_the_database_does_not_make_is_not_a_result(
+    dialect: str, expression: str
+) -> None:
+    _refused(_emulated(dialect, expression))
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expression"),
+    [
+        ("bigquery", "CAST('inf' AS FLOAT64)"),
+        ("bigquery", "CAST('-Infinity' AS FLOAT64)"),
+        ("bigquery", "CAST('NaN' AS FLOAT64)"),
+        ("bigquery", "STRUCT(CAST(NULL AS FLOAT64) AS a, CAST('nan' AS FLOAT64) AS b)"),
+        ("bigquery", "STRUCT(CAST('nan' AS FLOAT64) AS a, [CAST('+inf' AS FLOAT64)] AS b)"),
+        ("postgres", "CAST('Infinity' AS DOUBLE PRECISION)"),
+        ("postgres", "CAST('nan' AS DOUBLE PRECISION)"),
+        ("trino", "CAST('Infinity' AS DOUBLE)"),
+        ("trino", "CAST('NaN' AS DOUBLE)"),
+        ("presto", "CAST('-Infinity' AS DOUBLE)"),
+    ],
+)
+def test_a_non_finite_value_the_database_accepts_is_a_result(dialect: str, expression: str) -> None:
+    report = _emulated(dialect, expression)
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, report.errors
+
+
+def test_a_refused_candidate_is_not_reported_as_a_candidate_error() -> None:
+    """Not knowing what the database would return is not knowing that it fails."""
+    report = check(
+        ddl="CREATE TABLE d.t (id INT64 NOT NULL, v FLOAT64 NOT NULL)",
+        dialect="bigquery",
+        reference_sql="SELECT v AS x FROM t",
+        candidate_sql="SELECT EXP(v + 1000) AS x FROM t",
+        config=CheckConfig(max_attempts=5, minimization_max_attempts=0),
+    )
+    assert report.divergence_status is DivergenceStatus.INCONCLUSIVE
+    assert not report.findings
+
+
+# --- names are structure, not data ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("column", ["$float", "$literal", "$bytes"])
+def test_a_row_with_a_column_named_like_a_tag_replays_without_loss(
+    tmp_path: Path, column: str
+) -> None:
+    database = tmp_path / "d.sqlite"
+    with closing(sqlite3.connect(database)) as connection:
+        # the column is the key, so a row and a diff entry hold that one name and nothing else
+        connection.execute(f'CREATE TABLE t ("{column}" TEXT PRIMARY KEY)')
+        connection.executemany("INSERT INTO t VALUES (?)", [("NaN",), ("kept",)])
+        connection.commit()
+    report = check(
+        database=database,
+        reference_sql=f'SELECT "{column}" FROM t',
+        candidate_sql=f"""SELECT "{column}" FROM t WHERE "{column}" <> 'NaN'""",
+        config=CheckConfig(max_attempts=20, minimization_max_attempts=20),
+    )
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND, report.errors
+    loaded, _ = _round_trip(report, tmp_path / "out")
+    finding = loaded.findings[0]
+    rows = finding.divergence["candidate_state"]["t"]
+    assert rows and all(set(row) == {column} for row in rows)
+    changed = [*finding.world_diff["added"], *finding.world_diff["removed"]]
+    assert changed and all(set(atom["entity"]) == {column} for atom in changed)
+    _replays(loaded)
 
 
 # --- --nan-as-zero -------------------------------------------------------------------------------
