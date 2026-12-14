@@ -2,8 +2,9 @@
 
 import pytest
 
-# Tests in these files can start a disposable PostgreSQL server. Several servers starting at once
-# make a start fail now and then, so the files run on one worker, one test after another.
+# Each file runs on one worker, so a module's costly fixtures are built once. Tests in the files
+# below can start a disposable PostgreSQL server; several servers starting at once make a start
+# fail now and then, so they share one group and run one after another.
 _STARTS_POSTGRES = frozenset(
     {
         "test_api.py",
@@ -28,5 +29,5 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     if not config.pluginmanager.hasplugin("xdist"):
         return
     for item in items:
-        if item.path.name in _STARTS_POSTGRES:
-            item.add_marker(pytest.mark.xdist_group("postgres"))
+        group = "postgres" if item.path.name in _STARTS_POSTGRES else item.path.name
+        item.add_marker(pytest.mark.xdist_group(group))
