@@ -53,6 +53,7 @@ nav = [
   { "Research agents" = "research/index.md" },
   { "Guides" = [
     { "Replay and export" = "guides/replay-and-export.md" },
+    { "Audit record" = "guides/audit-record.md" },
     { "Use in CI" = "guides/ci.md" },
     { "Write a mutator or host" = "guides/extending.md" },
     { "Write your own host (experimental)" = "write-your-own-host.md" },

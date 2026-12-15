@@ -1,0 +1,218 @@
+{
+  "$defs": {
+    "Attempts": {
+      "additionalProperties": false,
+      "properties": {
+        "maximum": {
+          "minimum": 0,
+          "title": "Maximum",
+          "type": "integer"
+        },
+        "minimum": {
+          "minimum": 0,
+          "title": "Minimum",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "minimum",
+        "maximum"
+      ],
+      "title": "Attempts",
+      "type": "object"
+    },
+    "Commitment": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "const": "HMAC-SHA-256",
+          "default": "HMAC-SHA-256",
+          "title": "Method",
+          "type": "string"
+        },
+        "over": {
+          "default": "case id, task and inputs of every audited case, sorted by case id",
+          "title": "Over",
+          "type": "string"
+        },
+        "value": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "Commitment",
+      "type": "object"
+    },
+    "Outcomes": {
+      "additionalProperties": false,
+      "properties": {
+        "counterexample_found": {
+          "minimum": 0,
+          "title": "Counterexample Found",
+          "type": "integer"
+        },
+        "no_counterexample_found": {
+          "minimum": 0,
+          "title": "No Counterexample Found",
+          "type": "integer"
+        },
+        "no_verdict": {
+          "minimum": 0,
+          "title": "No Verdict",
+          "type": "integer"
+        },
+        "not_supported": {
+          "minimum": 0,
+          "title": "Not Supported",
+          "type": "integer"
+        },
+        "observed_failure": {
+          "minimum": 0,
+          "title": "Observed Failure",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "no_counterexample_found",
+        "counterexample_found",
+        "observed_failure",
+        "no_verdict",
+        "not_supported"
+      ],
+      "title": "Outcomes",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "attempts_per_case": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Attempts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "cases_audited": {
+      "minimum": 0,
+      "title": "Cases Audited",
+      "type": "integer"
+    },
+    "commitment": {
+      "$ref": "#/$defs/Commitment"
+    },
+    "comparison": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "title": "Comparison",
+      "type": "object"
+    },
+    "created": {
+      "format": "date",
+      "title": "Created",
+      "type": "string"
+    },
+    "engine": {
+      "anyOf": [
+        {
+          "enum": [
+            "sqlite",
+            "postgres",
+            "duckdb"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Engine"
+    },
+    "isitright_version": {
+      "pattern": "^[0-9][0-9A-Za-z.+-]{0,31}$",
+      "title": "Isitright Version",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "case",
+        "suite",
+        "scenario"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "note": {
+      "default": "This record holds counts only. It does not contain the cases, and it cannot be used to repeat the audit.",
+      "title": "Note",
+      "type": "string"
+    },
+    "outcomes": {
+      "$ref": "#/$defs/Outcomes"
+    },
+    "pack": {
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "title": "Pack",
+      "type": "string"
+    },
+    "record_version": {
+      "const": "1",
+      "default": "1",
+      "title": "Record Version",
+      "type": "string"
+    },
+    "report_schema_version": {
+      "pattern": "^[0-9][0-9A-Za-z.+-]{0,31}$",
+      "title": "Report Schema Version",
+      "type": "string"
+    },
+    "share_without_counterexample_percent": {
+      "anyOf": [
+        {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Share Without Counterexample Percent"
+    }
+  },
+  "required": [
+    "isitright_version",
+    "report_schema_version",
+    "created",
+    "pack",
+    "kind",
+    "cases_audited",
+    "outcomes",
+    "commitment"
+  ],
+  "title": "AuditRecord",
+  "type": "object"
+}

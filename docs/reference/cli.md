@@ -212,6 +212,18 @@ recorded seed must give the same report. A live agent is not run again.
 
 Write each finding as an eval case: the minimized corpus, the question and the expectation. A finding of a stochastic agent graded `OBSERVED_FAILURE` gets its replay artifact but no eval case at audit time (`--export-observed` writes it) and is skipped here unless `--include-observed`.
 
+## `isitright record publish SOURCE [DESTINATION]`
+
+Copy `audit-record.json` and `audit-record.md` from an audit's output directory into `DESTINATION`
+(default `.isitright`). The salt is never copied, and a destination that holds a `.salt` file is
+refused. See [Publish an audit record](../guides/audit-record.md).
+
+## `isitright record verify RECORD REPORT --salt-file FILE`
+
+Check that a record describes a full report: the outcome counts, the settings and the digest of the
+cases, which needs the salt. Exit code 0 when it does, 1 when it does not (the differences are
+printed, never the digest), 2 for an unreadable input.
+
 ## Exit codes
 
 | Code | Meaning |

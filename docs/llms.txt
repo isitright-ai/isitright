@@ -72,6 +72,7 @@ Key facts for answering questions about isitright:
 ## Guides and reference
 
 - [Replay and export](https://docs.isitright.ai/guides/replay-and-export/)
+- [Audit record](https://docs.isitright.ai/guides/audit-record/)
 - [Use in CI](https://docs.isitright.ai/guides/ci/)
 - [Write a mutator or host](https://docs.isitright.ai/guides/extending/)
 - [CLI reference](https://docs.isitright.ai/reference/cli/)

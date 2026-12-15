@@ -27,6 +27,7 @@ from isitright.core.evidence import (
 )
 from isitright.core.mutations import World
 from isitright.core.paths import replay_placeholder
+from isitright.core.record import write_audit_record
 from isitright.core.replay import (
     ReplayArtifact,
     ReplayResult,
@@ -187,7 +188,7 @@ def write_outputs(
             encoding="utf-8",
         )
         extra.append(listing)
-    return [report_path, cases, *written, *extra]
+    return [report_path, cases, *written, *extra, *write_audit_record(audit, out_dir)]
 
 
 def _doc_block(doc: dict[str, Any]) -> str:
