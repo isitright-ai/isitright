@@ -166,6 +166,22 @@ _SPEC = WorldSpec(
 tool exposes is flagged **unobservable**: the agent could not have known. If `exposes` is wrong, so
 are those flags. The tool names in the spec must match the `ToolDef` names.
 
+### Response faults
+
+isitright edits replies to see how an agent copes: a list in another order, an empty acknowledgement after a write, a nested list left out. `response_faults` says which of these the real tool's contract permits, by operation (`reorder`, `drop_field`, `empty_ack`, `error`) and output key:
+
+```python
+from isitright.core.spec import ResponseFault
+
+ToolSpec(
+    name="list_orders",
+    list_field="orders",
+    response_faults=[ResponseFault(op="reorder", field="orders")],  # no order is promised
+)
+```
+
+The default is an empty list. An undeclared fault still runs; its world is not `DOMAIN_VALIDATED` and its finding says `fault_model: UNDECLARED`. Declare only what the real service can do. The shop and booking examples declare nothing.
+
 ## 6. The oracle
 
 The oracle has two parts, and ideally someone other than the author of the world writes them.
@@ -304,7 +320,9 @@ either means the oracle's assumptions or the `exposes` lists need work.
   [`REACHABLE`](../concepts/validity-and-fidelity.md#validity-tiers) tier. See `examples/agents/shop/scenario.py`.
 - **Constraints.** `Aggregate`, `RowExpr` and friends on the `WorldSpec` encode domain rules such as
   "payments sum to the order total", and `python_constraints` wraps your service's own validity
-  function (check-only).
+  function (check-only). A world is `DOMAIN_VALIDATED` only when these rules
+  [cover what it changed](../concepts/validity-and-fidelity.md#what-covers-a-change); give a wrapped
+  function `reads=("orders.total", ...)` to say which fields it checks, or it covers none.
 - **A service you did not write.** [Third-party servers](external-servers.md).
 
 !!! warning "Semantic fixtures need an owner"

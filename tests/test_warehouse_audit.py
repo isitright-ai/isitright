@@ -17,7 +17,7 @@ from isitright.packs.sql import (
 )
 from isitright.packs.sql.models import ColumnComparisonPolicy
 
-# Proposed fixture: pending owner review (written by Claude, who also wrote the code under test).
+# Written by the author of the code under test.
 BQ_DDL = "CREATE TABLE `proj.shop.items` (id INT64 NOT NULL, tags ARRAY<INT64>, name STRING)"
 BQ_LEFT = "SELECT t.id, tag FROM `proj.shop.items` AS t LEFT JOIN UNNEST(t.tags) AS tag"
 BQ_CROSS = "SELECT t.id, tag FROM `proj.shop.items` AS t CROSS JOIN UNNEST(t.tags) AS tag"

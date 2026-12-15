@@ -8,8 +8,9 @@
     refuse     connects, lists the tools and does nothing else
     reference  the oracle author's careful procedure, run through the same ``call`` interface
 
-Written by Claude (not the oracle author) so the acceptance tests can tell a careful agent from a
-careless one and from one that refuses everything. Reads ``ISITRIGHT_MCP_CONFIG`` like any agent.
+Written by the coding assistant (not the oracle author) so the acceptance tests can tell a careful
+agent from a careless one and from one that refuses everything. Reads ``ISITRIGHT_MCP_CONFIG`` like
+any agent.
 """
 
 from __future__ import annotations

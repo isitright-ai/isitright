@@ -35,7 +35,8 @@ def test_minimizes_and_replays_with_domain_rules() -> None:
     constraints = {"properties": {"item": {"type": "array", "minItems": 2}}}
     result = run(*AGGREGATE, constraints=constraints)
     assert result.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
-    assert "DOMAIN_VALIDATED" in result.validity.tiers
+    # a minItems rule reads no column, so it covers no change
+    assert result.validity.tiers == ["STRUCTURAL"]
     assert sum(result.search.rejected.values()) >= 1
     (finding,) = result.findings
     assert finding.minimization["complete"] is True

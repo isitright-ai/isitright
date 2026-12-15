@@ -17,12 +17,12 @@ import os
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from isitright.core.subjects import Cost, RunRecord, RunStatus
-from isitright.packs.mcp.model import ServiceState, TraceDict
+from isitright.packs.mcp.model import INVALID_WORLD_FILE, ServiceState, TraceDict
 
 KILL_GRACE_SECONDS = 10
 
@@ -258,6 +258,19 @@ class AgentRun:
     after: ServiceState
     trace: list[TraceDict]
     extra: dict[str, Any]
+    invalid_world: list[str] = field(default_factory=list)
+    """Why a change during the run left an invalid world; empty when none did."""
+
+
+def _invalid_world(run_dir: Path) -> list[str]:
+    path = run_dir / INVALID_WORLD_FILE
+    if not path.is_file():
+        return []
+    try:
+        problems = [str(p) for p in json.loads(path.read_text(encoding="utf-8"))["problems"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        problems = []
+    return problems or [f"{INVALID_WORLD_FILE} is there but cannot be read"]
 
 
 def collect(
@@ -282,4 +295,4 @@ def collect(
     record = RunRecord(
         status=status, trace=trace, final_state=after, cost=cost, run_dir=str(run_dir)
     )
-    return AgentRun(record, before, after, trace, extra)
+    return AgentRun(record, before, after, trace, extra, _invalid_world(run_dir))

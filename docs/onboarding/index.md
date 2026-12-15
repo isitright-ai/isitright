@@ -45,9 +45,10 @@ These come from how audits fail. Follow them and a draft is a head start, not a 
 3. **Mark drafts.** Start each drafted file with a comment such as
    `# Proposed fixture: pending owner review`, and remove it only when you have reviewed it.
 4. **Proposed is not declared.** Hints from `agents hints` carry a `proposed` status. They prioritize
-   the search and never grant a [validity tier](../concepts/validity-and-fidelity.md#validity-tiers). SQL constraints have **no** such status: a rule
-   in your constraints file is enforced, and `DOMAIN_VALIDATED` then means "your rules held". A
-   drafted rule that is wrong either hides real counterexamples or invents false ones.
+   the search and never grant a [validity tier](../concepts/validity-and-fidelity.md#validity-tiers). Constraints take the same status: mark
+   drafted ones `proposed` (`x-status: proposed` at the top of a SQL constraints file, `status: proposed`
+   on a rule elsewhere) until you have reviewed them. A proposed rule is enforced and never gives
+   `DOMAIN_VALIDATED`. A drafted rule that is wrong either hides real counterexamples or invents false ones.
 5. **Run it.** A draft that does not load, or that a scripted careful agent fails, is wrong. See
    [calibrate](../agents/write-a-scenario.md#calibrate-before-you-spend-money).
 6. **Keep secrets and data out of prompts.** Paste schemas, tool definitions, task text and
@@ -60,7 +61,7 @@ Prompts work better when the model knows what isitright is. Either point it at
 [`llms.txt`](https://docs.isitright.ai/llms.txt) or paste this primer at the top of the session:
 
 ```text
-You are helping me set up isitright (version 0.8), a tool that audits agent evals. It takes a passing eval
+You are helping me set up isitright, a tool that audits agent evals. It takes a passing eval
 case and searches for valid changes to the world (a database, a service's state) under which the
 pass no longer holds. It needs:
 - a world spec: an entity schema (collections with typed fields, keys, references), constraints
@@ -68,7 +69,7 @@ pass no longer holds. It needs:
 - hints: facts from the task text that tell the search which entities and fields matter. Kinds:
   lookup {collection, fields, value}, ordering {collection, field, direction asc|desc},
   gate {collection, field, allows, action}, scope {collection, where}, threshold {path, value} or
-  {collection, count}, json_path {path, same_as}, and for data tasks column {collection, field},
+  {collection, count}, json_path {path, same_as, values: [text, ..]}, and for data tasks column {collection, field},
   literal {path, value}, tolerance {basis, abs and/or rel};
 - an oracle: invariants and a reference procedure that recompute what is right in a changed world.
 A disagreement between agent and oracle is evidence, not a verdict on who is wrong. Drafts you write

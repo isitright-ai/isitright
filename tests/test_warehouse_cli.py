@@ -14,7 +14,7 @@ from isitright.cli import app
 
 runner = CliRunner()
 
-# Proposed fixture: pending owner review (constructed schema and queries, written by Claude).
+# The schema and queries are constructed.
 DDL = "CREATE TABLE `proj.shop.items` (id INT64 NOT NULL, tags ARRAY<INT64>, name STRING)"
 LEFT = "SELECT t.id, tag FROM `proj.shop.items` AS t LEFT JOIN UNNEST(t.tags) AS tag"
 CROSS = "SELECT t.id, tag FROM `proj.shop.items` AS t CROSS JOIN UNNEST(t.tags) AS tag"

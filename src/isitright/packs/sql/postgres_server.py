@@ -23,8 +23,12 @@ from isitright.packs.sql.dialects import Dialect
 from isitright.packs.sql.errors import StateRejected
 from isitright.packs.sql.models import CanonicalValue, CanonicalValueKind, QueryResult, ResultColumn
 from isitright.packs.sql.postgres_ddl import Schema, _ordered_schema_tables
-from isitright.packs.sql.results import empty_array, nested_value
-from isitright.packs.sql.sqlite_sandbox import canonicalize_sqlite_value
+from isitright.packs.sql.results import empty_array, error_result, nested_value
+from isitright.packs.sql.sqlite_sandbox import (
+    QueryDataError,
+    QueryTimeoutError,
+    canonicalize_sqlite_value,
+)
 from isitright.packs.sql.state import DatabaseState
 from isitright.packs.sql.state_loader import load_state
 
@@ -44,7 +48,30 @@ def _constraint_error(error: Exception, engine: Literal["postgres", "duckdb"]) -
     }
 
 
-def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> QueryResult:
+_NON_FINITE_REFUSED = (
+    "non-finite numeric result is unsupported: an operation of this query returned it where the "
+    "emulated database may raise an error"
+)
+
+
+def _holds_non_finite(value: Any) -> bool:
+    """Whether a NaN or an infinity is anywhere in a nested value, keys of a mapping included."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, Decimal):
+        return not value.is_finite()
+    if isinstance(value, dict):
+        return any(_holds_non_finite(k) or _holds_non_finite(v) for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return any(_holds_non_finite(item) for item in value)
+    return False
+
+
+def _result(
+    cursor: Any, limit: int, *, dialect: Dialect | None = None, refuse_non_finite: bool = False
+) -> QueryResult:
+    """The rows as canonical values. ``refuse_non_finite``: a NaN or infinity here may stand for
+    an error of the database being emulated, so it is not a result."""
     rows = cursor.fetchmany(limit + 1)
     if len(rows) > limit:
         raise RuntimeError(f"query exceeded {limit} result rows")
@@ -52,14 +79,16 @@ def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> Query
 
     def canonical(value: Any, array_typed: bool = False) -> CanonicalValue:
         if isinstance(value, list | dict):
+            if refuse_non_finite and _holds_non_finite(value):
+                raise RuntimeError(_NON_FINITE_REFUSED)
             return nested_value(value, dialect)
         if value is None and array_typed and dialect is not None and not dialect.null_arrays:
             return empty_array(dialect)
         if isinstance(value, bool):
             return CanonicalValue(kind=CanonicalValueKind.BOOLEAN, value=value)
         if isinstance(value, Decimal):
-            if not value.is_finite():
-                raise RuntimeError("non-finite numeric result is unsupported")
+            if refuse_non_finite and not value.is_finite():
+                raise RuntimeError(_NON_FINITE_REFUSED)
             return CanonicalValue(kind=CanonicalValueKind.DECIMAL, value=str(value))
         if isinstance(value, datetime):
             return CanonicalValue(kind=CanonicalValueKind.DATETIME, value=value.isoformat())
@@ -71,8 +100,8 @@ def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> Query
             return CanonicalValue(
                 kind=CanonicalValueKind.ENGINE_SPECIFIC, value=str(value), engine_type="UUID"
             )
-        if isinstance(value, float) and not math.isfinite(value):
-            raise RuntimeError("non-finite numeric result is unsupported")
+        if refuse_non_finite and isinstance(value, float) and not math.isfinite(value):
+            raise RuntimeError(_NON_FINITE_REFUSED)
         if value is not None and not isinstance(value, (bool, int, float, str)):
             raise RuntimeError(f"unsupported result type: {type(value).__name__}")
         return canonicalize_sqlite_value(value)
@@ -119,7 +148,7 @@ def _execute_postgres(
     schema: Schema,
     state: DatabaseState,
     reference: str,
-    candidate: str,
+    candidate: str | None,
     timeout_seconds: float,
     max_rows: int,
 ) -> tuple[QueryResult, QueryResult, str]:
@@ -138,12 +167,51 @@ def _execute_postgres(
             if _constraint_error(error, "postgres"):
                 raise StateRejected(str(error)) from error
             raise
-        with connection.transaction():
-            connection.execute("SET TRANSACTION READ ONLY")
-            connection.execute(
-                "SELECT set_config('statement_timeout', %s, true)",
-                (str(max(1, int(timeout_seconds * 1000))),),
-            )
-            left = _result(connection.execute(reference), max_rows)
-            right = _result(connection.execute(candidate), max_rows)
+        left: QueryResult | None = None
+        try:
+            with connection.transaction():
+                connection.execute("SET TRANSACTION READ ONLY")
+                connection.execute(
+                    "SELECT set_config('statement_timeout', %s, true)",
+                    (str(max(1, int(timeout_seconds * 1000))),),
+                )
+                left = _result(connection.execute(reference), max_rows)
+                right = (
+                    QueryResult()
+                    if candidate is None  # one query only
+                    else _result(connection.execute(candidate), max_rows)
+                )
+        except psycopg.Error as error:  # the transaction is rolled back by now
+            if is_postgres_statement_timeout(error):  # skip the world, as SQLite does
+                raise QueryTimeoutError(
+                    f"query exceeded the {timeout_seconds:g}-second budget"
+                ) from error
+            if not is_postgres_data_error(error):
+                raise
+            data_error = QueryDataError(f"{type(error).__name__}: {error}")
+            if left is None:  # the reference fails on this world: skip it
+                raise data_error from error
+            return left, error_result(str(data_error)), version
         return left, right, version
+
+
+def is_postgres_data_error(error: Exception) -> bool:
+    """A cardinality violation (SQLSTATE class 21, a scalar subquery with several rows) or a data
+    exception (class 22: a failed cast, division by zero, an overflow): errors the data causes, not
+    the query text, the connection or a timeout."""
+    sqlstate = getattr(error, "sqlstate", None)
+    return isinstance(sqlstate, str) and sqlstate.startswith(("21", "22"))
+
+
+def is_postgres_statement_timeout(error: Exception) -> bool:
+    """A query cancelled by the ``statement_timeout`` the library sets for each query.
+
+    SQLSTATE 57014 means query cancellation in general: a user request, ``pg_cancel_backend`` and
+    the statement timeout all carry it. The server's primary message names the cause, so the
+    message is checked as well; any other 57014 is not a timeout. A lock timeout is reported as
+    55P03 (``lock_not_available``), not 57014, and is no more a statement timeout than the rest."""
+    if getattr(error, "sqlstate", None) != "57014":
+        return False
+    diag = getattr(error, "diag", None)
+    message = getattr(diag, "message_primary", None) or str(error)
+    return "statement timeout" in message

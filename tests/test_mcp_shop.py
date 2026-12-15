@@ -1,10 +1,11 @@
 """Acceptance of the shop support-desk scenario by execution: real agent processes, real servers.
 
-The service and the hand-written worlds are Claude's, the judge (invariants, expectations,
-reference procedure) is an OpenAI model's, and the scripted agents here are Claude's. These tests
-check that they agree, now through the declared scenario: the hand-written worlds run as fixed
-worlds, and the core's roles must match the oracle author's own expectations. A failure is evidence
-about the service, the judge or the policy, never a reason to edit the judge.
+The service and the hand-written worlds are the coding assistant's, the judge (invariants,
+expectations, reference procedure) is the oracle author's, and the scripted agents here are the
+coding assistant's. These tests check that they agree, now through the declared scenario: the
+hand-written worlds run as fixed worlds, and the core's roles must match the oracle author's own
+expectations. A failure is evidence about the service, the judge or the policy, never a reason to
+edit the judge.
 """
 
 from __future__ import annotations

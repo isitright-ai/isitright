@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review. Written by Claude.
 """``COUNTIF`` and ``count_if`` are 0 where no input is TRUE; DuckDB's ``count_if`` is NULL.
 
 Found in review of the Spider case ``bq284``: ``COUNTIF(REGEXP_CONTAINS(LOWER(body), ...))`` over

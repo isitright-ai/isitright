@@ -19,6 +19,7 @@ from isitright.core.evidence import (
 from isitright.core.paths import replay_placeholder
 from isitright.core.replay import write_artifact
 from isitright.packs.sql.models import (
+    SERIALIZED,
     CanonicalValue,
     ColumnComparisonPolicy,
     ComparisonPolicy,
@@ -176,8 +177,13 @@ def render_case(case: CaseReport) -> str:
         policy = ComparisonPolicy.model_validate(
             {k: v for k, v in case.comparison_policy.items() if k in ComparisonPolicy.model_fields}
         )
-        reference = QueryResult.model_validate(divergence["reference_result"])
-        candidate = QueryResult.model_validate(divergence["candidate_result"])
+        reference = QueryResult.model_validate(divergence["reference_result"], context=SERIALIZED)
+        candidate = QueryResult.model_validate(divergence["candidate_result"], context=SERIALIZED)
+        world_word = (
+            "minimized"
+            if finding.minimization.get("shown", "minimized") == "minimized"
+            else "larger"
+        )
         lines.extend(
             [
                 "**Observed difference:** "
@@ -199,7 +205,7 @@ def render_case(case: CaseReport) -> str:
                 case.inputs["candidate_sql"],
                 "```",
                 "",
-                "## Outputs on the minimized reproducer",
+                f"## Outputs on the {world_word} reproducer",
                 "",
                 "### Reference output",
                 "",
@@ -218,9 +224,24 @@ def render_case(case: CaseReport) -> str:
                 "```",
                 "",
                 f"The fixture is `{finding.replay.artifact or 'not emitted'}` and "
-                "`counterexample.sql` holds the minimized schema and rows; the JSON report "
+                f"`counterexample.sql` holds the {world_word} schema and rows; the JSON report "
                 "retains both queries and outputs.",
                 "",
+                *(
+                    [
+                        "The world shown is the world found before minimizing, because "
+                        f"{finding.minimization.get('reason', 'minimizing did not reproduce it')}."
+                        + (
+                            " The minimized world is in the JSON report as "
+                            "`divergence.minimized_world`, labeled emulated and unverified."
+                            if "minimized_world" in divergence
+                            else ""
+                        ),
+                        "",
+                    ]
+                    if world_word == "larger"
+                    else []
+                ),
                 "## What to do next",
                 "",
                 "1. Compare the question with both SQL queries and the output difference above.",

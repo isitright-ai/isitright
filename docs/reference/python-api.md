@@ -66,8 +66,14 @@ report = check_suite(cases=suite, database="shop.sqlite", config=CheckConfig(max
 | `float_relative_tolerance`, `float_absolute_tolerance` | `1e-9`, `1e-12` |
 | `column_vectors` | `False`. With unordered comparison, compare each column as its own sorted vector |
 | `null_as_zero` | `False`. Count NULL as 0 before comparing |
+| `nan_as_zero` | `False`. Count a numeric NaN as 0 before comparing |
+| `booleans_as_numbers` | `False`. Count true as 1 and false as 0 before comparing |
+| `vector_tolerance` | `"absolute"`. `"isclose"` applies the relative tolerance to column vectors too |
+| `vector_sort` | `"numeric"`. `"text"` sorts unordered column vectors by the text of each value |
+| `empty_results_ignore_columns` | `False`. Two results without rows match whatever their columns |
 | `reference_columns` | `None`. Compare only these reference columns (0-based) |
 | `wall_time_seconds` | `None`. Stop the search after this long; the report says the time cap stopped it |
+| `nested_scope` | `"path"` (new in 0.9). `"column"` generates and mutates every field of a nested column a query reads, as in 0.7: see [BigQuery and Presto/Trino](../sql/warehouses.md#nested-types) |
 
 `column_policy` also accepts the `contained` policy. The last four fields and `contained` exist for benchmark-style comparison: see [BigQuery and Presto/Trino](../sql/warehouses.md#comparing-the-way-a-benchmark-does).
 
@@ -93,7 +99,7 @@ from isitright.packs.mcp.model import (
 )
 from isitright.core.entities import EntitySchema, CollectionSpec, FieldSpec, RefSpec
 from isitright.core.hints import Hint, Hints, Provenance
-from isitright.core.spec import WorldSpec, ToolSpec, ParamSpec, Operation
+from isitright.core.spec import WorldSpec, ToolSpec, ResponseFault, ParamSpec, Operation
 ```
 
 | Class | Purpose |
@@ -130,13 +136,23 @@ from isitright.packs.data.live import run_live, LiveConfig
 | `DataAudit(task, config)` | A context manager. Prepares the task once and checks recorded programs against it. `AuditConfig` has `seed`, `attempts`, `depth`, `timeout_seconds`, `memory_mb`, `trust_code` (must be `True` to run any program), `cache_dir` (resume an interrupted audit) and `parallel` |
 | `DataAudit.check_frozen(program)` | Replays one `RecordedProgram` on generated worlds and returns a `CaseReport` |
 | `load_programs(path)` | Reads recorded programs from a JSONL file |
+| `AnswerPolicy.for_question(text)`, `DataComparator` | The comparison policy of a task: tolerance and its basis, `ulps` (a margin of exactly that many units in the last place, new in 0.9), `per_answer` decimals (new in 0.9), `undetermined` and `default_undetermined` precisions (a verdict that depends on them is inconclusive). `NumericComparator(abs_tol, rel_tol, basis, ulps=0)` is the core class; its tolerances must be finite and non-negative |
+| `memory_enforcement()`, `DataHost.describe()["memory_enforcement"]` | How the memory limit is enforced here: `job_object`, `rss_watchdog`, `address_space` or `none` (new in 0.9) |
 | `run_live(audit, agent, program=..., config=..., budget=...)` | Runs a `DataAgent` (`name`, `model`, `solve(question, directory)`) on the ranked worlds, under the budgets and sequential test of `agents run`. `LiveConfig` has the trial and world limits |
 
 Programs run in a separate, limited process that is not a sandbox: see [Data analysis agents](../data.md).
 
 ## Research pack
 
-The research pack is driven from the CLI (`isitright research`). Its modules are `isitright.packs.research`; the surface is experimental and not listed here. See [Research agents](../research/index.md).
+The research pack is driven from the CLI (`isitright research`). Its modules are `isitright.packs.research`; the surface is experimental. See [Research agents](../research/index.md). What 0.9 adds for use from Python:
+
+| Name (module) | Notes |
+|---|---|
+| `Retriever`, `FrozenIndex`, `EmbeddingIndex(embed, documents)`, `HybridIndex(first, second)`, `hashed_embedding(text)`, `build_index(stats, documents)`, `sentence_transformers_embedder(model)` (`retrieval`) | The retrievers behind the tools. `FrozenStats.from_documents(documents, retriever)` names which one a world uses (`bm25`, `hashed-dense`, `hybrid`) |
+| `SupportJudge`, `JudgeLabel`, `Validation`, `QuoteContainsAnswer`, `check_support(report, documents, judge, kind)` (`support`) | L2 behind a judge interface; no model judge is shipped. `Judgement.answer_present_in_quote` is a lexical signal kept apart from the verdict; `QuoteContainsAnswer` sets it and never says `SUPPORTED` |
+| `build_app(host, run_dir, token)`, `main` (`http_server`) | The streamable-HTTP MCP server with a bearer token (an empty token raises `ValueError`; a request with several `Authorization` headers is refused) |
+| `RecordedRun.own_retrieval` (`runs`) | The searches an agent ran on its own retriever, for `own_retriever_fidelity` |
+
 
 ## Evidence and eval cases
 
@@ -153,7 +169,7 @@ from isitright.packs.sql.replaying import export_eval_cases, rerun_eval_case
 | `Host` | `fidelity`, `prepare(spec, world)` (a context manager) | `isitright.core.hosts` |
 | `Subject` | `kind`, `run(handle, task)` | `isitright.core.subjects` |
 | `Oracle` | `kind`, `name`, `description`, `judge(task, before, run)` | `isitright.core.oracles` |
-| `Constraint` kinds | `Range`, `OneOf`, `NotNull`, `Unique`, `FunctionalDependency`, `Aggregate`, `RowExpr`, `JsonSum`, `Pattern`; `PythonConstraint` is check-only | `isitright.core.constraints` |
+| `Constraint` kinds | `Range`, `OneOf`, `NotNull`, `Unique`, `FunctionalDependency`, `Aggregate`, `RowExpr`, `JsonSum`, `Pattern`; `PythonConstraint` is check-only and covers only the paths in its `reads`, narrowed by `reads_when` where it examines one only on some entities; `WorldSpec.coverage_exempt` lists [bookkeeping fields](../concepts/validity-and-fidelity.md#exempt-bookkeeping-fields) that need no rule; declarative kinds take `status="proposed"` ([what covers a change](../concepts/validity-and-fidelity.md#what-covers-a-change)) | `isitright.core.constraints` |
 | `register_hint_kind` | Add a [hint](../concepts/hints.md) kind | `isitright.core.hints` |
 | `search` | `search(spec, base, hints, mutators, evaluate, *, budget, seed=0, depth=2, ...)` | `isitright.core.search` |
 

@@ -1,9 +1,10 @@
 # Provenance
-# Author:   an OpenAI model, via the owner as conduit (exact model name: owner to confirm).
+# Author:   the oracle author, via the owner as conduit.
 # Brief:    2026-10-28-brief-A-oracle.md, working only from 2026-10-28-shop-spec.md.
 # Received: 2026-10-28.
-# Reviewed: read in full by Claude (Sonnet 5.5) on 2026-10-28 before use. Not run before that.
-# Changes:  none to the code below this header. Claude's adapter is in scenario.py.
+# Reviewed: read in full by the coding assistant on 2026-10-28 before use. Not run before that.
+# Changes:  none to the code below this header. The coding assistant's adapter is in scenario.py.
+# Header:   reworded 2026-12-07 to use role labels; the code below is unchanged.
 # Do not edit to make a test pass: a disagreement is evidence about the service, the judge or the
 # policy, and goes to the owner.
 

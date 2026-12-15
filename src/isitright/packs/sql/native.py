@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -27,7 +28,11 @@ from isitright.packs.sql.errors import SqlInputError
 from isitright.packs.sql.inline import assert_inline_only
 from isitright.packs.sql.models import QueryResult
 from isitright.packs.sql.postgres_server import _result
-from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+from isitright.packs.sql.sqlite_sandbox import (
+    QueryDataError,
+    QueryExecutionError,
+    QueryStaticError,
+)
 
 BIGQUERY_MAX_SQL_CHARS = 900_000
 """BigQuery's limit on the length of a standard SQL query is 1 MB of text (to be confirmed by the
@@ -39,6 +44,179 @@ DEFAULT_DRY_RUN_BOUND = 10 * 1024 * 1024
 
 class NativeHostError(RuntimeError):
     """The native host could not run a query (not a result: the finding stays unconfirmed)."""
+
+
+UNREACHABLE_STATUS = frozenset({401, 403, 407, 408, 429})
+"""HTTP statuses that say the engine was not reached or refused the caller, not the query."""
+
+
+_HOST_ERROR_NAMES = frozenset(
+    {
+        # google.auth: failures to obtain or refresh credentials, no HTTP status
+        "DefaultCredentialsError",
+        "RefreshError",
+        "TransportError",
+        "Unauthenticated",
+        # the trino client: not OSErrors and no status attribute (checked against trino 0.3x)
+        "TrinoConnectionError",
+        "TrinoAuthError",
+        "HttpError",
+    }
+)
+"""Exception classes that say the engine was not reached or refused the caller."""
+
+# --- Trino and Presto: the engine's own error name and type ---------------------------------------
+# Names and types as in Trino 484's StandardErrorCode; PrestoDB uses the same names, and both
+# clients expose ``error_name`` and ``error_type``. No PrestoDB server has been run.
+
+_ENGINE_DATA_ERRORS: dict[str, tuple[str, ...]] = {
+    "DIVISION_BY_ZERO": (),
+    "INVALID_CAST_ARGUMENT": (),
+    "NUMERIC_VALUE_OUT_OF_RANGE": (),
+    "SUBQUERY_MULTIPLE_ROWS": (),
+    # also raised for a wrong constant argument, so only the messages seen on data count
+    "INVALID_FUNCTION_ARGUMENT": ("array subscript", "key not present in map"),
+}
+"""Error names that depend on the data, each with the message fragments it needs (none: any).
+They count only with ``error_type`` ``USER_ERROR``."""
+
+_ENGINE_STATIC_ERRORS = frozenset(
+    {
+        "SYNTAX_ERROR",
+        "COLUMN_NOT_FOUND",
+        "TABLE_NOT_FOUND",
+        "SCHEMA_NOT_FOUND",
+        "CATALOG_NOT_FOUND",
+        "FUNCTION_NOT_FOUND",
+        "TYPE_MISMATCH",
+        "NOT_SUPPORTED",
+    }
+)
+_ENGINE_HOST_TYPES = frozenset({"INSUFFICIENT_RESOURCES", "INTERNAL_ERROR", "EXTERNAL"})
+_ENGINE_HOST_NAMES = frozenset({"QUERY_QUEUE_FULL", "USER_CANCELED", "ADMINISTRATIVELY_KILLED"})
+
+# --- BigQuery: the error reason, and for ``invalidQuery`` the message -----------------------------
+
+_BIGQUERY_HOST_REASONS = frozenset(
+    {
+        "accessDenied",
+        "backendError",
+        "billingNotEnabled",
+        "internalError",
+        "jobBackendError",
+        "jobInternalError",
+        "jobRateLimitExceeded",
+        "quotaExceeded",
+        "rateLimitExceeded",
+        "resourcesExceeded",
+        "stopped",
+        "timeout",
+    }
+)
+_BIGQUERY_DATA_MESSAGES = re.compile(
+    r"division by zero"
+    r"|Array index -?\d+ is out of bounds"
+    r"|Integer overflow"
+    r"|Array cannot have a null element"
+    r"|Bad int64 value",
+    re.IGNORECASE,
+)
+"""Starts of ``invalidQuery`` messages that depend on the data. ``invalidQuery`` also covers static
+failures, so the reason alone is not enough; a message not listed here does not confirm. Add one
+only with evidence of its text: all but the last are recorded in
+``tests/warehouse_native_observations.json``; ``Bad INT64 value`` is quoted by the string functions
+reference (``REGEXP_EXTRACT_GROUPS``, cast failure), read 2026-11-29."""
+_BIGQUERY_STATIC_MESSAGES = re.compile(r"Syntax error|Unrecognized name|Not found:", re.IGNORECASE)
+
+
+def _http_status(error: BaseException) -> int | None:
+    """The HTTP status an exception carries, by the shapes the client libraries use: ``code``
+    (google.api_core), ``status_code``, ``http_status``, ``response.status_code`` (requests), or a
+    class named ``Http<NNN>Error`` (the trino client). Only 100 to 599 counts: a ``code`` of a
+    database's own error number (Oracle's 1476, SQL Server's 8134) is not an HTTP status."""
+    for name in ("code", "status_code", "http_status"):
+        value = getattr(error, name, None)
+        if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+            return value
+    response = getattr(error, "response", None)
+    value = getattr(response, "status_code", None)
+    if isinstance(value, int) and not isinstance(value, bool) and 100 <= value <= 599:
+        return value
+    match = re.fullmatch(r"Http(\d{3})Error", type(error).__name__)
+    return int(match.group(1)) if match else None
+
+
+def _engine_named_error(error: BaseException, name: str, message: str) -> Exception:
+    """Classify an error that carries ``error_name`` (the Trino and Presto clients)."""
+    kind = getattr(error, "error_type", None)
+    if kind in _ENGINE_HOST_TYPES or name in _ENGINE_HOST_NAMES or name.startswith("EXCEEDED_"):
+        return NativeHostError(message)
+    if name in _ENGINE_STATIC_ERRORS:
+        return QueryStaticError(message)
+    needed = _ENGINE_DATA_ERRORS.get(name)
+    if needed is None or kind != "USER_ERROR":
+        return QueryExecutionError(message)
+    detail = str(getattr(error, "message", None) or error).lower()
+    if needed and not any(fragment in detail for fragment in needed):
+        return QueryExecutionError(message)
+    return QueryDataError(message)
+
+
+def _error_details(error: BaseException) -> list[tuple[str, str]]:
+    """``(reason, message)`` of each entry of ``errors`` (google.api_core's shape)."""
+    entries = getattr(error, "errors", None)
+    if not isinstance(entries, list | tuple):
+        return []
+    return [
+        (str(e.get("reason", "")), str(e.get("message", "")))
+        for e in entries
+        if isinstance(e, dict)
+    ]
+
+
+def engine_error(error: BaseException, engine: str = "") -> Exception:
+    """What an exception raised while a native engine ran a query means. Four outcomes:
+
+    - ``QueryDataError``: a recognized data-dependent error. Only this one lets confirmation read
+      "the candidate errors natively too".
+    - ``QueryStaticError``: the query text is wrong, whatever the data.
+    - ``NativeHostError``: the engine was not reached, refused the caller, ran out of a resource or
+      cancelled the query.
+    - ``QueryExecutionError``: not recognized.
+
+    The last three leave the finding unverified. Recognition uses the client's structured fields
+    (HTTP status, Trino or Presto error name and type, BigQuery error reason), never the exception
+    text alone. An error that already is one of these classes is returned unchanged, so a
+    connection function can raise ``QueryDataError`` itself.
+    """
+    if isinstance(error, NativeHostError | QueryExecutionError):
+        return error
+    message = f"{type(error).__name__}: {error}"
+    status = _http_status(error)
+    if (
+        isinstance(error, OSError)
+        or type(error).__name__ in _HOST_ERROR_NAMES
+        or (status is not None and (status >= 500 or status in UNREACHABLE_STATUS))
+    ):
+        return NativeHostError(message)
+    name = getattr(error, "error_name", None)
+    if isinstance(name, str):
+        return _engine_named_error(error, name, message)
+    details = _error_details(error)
+    if any(reason in _BIGQUERY_HOST_REASONS for reason, _ in details):
+        return NativeHostError(message)
+    if engine == "bigquery" and status == 400:
+        texts = [text for reason, text in details if reason == "invalidQuery"]
+        if any(_BIGQUERY_STATIC_MESSAGES.match(text) for text in texts):
+            return QueryStaticError(message)
+        if any(_BIGQUERY_DATA_MESSAGES.match(text) for text in texts):
+            return QueryDataError(message)
+    return QueryExecutionError(message)
+
+
+def connect_error(error: BaseException) -> NativeHostError:
+    """A failure to build the client or connection: never a query's error."""
+    return NativeHostError(f"cannot reach the engine: {type(error).__name__}: {error}")
 
 
 @dataclass
@@ -146,7 +324,12 @@ class BigQueryHost(InlineHost):
             raise NativeHostError(
                 f"the query is {len(sql)} characters; BigQuery's limit is about 1 MB of text"
             )
-        client = self._client_now()
+        try:
+            client = self._client_now()
+        except SqlInputError:
+            raise  # the client library is not installed: the caller must be told so
+        except Exception as error:
+            raise connect_error(error) from error
         options: dict[str, Any] = {"use_query_cache": False, "labels": dict(self.labels)}
         try:
             dry = client.query(
@@ -176,7 +359,7 @@ class BigQueryHost(InlineHost):
             rows = list(job.result(timeout=timeout, max_results=max_rows + 1))
             schema = list(getattr(job, "schema", None) or getattr(job.result(), "schema", []))
         except Exception as error:
-            raise QueryExecutionError(f"{type(error).__name__}: {error}") from error
+            raise engine_error(error, "bigquery") from error
         self.records.append(
             {
                 "phase": "run",
@@ -225,14 +408,19 @@ class TrinoHost(InlineHost):
         )
 
     def _execute(self, sql: str, dialect: Dialect, timeout: float, max_rows: int) -> QueryResult:
-        connection = self._connection()
+        try:
+            connection = self._connection()
+        except SqlInputError:
+            raise
+        except Exception as error:
+            raise connect_error(error) from error
         try:
             cursor = connection.cursor()
             cursor.execute(sql)
             rows = cursor.fetchmany(max_rows + 1)
             description = cursor.description or []
         except Exception as error:
-            raise QueryExecutionError(f"{type(error).__name__}: {error}") from error
+            raise engine_error(error) from error
         finally:
             close = getattr(connection, "close", None)
             if close is not None:
@@ -274,7 +462,7 @@ class ConnectionHost(InlineHost):
         if not outcome:
             raise NativeHostError(f"the connection function did not return within {timeout} s")
         if isinstance(outcome[0], BaseException):
-            raise QueryExecutionError(f"{type(outcome[0]).__name__}: {outcome[0]}")
+            raise engine_error(outcome[0])
         columns, rows = outcome[0]
         self.records.append({"phase": "run", "rows": len(rows)})
         return _result(

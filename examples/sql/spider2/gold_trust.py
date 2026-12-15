@@ -1,5 +1,4 @@
-# Proposed fixture: pending owner review.
-# Written by Claude. Turns the baseline run of the owner's BigQuery steps into the "gold trusted"
+# Turns the baseline run of the owner's BigQuery steps into the "gold trusted"
 # label the demo passes to isitright.
 """Write ``gold_trust.json`` from the output of step 4 (``bigquery_steps.py baseline``).
 

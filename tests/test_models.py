@@ -21,6 +21,7 @@ from tests.factories import make_case
 def test_enum_wire_values_are_locked() -> None:
     assert [item.value for item in DivergenceStatus] == [
         "COUNTEREXAMPLE_FOUND",
+        "OBSERVED_FAILURE",
         "NOT_FOUND_WITHIN_BUDGET",
         "INCONCLUSIVE",
         "UNSUPPORTED",
@@ -78,9 +79,17 @@ def test_check_config_defaults_are_locked() -> None:
         "float_relative_tolerance": 1e-9,
         "float_absolute_tolerance": 1e-12,
         "column_vectors": False,
+        "numeric_policy": "strict",
         "null_as_zero": False,
+        "rows_as_set": False,
         "reference_columns": None,
+        "nan_as_zero": False,
+        "booleans_as_numbers": False,
+        "vector_tolerance": "absolute",
+        "vector_sort": "numeric",
+        "empty_results_ignore_columns": False,
         "wall_time_seconds": None,
+        "nested_scope": "path",
     }
 
 

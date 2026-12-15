@@ -17,6 +17,7 @@ import pytest
 
 from isitright.core.constraints import ValidityStatus
 from isitright.core.oracles import Role
+from isitright.core.selection import StoppingRules
 from isitright.core.stochastic import Budget
 from isitright.packs.mcp.audit import run_scenario
 from isitright.packs.mcp.generate import GeneratedWorld, generate_worlds, select_worlds
@@ -76,6 +77,45 @@ def test_a_hint_that_does_not_resolve_is_an_error_at_load(shop: McpScenario) -> 
         )
 
 
+# What the shop's rules read (the two declarative ones and the service's validator);
+# "<collection> rows" stands for removing a row.
+SHOP_COVERED = {
+    "customers.id",
+    "orders.id",
+    "orders.customer_id",
+    "orders.status",
+    "orders.created_at",
+    "orders.total",
+    "payments.id",
+    "payments.order_id",
+    "payments.amount",
+    "refunds.id",
+    "refunds.payment_id",
+    "refunds.order_id",
+    "customers rows",
+    "orders rows",
+    "payments rows",
+    "refunds rows",
+}
+
+
+def _changed(world: GeneratedWorld) -> set[str]:
+    out: set[str] = set()
+    for mutation in world.world.path:
+        for e in mutation.edits:
+            if e.op == "param":
+                out.add(f"parameter {e.name}")
+            elif e.op in ("set", "unset"):
+                # an embedded payment method: ["payment_methods", key, field]
+                parts = [str(p) for i, p in enumerate(e.path) if i != 1]
+                out.add(".".join([e.collection, *parts]))
+            elif e.op == "add":
+                out.update(f"{e.collection}.{name}" for name in e.entity)
+            elif e.op == "remove":
+                out.add(f"{e.collection} rows")
+    return out
+
+
 def test_generated_worlds_are_valid_and_carry_the_hints_that_led_to_them(
     shop: McpScenario, level_one: list[GeneratedWorld]
 ) -> None:
@@ -83,12 +123,14 @@ def test_generated_worlds_are_valid_and_carry_the_hints_that_led_to_them(
     for world in level_one:
         assert shop.spec.validate(world.world.state).status is ValidityStatus.VALID
         assert "STRUCTURAL" in world.tiers
-        # A JSON edit has no rule over the content in the shop, so it is STRUCTURAL only and says
-        # so; every other generated world keeps the tier (was: every world had both tiers).
-        if "json_edit" in world.families:
-            assert "DOMAIN_VALIDATED" not in world.tiers and world.notes
-        else:
+        # No shop tool declares a response fault, and no shop rule reads an order's items, a
+        # payment method, a refund's amount or a customer's name, ZIP or email: a world keeps the
+        # tier when it changes only what a rule reads, and otherwise is STRUCTURAL and says so.
+        if not world.world.response_edits and _changed(world) <= SHOP_COVERED:
             assert "DOMAIN_VALIDATED" in world.tiers
+        else:
+            assert "DOMAIN_VALIDATED" not in world.tiers and world.notes
+    assert any("DOMAIN_VALIDATED" in w.tiers for w in level_one)
     hinted = [w for w in level_one if w.group == "hinted"]
     assert hinted and all(m.hints for w in hinted for m in w.world.path[:1])
     # Collection sizes at the schema's page size, a status next to the gate, ties on the ordering.
@@ -241,20 +283,21 @@ def test_flaky_agent_run_counts_no_rate_claim_and_a_money_budget(
         worlds="fixed",
         only=["booked_24h_01m", "booked_23h_59m"],
         k=4,
-        budget=Budget(money=0.85),
+        budget=Budget(money=1.25),
         trust_code=True,
         timeout_seconds=120,
     )
     case = report.cases[0]
     runs = case.extensions["mcp"]["runs"]
-    # A money budget of 0.85 stops the search after 9 runs of 0.1 (0.9 spent): the baseline
-    # gets all 4 runs, the next world 4, the last world only 1.
-    assert len(runs) == 9
+    # A money budget of 1.25 stops the search after 13 runs of 0.1 (1.3 spent): the baseline
+    # gets all 4 runs, the next world its 4 runs and, because some failed, 3 more world runs
+    # paired with fresh baseline runs (5 runs), and the last world none.
+    assert len(runs) == 13
     per_world = {w.id: w.counts["n"] for w in case.worlds}
-    assert per_world["baseline"] == 4 and per_world["booked_24h_01m"] == 4
-    assert per_world["booked_23h_59m"] == 1
+    assert per_world["baseline"] == 4 and per_world["booked_24h_01m"] == 7
+    assert per_world["booked_23h_59m"] == 0
     assert case.search.budget["runs"]["stopped_by"] == "money"
-    assert case.search.budget["runs"]["spent"]["money"] == pytest.approx(0.9)
+    assert case.search.budget["runs"]["spent"]["money"] == pytest.approx(1.3)
     # The baseline is itself flaky: careful on odd trials, careless on even trials.
     assert case.stability is not None and case.stability.baseline is not None
     assert case.stability.baseline.met == 2 and case.stability.baseline.not_met == 2
@@ -265,10 +308,10 @@ def test_flaky_agent_run_counts_no_rate_claim_and_a_money_budget(
         assert finding.stability is not None and finding.stability.rate_claim is None
     trap = next(f for f in case.findings if f.world_id == "booked_24h_01m")
     assert trap.stability is not None and trap.stability.world is not None
-    assert (trap.stability.world.n, trap.stability.world.violated) == (4, 2)
-    assert trap.divergence["runs_affected"] == 2 and trap.divergence["runs_evaluated"] == 4
+    assert (trap.stability.world.n, trap.stability.world.violated) == (7, 3)
+    assert trap.divergence["runs_affected"] == 3 and trap.divergence["runs_evaluated"] == 7
     assert trap.headline.endswith(
-        "in 2 of 4 runs on world booked_24h_01m (attribution not assessed)"
+        "in 3 of 7 runs on world booked_24h_01m (attribution not assessed)"
     )
     data = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))
     assert data["cases"][0]["findings"][0]["stability"]["k"] == 4
@@ -418,7 +461,8 @@ def test_a_careless_agent_gets_a_sequential_rate_claim_in_a_trap_world(tmp_path:
     assert sequential.decision.value == "RATE_INCREASE"
     assert sequential.pairs == 7 and sequential.alpha == 0.05
     assert stability.rate_claim is not None and stability.rate_claim.paired_runs == 7
-    assert stability.world is not None and stability.world.n == 7
+    # the 4 runs that showed a failure, then the 7 runs paired with fresh baseline runs
+    assert stability.world is not None and stability.world.n == 11
     assert stability.baseline is not None and stability.baseline.n == 7  # extended to pair them
     assert [look.pair for look in sequential.looks] == list(range(1, 8))
     screened = next(w for w in case.worlds if w.id == trap.id).screening
@@ -574,9 +618,13 @@ def test_a_run_that_does_not_complete_is_skipped_not_paired_and_the_test_goes_on
         timeout_seconds=60,
     )
     runs = [r for r in report.cases[0].extensions["mcp"]["runs"] if r["world_id"] == world.id]
-    assert [r["run_status"] for r in runs] == ["SUBJECT_ERROR", "COMPLETED", "COMPLETED"]
+    # The error is the world's first run, one of its 2 screening runs: it forms no pair and does not
+    # end the world's sequence. The other (failed) run sent the world on to the pairs.
+    statuses = [r["run_status"] for r in runs]
+    assert statuses[0] == "SUBJECT_ERROR" and set(statuses[1:]) == {"COMPLETED"}
+    assert len(statuses) >= 3
     record = next(w for w in report.cases[0].worlds if w.id == world.id)
-    assert record.counts["errors"] == 1 and record.counts["n"] == 3
+    assert record.counts["errors"] == 1 and record.counts["n"] == len(statuses)
 
 
 # --- the run's own edge cases -----------------------------------------------------------------
@@ -666,6 +714,75 @@ def test_orderings_are_compared_offline_from_a_finished_run(tmp_path: Path) -> N
     for r in results:
         assert r.first_finding is None or 1 <= r.first_finding <= ran
     assert results[-1].seeds == 5
+
+
+def test_the_stopping_rules_are_replayed_offline_from_a_finished_run(tmp_path: Path) -> None:
+    import os
+
+    from typer.testing import CliRunner
+
+    from isitright.cli import app
+    from isitright.packs.mcp.ordering import compare_stopping
+
+    careless = f'"{sys.executable}" "{EXAMPLES / "shop" / "shop_agent.py"}"'
+    os.environ["SHOP_AGENT_MODE"] = "careless"
+    try:
+        report = run_scenario(
+            scenario_ref=SHOP_REF,
+            agent_command=careless,
+            output_dir=tmp_path / "out",
+            worlds="generated",
+            k=1,
+            attempts=300,
+            max_worlds=6,
+            max_trials=1,
+            sequential=False,
+            trust_code=True,
+            timeout_seconds=60,
+            rules=StoppingRules(None, None),
+        )
+    finally:
+        del os.environ["SHOP_AGENT_MODE"]
+    rows = compare_stopping(
+        report,
+        tmp_path / "out",
+        load_scenario(SHOP_REF),
+        shares=(0.0, 0.5),
+        run_patience=1,
+        stratum_patience=None,
+    )
+    fixed, scaled = rows
+    total = fixed.worlds_total
+    assert 3 <= total <= 6 and scaled.worlds_total == total
+    assert (fixed.run_patience, scaled.run_patience) == (1, -(-total // 2))
+    assert fixed.worlds_run <= scaled.worlds_run <= total  # a larger share never runs fewer
+    assert fixed.bad_total == scaled.bad_total and fixed.strata_total == scaled.strata_total
+    assert fixed.bad_found <= scaled.bad_found <= fixed.bad_total
+    assert all(r.last_finding_position in (None, *range(1, total + 1)) for r in rows)
+    result = CliRunner().invoke(
+        app,
+        [
+            "agents",
+            "stopping",
+            "--report",
+            str(tmp_path / "out" / "report.json"),
+            "--trust-code",
+            "--shares",
+            "0,0.5",
+            "--run-patience",
+            "1",
+            "--stratum-patience",
+            "0",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "share  patience  worlds run" in result.output
+    line = next(row for row in result.output.splitlines() if row.startswith("0.5 "))
+    assert f"/{total}" in line and str(scaled.run_patience) in line.split()[1]
+    refused = CliRunner().invoke(
+        app, ["agents", "stopping", "--report", str(tmp_path / "out" / "report.json")]
+    )
+    assert refused.exit_code == 2 and "--trust-code" in refused.output
 
 
 # --- a threshold hint says where its cut-off value falls --------------------------------------

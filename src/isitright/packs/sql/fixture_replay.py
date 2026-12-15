@@ -19,7 +19,7 @@ from typing import Any
 
 from isitright.core.evidence import AuditReport
 from isitright.packs.sql.analysis import validate_read_only_query
-from isitright.packs.sql.models import QueryResult, ResultColumn
+from isitright.packs.sql.models import SERIALIZED, QueryResult, ResultColumn
 from isitright.packs.sql.replay_comparison import reproduces_disagreement
 from isitright.packs.sql.sqlite_sandbox import (
     QueryResourceLimitError,
@@ -51,8 +51,8 @@ def replay_fixture(report_path: str | Path, fixture_path: str | Path) -> dict[st
     reproduced = reproduces_disagreement(
         reference,
         candidate,
-        QueryResult.model_validate(divergence["reference_result"]),
-        QueryResult.model_validate(divergence["candidate_result"]),
+        QueryResult.model_validate(divergence["reference_result"], context=SERIALIZED),
+        QueryResult.model_validate(divergence["candidate_result"], context=SERIALIZED),
         matches=lambda actual, expected: actual == expected,
     )
     return {

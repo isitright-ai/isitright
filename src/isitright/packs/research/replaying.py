@@ -13,7 +13,18 @@ import json
 from pathlib import Path
 from typing import Any
 
-from isitright.core.evidence import AuditReport, CaseReport, EvalCase, Totals, totals_of
+from isitright.core.evidence import (
+    CASE_VALIDITY_FIRST_FINDING,
+    SCHEMA_VERSION,
+    AuditReport,
+    CaseReport,
+    EvalCase,
+    EvidenceGrade,
+    Totals,
+    describe_graded_findings,
+    describe_validity,
+    totals_of,
+)
 from isitright.core.mutations import World
 from isitright.core.paths import replay_placeholder
 from isitright.core.replay import (
@@ -23,10 +34,11 @@ from isitright.core.replay import (
     replay,
     write_artifact,
 )
+from isitright.core.shown import check_artifact_world
 from isitright.packs.research.agents import STAND_INS, ResearchTask, ToolClient
 from isitright.packs.research.documents import COLLECTION
 from isitright.packs.research.oracle import judge
-from isitright.packs.research.retrieval import FrozenIndex, FrozenStats, ToolHost
+from isitright.packs.research.retrieval import FrozenStats, ToolHost, build_index
 from isitright.packs.research.runs import RecordedRun
 
 
@@ -38,7 +50,7 @@ def rerun(artifact: ReplayArtifact) -> dict[str, Any]:
     baseline = RecordedRun.model_validate(inputs["baseline_run"])
     recorded = RecordedRun.model_validate(inputs["world_run"])
     docs = list(world.state.entities(COLLECTION))
-    host = ToolHost(FrozenIndex(stats, docs), world.response_edits)
+    host = ToolHost(build_index(stats, docs), world.response_edits)
     trace_ok = True
     for event in recorded.trace:
         if event["name"] not in ToolHost.TOOLS:
@@ -56,7 +68,7 @@ def rerun(artifact: ReplayArtifact) -> dict[str, Any]:
     subject = inputs["subject"]
     name = str(subject["name"]).split("(")[0]
     if subject["kind"] == "stand_in" and name in STAND_INS and recorded.seed is not None:
-        again_host = ToolHost(FrozenIndex(stats, docs), world.response_edits)
+        again_host = ToolHost(build_index(stats, docs), world.response_edits)
         agent = STAND_INS[name](task)
         report = agent.run(ToolClient(again_host), task, recorded.seed)
         observed["subject_rerun_same_report"] = report == recorded.report
@@ -118,14 +130,22 @@ def write_outputs(
     artifacts: dict[str, ReplayArtifact],
     exports: dict[str, dict[str, Any]],
     cannot_judge: list[dict[str, Any]] | None = None,
+    *,
+    include_observed: bool = False,
 ) -> list[Path]:
     """Write the report, a replay artifact and an eval case per finding, findings-cases.md, and
-    (when any run could not be judged) cannot-judge.jsonl with every such run's full answer."""
+    (when any run could not be judged) cannot-judge.jsonl with every such run's full answer.
+
+    A finding graded ``OBSERVED_FAILURE`` gets its replay artifact but no eval case unless
+    ``include_observed``: no paired test decided that its world raises the failure rate."""
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for finding in report.findings:
         number = finding.finding_id.rsplit(":", 1)[1]
         artifact = artifacts[finding.finding_id]
+        check_artifact_world(
+            artifact.world, finding.world_fingerprint, "replay artifact", finding.finding_id
+        )
         path = out_dir / f"{number}.replay.json"
         digest = write_artifact(path, artifact)
         finding.replay.artifact = path.name
@@ -133,14 +153,19 @@ def write_outputs(
         finding.replay.command = (
             f"isitright research replay {replay_placeholder(out_dir, path.name)}"
         )
+        written.append(path)
+        if finding.evidence_grade is EvidenceGrade.OBSERVED_FAILURE and not include_observed:
+            finding.export = None  # held back; `research export --include-observed` writes it
+            continue
         export = EvalCase.model_validate(exports[finding.finding_id])
         export_path = out_dir / f"{number}.eval-case.json"
         export_path.write_text(
             json.dumps(export.model_dump(mode="json"), indent=2, sort_keys=True) + "\n", "utf-8"
         )
-        written.extend([path, export_path])
+        finding.export = export_path.name
+        written.append(export_path)
     audit = AuditReport(
-        schema_version="0.8",
+        schema_version=SCHEMA_VERSION,
         pack="research",
         kind="case",
         cases=[report],
@@ -183,6 +208,19 @@ def cases_markdown(report: CaseReport) -> str:
         f"Mode: {ext.get('mode')}. Status: {report.divergence_status.value}.",
         "",
     ]
+    if report.validity_summary:
+        lines += [
+            describe_validity(report.validity_summary, CASE_VALIDITY_FIRST_FINDING),
+            "",
+        ]
+    cap = ext.get("finding_cap") or {}
+    if sum(cap.get("omitted", {}).values()):
+        lines += [
+            f"{sum(cap['omitted'].values())} disagreeing world(s) left out by the limit of "
+            f"{cap['limit']} findings: {json.dumps(cap['omitted'])} (discovered: "
+            f"{json.dumps(cap['discovered'])}).",
+            "",
+        ]
     classes = {c["finding"]: c for c in ext.get("proposed_classification", [])}
     for finding in report.findings:
         d = finding.divergence
@@ -209,7 +247,10 @@ def cases_markdown(report: CaseReport) -> str:
             f"Shown world is minimized: {d['shown_world_is_minimized']}; "
             f"reproduces on it: {d['reproduces_on_shown_world']}",
             f"Scope: {d['scope']}",
+            f"Evidence grade: {finding.evidence_grade.value if finding.evidence_grade else 'none'}",
         ]
+        if finding.fault_model:
+            lines.append(f"Fault model: {finding.fault_model}")
         if finding.finding_id in classes:
             c = classes[finding.finding_id]
             lines.append(
@@ -219,6 +260,7 @@ def cases_markdown(report: CaseReport) -> str:
         lines.append("")
     if not report.findings:
         lines.append("No findings.")
+    lines += describe_graded_findings(report)
     skipped = ext.get("cannot_judge") or {}
     if skipped.get("runs"):
         lines += [

@@ -1,4 +1,4 @@
-# Proposed fixture: pending owner review (the invented corpus and the expected ranks).
+# The corpus is invented.
 """Frozen BM25 and the two tools. Each test names the wrong implementation it would catch."""
 
 from __future__ import annotations

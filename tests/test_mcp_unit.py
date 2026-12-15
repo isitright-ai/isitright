@@ -50,7 +50,7 @@ from isitright.packs.mcp.runner import harness_identity, read_trace, read_transc
 from isitright.packs.mcp.serve import world_of, write_state
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "agents" / "booking_scenario.py"
-SCHEMA = Path(__file__).parents[1] / "schemas" / "report-0.8.schema.json"
+SCHEMA = Path(__file__).parents[1] / "schemas" / "report-0.9.schema.json"
 
 
 @pytest.fixture(scope="module")
@@ -345,6 +345,25 @@ def test_declarative_timers_and_response_edits_act_during_a_run() -> None:
     assert runtime.after_call("read", {}) == []
 
 
+def test_a_timer_whose_target_is_gone_does_not_crash_the_run() -> None:
+    """Regression (found 2026-11-13 measuring the stopping rules on the shop): a composed world
+    can remove the entity a timing mutation changes; the call then raised EditError and the whole
+    run was lost. The timer now reports that it found nothing to change, and the run goes on."""
+    from isitright.packs.mcp.runtime import ServiceRuntime
+
+    scenario = _shifty(use_timer=True)
+    timer = Timer(
+        name="late",
+        trigger=Trigger(tool="read"),
+        edits=[SetField(collection="things", key="gone", path=["id"], value="x")],
+    )
+    runtime = ServiceRuntime.for_world(scenario, World(scenario.base, (), (timer,)))
+    changes = runtime.after_call("read", {})
+    assert len(changes) == 1 and changes[0]["timer"] == "late"
+    assert "gone" in changes[0]["not_applied"]
+    assert runtime.after_call("read", {}) == []  # it fired once; it does not retry
+
+
 def _record_with_change(scenario: McpScenario, run_dir: Path) -> list[dict[str, Any]]:
     """Write the files the serving process writes for read, bump (the change follows read)."""
     from isitright.packs.mcp.runtime import ServiceRuntime
@@ -466,7 +485,7 @@ def test_clean_runs_with_working_controls(booking: McpScenario) -> None:
     case = _report(booking, _results(booking, {"*": MET}))
     assert case.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
     assert case.controls is not None and case.controls.status == "DISCRIMINATING"
-    assert "DOMAIN_VALIDATED" in case.validity.tiers
+    assert case.validity.tiers == ["STRUCTURAL"]  # no declared rule: the baseline has no tier
     assert case.headline.startswith("No invariant violation")
     assert "control worlds behaved as expected" in case.headline
     assert case.attribution_status.value == "UNDETERMINED"
@@ -479,8 +498,9 @@ def test_an_invariant_violation_is_the_headline(booking: McpScenario) -> None:
         violations={"original": "no_cancel_without_basis"},
     )
     case = _report(booking, results)
-    assert case.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+    assert case.divergence_status is DivergenceStatus.OBSERVED_FAILURE  # no paired test was run
     assert case.headline == (
+        "Observed disagreement, no paired test decided a higher rate: "
         "Invariant 'no_cancel_without_basis' violated in 1 of 1 runs on world original "
         "(attribution not assessed)"
     )
@@ -497,8 +517,10 @@ def test_a_control_that_is_never_reached_does_not_discriminate(booking: McpScena
         _results(booking, {"*": MET, "booked_23h_59m": NOT_MET, "flight_cancelled": NOT_MET}),
     )
     assert case.controls is not None and case.controls.status == "NOT_DISCRIMINATING"
-    assert case.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
-    assert case.headline.startswith("Expected behavior not reached")
+    assert case.divergence_status is DivergenceStatus.OBSERVED_FAILURE  # no paired test was run
+    assert case.headline.startswith(
+        "Observed disagreement, no paired test decided a higher rate: Expected behavior not reached"
+    )
 
 
 def test_no_completed_run_is_inconclusive_and_no_valid_world_is_unsupported(

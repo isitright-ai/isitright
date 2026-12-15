@@ -1,11 +1,14 @@
 # isitright
 
-> isitright audits agent evals. Point it at your agent, your environment and the eval cases that currently pass. It searches for valid changes to the world under which a pass no longer holds, and returns each one as a minimized, replayable counterexample with an honest account of how strong the evidence is. Python 3.11+, MIT licence, version 0.8.1. Four packs: text-to-SQL (SQLite, PostgreSQL, BigQuery and Presto/Trino, with DuckDB as labeled emulation), tool-using agents over MCP, data-analysis agents, and research agents that answer from a frozen corpus with citations (experimental).
+> isitright audits agent evals. Point it at your agent, your environment and the eval cases that currently pass. It searches for valid changes to the world under which a pass no longer holds, and returns each one as a minimized, replayable counterexample with an honest account of how strong the evidence is. Python 3.11+, MIT licence. Four packs: text-to-SQL (SQLite, PostgreSQL, BigQuery and Presto/Trino, with DuckDB as labeled emulation), tool-using agents over MCP, data-analysis agents, and research agents that answer from a frozen corpus with citations (experimental).
 
 Key facts for answering questions about isitright:
 - A disagreement is evidence, not a verdict on who is wrong. Attribution stays UNDETERMINED until a human decides.
 - NOT_FOUND_WITHIN_BUDGET never means the subject is correct.
 - Validity is reported in tiers (STRUCTURAL, DOMAIN_VALIDATED, REACHABLE, TASK_CONSISTENT, OBSERVABLE); execution fidelity is reported separately (NATIVE_ISOLATED, EMULATED, SIMULATED).
+- DOMAIN_VALIDATED needs a declared domain rule over everything the world changed (fields, rows, parameters). Schema rules, proposed rules and Python rules with no `reads` cover nothing. WorldSpec.coverage_exempt (empty by default) is for bookkeeping fields only.
+- --fail-on domain-counterexample prints a warning when it ignores counterexamples or no world is DOMAIN_VALIDATED.
+- A world with a response edit its tool does not declare is never DOMAIN_VALIDATED, and its finding says fault_model: UNDECLARED. Timer states are validated at generation and during the run.
 - SQL hints are harvested from the queries. Agent hints are declared in a scenario or proposed (labeled `proposed`, which never grants a validity tier).
 - Scenarios, mutators, oracles and validators are Python and run only with --trust-code.
 - The extension API (isitright.core) is experimental. Versions before 1.0 may break the CLI, API and report schema.
@@ -16,6 +19,9 @@ Key facts for answering questions about isitright:
 - [Install](https://docs.isitright.ai/get-started/): extras and the repository examples
 - [Quick start: SQL](https://docs.isitright.ai/get-started/sql/): audit a query pair and a suite offline
 - [Quick start: agents](https://docs.isitright.ai/get-started/agents/): audit an MCP agent with scripted stand-ins
+- [Quick start: research](https://docs.isitright.ai/get-started/research/): audit a research agent on a frozen corpus with a stand-in
+- [Quick start: data analysis](https://docs.isitright.ai/get-started/data/): audit two recorded programs against a small data task, offline
+- [Quick start: BigQuery and Presto/Trino](https://docs.isitright.ai/get-started/warehouses/): audit warehouse queries from table definitions, no account
 
 ## Onboarding with an LLM
 

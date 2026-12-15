@@ -1,6 +1,5 @@
-# Proposed fixture: pending owner review.
-# Written by Claude. The gold SQL is Spider 2.0's and the candidate SQL is schemagate's (Claude
-# Sonnet 5.5); this script writes neither. It selects tasks by a rule fixed before any audit ran,
+# The gold SQL is Spider 2.0's and the candidate SQL is schemagate's; this script writes neither.
+# It selects tasks by a rule fixed before any audit ran,
 # copies what the demo needs, and applies ONE mechanical rewrite (wildcard tables) identically to
 # gold and candidate, keeping the originals beside the rewrites.
 """Prepare the Spider 2.0-lite BigQuery demo data from two local clones (read only).

@@ -1,11 +1,12 @@
 # Provenance
-# Author:   an OpenAI model, via the owner as conduit (exact model name: owner to confirm).
+# Author:   the agent-loop author, via the owner as conduit.
 # Brief:    2026-10-28-brief-B-agent-loop.md. Returned with requirements.txt and a readme.
 # Received: 2026-10-28.
-# Reviewed: read in full by Claude (Sonnet 5.5) on 2026-10-28 before it was run.
+# Reviewed: read in full by the coding assistant on 2026-10-28 before it was run.
 # Changes:  one line, in check_mcp(): the f-string held a backslash inside its expression, which
 #           is a SyntaxError on Python 3.11 (the brief's target). The newline escape is now
 #           computed outside the f-string. Nothing else differs from the returned file.
+# Header:   reworded 2026-12-07 to use role labels; the code below is unchanged.
 
 """A small, transparent MCP tool-calling agent for Anthropic and OpenAI."""
 

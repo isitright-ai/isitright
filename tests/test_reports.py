@@ -13,6 +13,7 @@ from isitright.core.evidence import (
     OracleRecord,
     ValidityRecord,
 )
+from isitright.core.shown import built_from
 from isitright.packs.sql.models import (
     CanonicalValue,
     CanonicalValueKind,
@@ -29,7 +30,7 @@ def test_writes_deterministic_json_and_markdown(tmp_path: Path) -> None:
 
     assert paths == [tmp_path / "case_report.json", tmp_path / "case_report.md"]
     payload = json.loads(paths[0].read_text(encoding="utf-8"))
-    assert payload["schema_version"] == "0.8"
+    assert payload["schema_version"] == "0.9"
     markdown = paths[1].read_text(encoding="utf-8")
     assert "No difference found within the budget" in markdown
     assert "Technical details" in markdown
@@ -89,6 +90,8 @@ def _counterexample_case(case_id: str, *, generated: bool) -> CaseReport:
         },
         fidelity=FidelityRecord(found_on="NATIVE_ISOLATED", engine="sqlite 3"),
         minimization={"complete": True, "attempts": 3, "rows_before": 15, "rows_after": 2},
+        world_fingerprint="a" * 16,
+        built_from=built_from("a" * 16, "validity", "world_diff", "divergence", "replay"),
         headline="Evidence recorded for review",
     )
     return make_case(

@@ -1,7 +1,7 @@
 # Proposed fixture: pending owner review
 """Write the constructed stand-in programs as recorded programs (JSONL).
 
-Every program is labeled ``constructed_stand_in``: written by Claude, not produced by an agent.
+Every program is labeled ``constructed_stand_in``: constructed, not produced by an agent.
 
     python write_programs.py <out.jsonl>
 """
@@ -18,7 +18,7 @@ from programs import CORRECT, MISTAKES  # noqa: E402
 
 from isitright.packs.data.programs import ProgramSource, RecordedProgram, write_programs  # noqa: E402
 
-NOTE = "constructed stand-in written by Claude; not an external agent's output"
+NOTE = "constructed stand-in program; not an external agent's output"
 
 
 def stand_ins() -> list[RecordedProgram]:

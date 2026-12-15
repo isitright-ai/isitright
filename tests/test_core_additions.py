@@ -58,7 +58,7 @@ def test_numeric_comparator_handles_non_finite_values_and_non_numbers() -> None:
     assert cmp.compare("abc", 1.0).inconclusive
     with pytest.raises(ValueError, match="basis"):
         NumericComparator(0.1, 0.0, "")
-    with pytest.raises(ValueError, match="non-negative"):
+    with pytest.raises(ValueError, match="finite and non-negative"):
         NumericComparator(-1.0, 0.0, "x")
 
 

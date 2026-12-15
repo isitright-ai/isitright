@@ -23,7 +23,7 @@ from isitright.packs.sql.state import DatabaseState, TableState
 from isitright.packs.sql.warehouse_ddl import parse_warehouse_schema
 from isitright.packs.sql.warehouse_sql import parse_query, resolve_tables
 
-# Proposed fixture: pending owner review (constructed schema and queries, written by Claude).
+# The schema and queries are constructed.
 BQ_DDL = "CREATE TABLE `proj.shop.items` (id INT64 NOT NULL, tags ARRAY<INT64>, name STRING)"
 BQ_LEFT = "SELECT t.id, tag FROM `proj.shop.items` AS t LEFT JOIN UNNEST(t.tags) AS tag"
 BQ_CROSS = "SELECT t.id, tag FROM `proj.shop.items` AS t CROSS JOIN UNNEST(t.tags) AS tag"
@@ -243,6 +243,18 @@ def test_the_unminimized_world_is_tried_when_the_minimized_one_does_not_reproduc
     results = [a["result"] for a in finding.divergence["native_confirmation"]]
     assert results == ["agree", "differ"]
     assert finding.fidelity.verified_on == "NATIVE_INLINE"
+    # N5: verified_on describes the world shown. That is the larger world the native engine
+    # differed on; the minimized world, which agreed there, is attached as emulated and unverified.
+    assert finding.minimization["shown"] == "unminimized"
+    attached = finding.divergence["minimized_world"]
+    assert attached["fidelity"] == "EMULATED" and attached["verified"] is False
+    assert attached["native_result"] == "agree"
+    rows = sum(len(r) for r in finding.divergence["candidate_state"].values())
+    assert (
+        rows
+        == finding.minimization["rows_before"]
+        > sum(len(r) for r in attached["candidate_state"].values())
+    )
 
 
 def test_a_world_that_minimization_did_not_change_is_confirmed_once() -> None:

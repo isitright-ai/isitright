@@ -1,4 +1,4 @@
-# Proposed fixture: pending owner review (the rules encode what "valid" means for a corpus).
+# The rules encode what "valid" means for a corpus.
 """The document model, the loader and the validity rules. Each rule has a state that breaks it."""
 
 from __future__ import annotations

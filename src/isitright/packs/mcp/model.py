@@ -37,6 +37,9 @@ WORLD_CHANGE = "__world_change__"
 """Trace name of the pseudo-event recorded when the world changes during a run. It is not a tool
 call: counts of calls exclude it, and replay re-applies the change instead of calling it."""
 
+INVALID_WORLD_FILE = "invalid_world.json"
+"""Written into a run directory when a change during the run left a state the rules reject."""
+
 _ID = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 

@@ -1,5 +1,4 @@
-# Proposed fixture: pending owner review.
-# Written by Claude. A local Trino server for `isitright sql check --confirm trino`: the version
+# A local Trino server for `isitright sql check --confirm trino`: the version
 # the 0.7 Presto fixtures were confirmed on (484), the `memory` catalog, bound to this machine only.
 #
 #   docker compose -f examples/sql/trino/docker-compose.yml up -d --wait

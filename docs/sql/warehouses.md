@@ -6,7 +6,8 @@ can then be confirmed on your own engine with the state written into the query t
 
 !!! note "Every finding starts as emulated"
     DuckDB is not BigQuery and is not Presto. A finding is reported `found_on: EMULATED` until a
-    native host re-runs it and gets the same disagreement (`verified_on: NATIVE_INLINE`). A
+    native host re-runs it and the two queries disagree there too (`verified_on: NATIVE_INLINE`;
+    [not necessarily in the same way](#confirming-a-finding)). A
     divergence that does not reproduce natively is an emulation artifact: it is counted and
     listed, and it is not a counterexample.
 
@@ -34,6 +35,17 @@ isitright sql check --dialect bigquery --schema schema.sql \
 ```
 
 A runnable offline example is in `examples/sql/bigquery/`.
+
+### What the Presto family claims rest on
+
+Four statements about Presto, Trino and PrestoDB are different, and none stands for another:
+
+| Level | Status |
+|---|---|
+| Presto-family SQL searched on DuckDB: emulated | Every `presto` and `trino` finding starts `EMULATED`. DuckDB's behavior is not Presto's. |
+| Native fidelity: tested on Trino | The Presto fixtures are confirmed on a local Trino 484 (2026-11-08); a fixture's `confirmed=True` says Trino, not PrestoDB. |
+| PrestoDB connection: implemented | `--confirm connection` reaches a PrestoDB through your function, and `examples/sql/prestodb/smoke.py` can record its answers; both are tested against a fake connection only. |
+| PrestoDB native fidelity: not established | No PrestoDB server has been run and no fixture states a difference between PrestoDB and Trino. A difference is recorded only after a real run. |
 
 ## Table definitions
 
@@ -91,15 +103,47 @@ error that names it. The values and the original texts are recorded in
 
 - State values are JSON: a struct is a mapping, an array a list, a map a list of `[key, value]`
   pairs. The declared type stays with the column, so loading into an engine is exact.
-- **Generation is scoped to the columns the queries read** (by `UNNEST`, dot access, or a function
-  on the column). A nested column no query reads is NULL if it can be, else its smallest valid
-  value; a referenced array holds one element, so emptying it is a change. This keeps a Google
-  Analytics row (hundreds of nested fields) small.
-- **Known limit: scoping is per column, not per path inside it.** If a query reads only
-  `items[].qty`, the whole `items` column is still generated and mutated, `sku` included.
-  That costs search budget (it is spent on fields no query reads) and can leave extra
-  fields in a counterexample; it never produces a wrong finding. Per-path scoping is
-  planned: it needs the references resolved through `UNNEST`, joins, CTEs and subqueries.
+- **Generation is scoped to the paths the queries read** (new in 0.9; 0.7 and 0.8 scoped to the
+  column). A nested column no query reads is NULL if it can be, else its smallest valid value. In a
+  column a query reads, only the fields it reads are generated and mutated: if a query reads only
+  `items[].qty`, `sku` and every other field of `items` start as NULL (where the type allows it) and
+  no mutation touches them, so a Google Analytics row (hundreds of nested fields) stays small and a
+  counterexample shows the fields that matter. An array a query iterates holds one element, so
+  emptying it is a change.
+- **What counts as read.** A reference is followed through dot access (`s.b.c`), array subscripts
+  (`items[OFFSET(0)].qty`), `UNNEST` aliases (BigQuery `UNNEST(items) AS i`, Presto and Trino
+  `UNNEST(items) AS u(qty, sku)`, in `FROM`, `CROSS JOIN` and `LEFT JOIN`), an `UNNEST` of an alias
+  (arrays inside arrays), and columns a CTE or a derived table passes through, with or without a
+  column list. Anything else reads the **whole column**: a `SELECT *`, a map subscript, a value
+  passed whole to a function (`ARRAY_LENGTH(items)`), a table, alias, CTE or derived table used as
+  a value (`TO_JSON_STRING(t)`), the elements compared in `x IN UNNEST(labels)`, a projection under
+  `DISTINCT` or named by position in `GROUP BY` or `ORDER BY` (`GROUP BY 1`, `GROUP BY ALL`) in a
+  CTE or derived table, lambdas, and any chain that cannot be followed. A BigQuery `UNNEST`
+  exposes its struct fields by name, with or without an alias (`SELECT qty FROM t, UNNEST(items)
+  AS i`), which are followed; `COUNT(*)` over it, and `i.qty`, read what they read. A name that is an alias in one subquery
+  and a table, a CTE or a column in another stands for every one of them (the scopes are not
+  tracked); each column behind a name is followed on its own, and one that lacks the next field
+  is dropped without dropping the others. The fallback
+  never excludes a path the query reads; it gives up the narrowing, and a wider scope can change
+  the order of the search and so spend a finite budget differently.
+- **A constraint keeps its column whole.** A column that your domain-constraints document names
+  (as a property, in `required` or `dependentRequired`, behind a `$ref` or `allOf`) is generated
+  and mutated whole even if no query reads the field the constraint needs; otherwise that field
+  would be NULL and no valid world could be built. A document that constrains properties by
+  pattern or name cannot be read, and neither can a custom validator, so every nested column a
+  query reads stays whole. The report shows these columns as `*`. A constraint on a nested column
+  that no query reads is not generated: the column is NULL where it may be, and if the constraint
+  needs a value there, no valid world exists and the audit is inconclusive. That holds for both
+  scopes.
+- **`--nested-scope column`** (or `CheckConfig(nested_scope="column")`) restores the 0.7 behavior.
+  The report records which scope ran and the paths per column in `extensions.sql.nested_scope`
+  (`[*].qty` is a field of every element; `(column) (array only)` is an array iterated without
+  reading its elements; `*` is the whole column). Per-path against per-column is tested on every
+  nested fixture of the suite: where the defect is known, both find it with the same validity tier,
+  the same change and difference, and a replay that reproduces it.
+- **The default changed in 0.9.** Existing warehouse audits can generate different worlds, spend
+  different attempts and find different things than under 0.8. Replay never regenerates a world: a
+  report from an earlier run reproduces on the states it recorded.
 - **Mutations**: an array emptied or set to NULL, an element set to NULL, removed or duplicated,
   elements reversed, a struct field or a struct set to NULL, a map entry removed. Map entries are
   never reordered. Numeric leaves are moved by the JSON family.
@@ -148,6 +192,22 @@ generated world skips that world; it is not a finding.
 Only the worlds of a finding are sent. First the minimized world; if it does not reproduce, the
 unminimized divergent world. Both outcomes are in `native_confirmation`. Each confirmation is two
 queries.
+
+The finding shows the world that was confirmed. If the minimized world differs natively, it is the
+world shown. If only the larger world differs there, the larger world is shown, `verified_on` and the
+`VERIFIED` note describe it, and the minimized world is attached as `divergence.minimized_world`,
+labeled `EMULATED` and `verified: false` with its native result (`agree`), so a reader never takes a
+reproducer for a world the native engine did not confirm. If neither differs, the divergence is an
+emulation artifact and no finding is reported.
+
+`verified_on` means that your engine showed the same **category** of disagreement on the world
+shown as DuckDB did: the candidate errors, the row counts differ, or the rows have the same count
+and different values (`fidelity.verification.found_category` and `native_category` say which). If
+your engine disagrees on that world in another way, the verification is `DIFFERENT_CATEGORY` and
+`verified_on` stays empty: the disagreement that was found is not confirmed, and both observations
+are kept (the emulated outputs and the headline are what DuckDB showed; `divergence.native_results`
+holds what your engine returned). Read both before relying on how the queries differ. The category
+is coarse: two disagreements of one category can still have different causes.
 
 The text sent has every table replaced by inline rows, typed so that an empty table and an empty
 array are well typed:
@@ -207,6 +267,26 @@ isitright sql check --dialect presto --schema t.sql --reference gold.sql --candi
 isitright sends only inline text, one query per call. No table has to exist and no data leaves your
 network: the search ran offline from DDL, and the engine sees only query text.
 
+### PrestoDB
+
+The Presto fixtures are confirmed on **Trino**, which is not PrestoDB. To run them on PrestoDB
+through your own connection (your function, trusted code, your credentials; no table is read):
+
+```console
+python examples/sql/prestodb/smoke.py out.json --connection my_module:run --trust-code ^
+  --engine-version <server version> --observations tests/warehouse_native_observations.json
+```
+
+Each of the Presto fixtures is sent as inline text; the outcome (rows or an error) is compared with
+the fixture's recorded outcome and, with `--observations`, stored as a record for the engine
+`prestodb` beside the Trino and BigQuery ones. An error counts as the expected one only when it is
+a recognized data error (below); otherwise it is recorded as `UNRECOGNIZED_ERROR`. A connection error stops the run instead of being
+counted as an outcome. `examples/sql/prestodb/connection_example.py` is a function for the
+`presto-python-client` package that reads its settings from environment variables. **Status:** the
+script is tested against a fake connection only; no fixture states a difference between PrestoDB and
+Trino, because none has been observed (a difference can be recorded in a fixture's
+`extra["native_prestodb"]` after a real run).
+
 ### Trino
 
 `--confirm trino` uses the `trino` client (`isitright[trino]`, not part of `isitright[all]`)
@@ -260,8 +340,41 @@ and the difference say so). Example: the reference uses `SAFE_CAST(s AS INT64)` 
   artifact and is excluded, as for any other divergence. On BigQuery the error must come from running
   the query: an error at the dry run is a static error and leaves the finding unverified. A Trino
   server reports static and run-time errors alike, so there the check cannot tell them apart.
-- This applies to the BigQuery, Presto and Trino dialects. SQLite and PostgreSQL keep their earlier
-  rule (a query error on a world skips that world).
+- This applies to every dialect and engine since 0.9. On **PostgreSQL** (SQLSTATE class 22, data
+  exceptions such as an invalid integer, a division by zero, a numeric overflow, and class 21, a
+  scalar subquery that returns several rows), on the **DuckDB emulation of PostgreSQL**
+  (conversion, out-of-range and invalid-input errors) and on **SQLite** (`integer overflow`,
+  `malformed JSON`, `JSON cannot hold BLOB values`; SQLite has few, because a `CAST` never fails and
+  division by zero is NULL) a data error of the candidate is the finding, and a data error of the
+  reference skips that world. Every other error is as before: a query error on SQLite skips the
+  world, and on PostgreSQL it stops the audit as `INCONCLUSIVE`, except a query cancelled by the
+  per-query timeout (`--timeout`), which skips the world as on SQLite. SQLSTATE 57014 also covers a
+  user request and `pg_cancel_backend`; only a cancellation that names the
+  statement timeout counts as a timeout, and any other still stops the audit. A finding found on DuckDB is
+  re-run on PostgreSQL like any other.
+- **Only a recognized data error confirms.** Natively, an error of the candidate is sorted into
+  one of four classes, from the client's structured fields and never from the message of an
+  unknown exception alone:
+
+    | Class | Recognized by | Confirms |
+    |---|---|---|
+    | Data error | Trino and Presto, with `error_type` `USER_ERROR`: `DIVISION_BY_ZERO`, `INVALID_CAST_ARGUMENT`, `NUMERIC_VALUE_OUT_OF_RANGE`, `SUBQUERY_MULTIPLE_ROWS`, and `INVALID_FUNCTION_ARGUMENT` for an array subscript or a map key; BigQuery HTTP 400 `invalidQuery` with a message starting `division by zero`, `Array index ... is out of bounds`, `Integer Overflow`, `Array cannot have a null element` or `Bad int64 value`; a `QueryDataError` your function raises | yes |
+    | Static query error | Syntax, unknown column, table or function, type mismatch | no |
+    | Host or resource error | Network error or transport timeout; HTTP 401, 403, 407, 408, 429 or 5xx; Trino resource, internal and external errors and cancellations; BigQuery rate limit, quota, backend, internal, resource, timeout and stopped reasons | no |
+    | Unknown | Everything else, including HTTP 404, 409, 412, 422 and 499 | no |
+
+    Without a confirmation the emulated finding is still reported, unverified, with the error in the
+    verification note. The list is deliberately short: a data error missing from it costs a
+    confirmation, not a finding. A function you supply with `--connection` raises
+    `isitright.packs.sql.QueryDataError` for an error the data causes (or lets through a client
+    exception that carries a recognized `error_name` and `error_type` `USER_ERROR`), and `OSError` (for example
+    `ConnectionError`) when it cannot reach the engine. Because the state is inlined as literals,
+    a Trino or Presto cast of a constant in the query text that always fails is not told apart from
+    one that fails on the data. BigQuery's other data errors (a bad value of another type, an invalid
+    date or time, a scalar subquery with several rows, other overflow wordings) stay unknown until
+    their message text is observed or documented. `Bad int64 value` is taken from Google's
+    documentation, and the Trino overflow and scalar subquery names from Trino's source; neither has
+    been observed on a server, and no PrestoDB server has been run.
 - In the report the candidate's result is one `query_error` column holding the first line of the
   error message, so a replay and an exported eval case reproduce it.
 
@@ -269,15 +382,65 @@ and the difference say so). Example: the reference uses `SAFE_CAST(s AS INT64)` 
 
 Spider 2.0's evaluator needs options the strict default does not have, all recorded in the report:
 `--column-policy contained` (each reference column equals some candidate column, at any position),
-`--reference-columns 0,2` (only those reference columns), `--column-vectors`, `--null-as-zero`, and
+`--reference-columns 0,2` (only those reference columns), `--column-vectors`, `--null-as-zero`, `--nan-as-zero`, and
 `--float-atol 0.01`. With unordered comparison, columns are compared as independent sorted vectors.
+
+Two benchmark-inspired presets adopt an evaluator's notion of equivalence. That notion can itself be wrong (a relative tolerance accepts large absolute errors; a text sort pairs unlike values), so without a preset every benchmark rule is off and isitright compares as described above. Each rule is a field of `CheckConfig` and of the report's `comparison_policy`, so replay and exported eval cases apply what was recorded.
+
+| Preset | Sets | Derived from |
+| --- | --- | --- |
+| `bird` | unordered rows compared as a **set** (duplicates collapse), positional columns, `numeric_policy: by_value`, exact floats, NULL equals NULL and not 0, `empty_results_ignore_columns` | `calculate_ex` in `bird-bench/mini_dev` (commit `1c49a375`, `evaluation/evaluation_ex.py`) and `execute_sql` in `AlibabaResearch/DAMO-ConvAI` (commit `faf75467`, `bird/llm/src/evaluation.py`): `set(predicted_res) == set(ground_truth_res)` on the rows `fetchall()` returns |
+| `spider2` | `column_policy: contained`, unordered, `column_vectors`, `null_as_zero`, `nan_as_zero`, `booleans_as_numbers`, `vector_sort: text`, `vector_tolerance: isclose` with `float_relative_tolerance: 1e-9` and `float_absolute_tolerance: 0.01`, `numeric_policy: by_value` | `compare_pandas_table` in `xlang-ai/Spider2` (commit `cafb8673`, `spider2-lite/evaluation_suite/evaluate.py`; the snow suite has the same function) |
+
+What each preset rule changes, and what a regular comparison does instead:
+
+| Rule | Under the preset | Regular isitright |
+| --- | --- | --- |
+| `vector_tolerance: isclose` (`spider2`) | numbers in column vectors use `math.isclose` with both tolerances, so 1000000000000 and 1000000000500 match | column vectors apply the absolute tolerance only |
+| `vector_sort: text` (`spider2`) | an unordered column is sorted by the text of each value, so `[5, 10.001]` is compared as `[10.001, 5]` and differs from `[5, 9.999]` | columns are sorted by value |
+| `nan_as_zero` (`spider2`) | a numeric NaN is 0; text is never read as NaN | NaN is not 0 |
+| `booleans_as_numbers` (`spider2`) | true is 1 and false is 0 | a boolean is not a number |
+| `empty_results_ignore_columns` (`bird`) | two results without rows match whatever their columns | the columns must agree |
+
+**Evidence.** Three things are kept apart. The *reading* is what each evaluator's source appears to do, written by hand before any run. The *observation* is what the pinned evaluator functions returned when they were run once, on 2026-12-13, on the 37 synthetic cases of `benchmarks/preset_harness/cases.json` (`benchmarks/preset_harness/results/`); it agreed with the reading on all 37. The presets of that time differed from the evaluators on seven cases, and five of the rules above were added or changed to follow them. The changed presets were then run against the same evaluator functions, once, on 2026-12-13 (commit `3864fca`, `benchmarks/preset_harness/results-3864fca49b78/`): the evaluators answered as before, and the presets agreed with them on 35 of the 37 cases, all but the two below. `tests/preset_conformance_cases.json` records the observed answers and what each preset answers.
+
+**Intentional differences.** `compare_pandas_table` reads results back from CSV, so pandas' type inference is part of what the Spider evaluator scores. The text `NA` becomes a missing value (and then 0), and the text `true` becomes a boolean (and then equals 1). isitright keeps both as text: `NA` can be a real value, for example a region code. The other effects of that round trip are approximated (text that reads as a number is compared as a number; the text sort reads a column as floats when it holds a float, a decimal or a NULL), not reproduced in full. pandas infers a column's type from the whole CSV column and converts types again across columns when the evaluator transposes the table, and isitright does neither in full. So these two are the known differences among the 37 cases, not necessarily the only ones: on other data the `spider2` preset and the evaluator can answer differently.
+
+The presets are benchmark-inspired: 37 synthetic cases do not establish conformance, and neither preset was checked against the benchmark's own score on real tasks. Where isitright cannot express a rule, the preset leaves it out: Spider's per-task `condition_cols` is `--reference-columns`, and its `ignore_order` flag is fixed to "ignore" in the preset (every gold entry shipped with the benchmark sets it). The BIRD evaluator's rule was read in two copies of the code that agree; a third version (a different dialect's connector in `mini_dev`) was not read, and only the `DAMO-ConvAI` function was run.
 
 ## Demos
 
 - `examples/sql/bigquery/`: a constructed schema and two queries, offline, a few seconds.
-- `examples/sql/spider2/`: the BigQuery tasks of Spider 2.0-lite whose published gold SQL passes in a published schemagate run (73 selected by a rule fixed before any audit ran; the rule and commits are in `selection.json`). Each task is audited from its table definitions only, under Spider's comparison settings and under isitright's strict default. Findings are emulated; none is confirmed on BigQuery unless you run the BigQuery steps. The scripts are `prepare.py` (selects and copies from two local clones), `run_demo.py` and `bigquery_steps.py`; the third-party licences are in `licenses/`. These are proposed fixtures, not a benchmark result.
+- `examples/sql/spider2/`: the BigQuery tasks of Spider 2.0-lite whose published gold SQL passes in a published schemagate run (73 selected by a rule fixed before any audit ran; the rule and commits are in `selection.json`). Each task is audited from its table definitions only, under Spider's comparison settings and under isitright's strict default. Findings are emulated; none is confirmed on BigQuery unless you run the BigQuery steps. The scripts are `prepare.py` (selects and copies from two local clones), `run_demo.py`, `clean_cases.py` and `bigquery_steps.py`; the third-party licences are in `licenses/`. These are proposed fixtures, not a benchmark result.
+  - A task with several accepted `condition_cols` lists (17 of the 73) is audited once per list. A
+    benchmark counterexample needs a world on which **every** list was evaluated and rejects the
+    candidate. Otherwise the task is `INCONCLUSIVE` if a search failed or a finding could not be
+    judged by every list, `ACCEPTED` if some list accepts each finding's result, and
+    `NOT_FOUND_WITHIN_BUDGET` if every search found nothing. Each list has its own budget (so such
+    a task gets several times the budget of a one-list task), and a search stops at its first
+    finding: a later world that every list rejects can be missed.
+  - Three results are easy to confuse. **Spider's official score** comes only from Spider's own
+    evaluator, which has not been run on these tasks. **isitright's assessment against the published
+    files** is what `bigquery_steps.py baseline` reports (`kept_against_spider_files`;
+    `benchmark_unresolved` where a file or mapping is missing or unreadable). **The comparison on
+    generated worlds** (`run_demo.py`, `clean_cases.py`) uses settings taken from Spider's
+    (`condition_cols`, `ignore_order`, NULL as zero, 0.01) and is not a Spider score either.
+  - The baseline maps result files to column lists as Spider's evaluator does and judges the
+    candidate from those files alone. Separately it reports whether the gold SQL agrees with the
+    candidate (`kept_with_gold_sql_as_reference`) and reproduces a published file (`gold_trusted`).
+    The files hold answers on the published data, so they are never the reference for a generated
+    world.
+  - The assessment was compared with the evaluator at the pinned commit on small synthetic files
+    (`tests/spider_evaluator_observations.json`; rerun with `compare_evaluator.py`). They differ,
+    on purpose, where the evaluator adds a relative tolerance of 1e-9 to the 0.01; sorts unordered
+    numbers as strings; reads text such as `NA` or `None` as missing, `true` as a boolean and `True`
+    as equal to 1; scores a task 0 because one file cannot be compared; or maps a file after a
+    missing letter. `--write-results DIR` saves the candidate's results to run the evaluator on them.
+    Of the 73 tasks' published files, one does not match its column lists (`bq060`: four lists, five
+    files).
+  - `clean_cases.py` runs hand-written worlds for `bq402`, `bq025` and `bq398`, the three findings the 0.7 review found hard to read, under both comparisons, and writes the inline text for confirmation on BigQuery. `bigquery_steps.py smoke-detected` sends the fixtures the pack refuses (`LIMIT` inside `ARRAY_AGG`, geography) so BigQuery's outcome can be recorded; the wildcard-table fixture needs real tables and is not tested. The `bq398` gold result is what DuckDB returned: its `LIMIT 3` has no outer `ORDER BY`, and one of its two column lists cannot be evaluated, so it is not a confirmed benchmark failure.
 
-## Not supported in 0.7
+## Not supported
 
 Wildcard tables (rewritten in the Spider demo copy only), scripting (`DECLARE`, multiple
 statements), `MERGE` and other DML, geography types and `ST_` functions, BigQuery `JSON`,

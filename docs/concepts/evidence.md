@@ -37,9 +37,10 @@ The `headline` is one line derived from them. It never says "pass", "fail", "cor
 
 | Status | What it means | What to do |
 |---|---|---|
-| `COUNTEREXAMPLE_FOUND` | On a valid changed world, the subject and the oracle disagree | Read the finding. Check validity and [fidelity](validity-and-fidelity.md#execution-fidelity), then decide which side is wrong |
+| `COUNTEREXAMPLE_FOUND` | On a valid changed world, the subject and the oracle disagree. For a live agent: a paired test decided that the world fails more often than the baseline (grade `RATE_INCREASE`), conditional on the world as run; the world's validity is a separate field and may be `NOT_ASSESSED` | Read the finding. Check validity and [fidelity](validity-and-fidelity.md#execution-fidelity), then decide which side is wrong |
+| `OBSERVED_FAILURE` | Live agents only. On a changed world that ran and was not found invalid, a judged run failed, and no paired test decided that the world fails more often than the baseline | Open the finding and replay it. It is actionable, and it is not a statement that the mutation raises the failure probability. The report shows failures out of judged runs with an interval, and how many worlds were tested |
 | `NOT_FOUND_WITHIN_BUDGET` | None of the worlds tried produced a disagreement | Look at how many worlds ran and which families were skipped. This is not a claim of correctness or equivalence |
-| `INCONCLUSIVE` | The comparison could not decide. Typical causes: result order is ambiguous, no agent run completed, a result was nondeterministic | Read the reason in the report and fix the cause |
+| `INCONCLUSIVE` | The comparison could not decide. Typical causes: the reference does not decide the rows it returns (a `LIMIT` through a tie in its sort keys, or the same query returning different results twice), no agent run completed or no mutated world produced a judged run (baseline runs do not count), a result was nondeterministic | Read the reason in the report and fix the cause |
 | `UNSUPPORTED` | The input is outside what isitright handles, for example an unsupported SQL construct | Rewrite the input or accept that it is not covered. It is rejected, never weakened |
 
 ### `validity`: could that world exist?
@@ -48,13 +49,14 @@ A counterexample in an absurd world is not worth acting on. `validity` lists the
 passed, from weakest to strongest:
 
 - [`STRUCTURAL`](validity-and-fidelity.md#validity-tiers): the database or service accepts it (keys, types, references hold).
-- `DOMAIN_VALIDATED`: it also obeys every domain rule *you gave isitright*.
+- `DOMAIN_VALIDATED`: it also obeys every domain rule *you gave isitright*, and those rules
+  [cover what was changed](validity-and-fidelity.md#what-covers-a-change).
 - `REACHABLE`, `TASK_CONSISTENT`, `OBSERVABLE`: for agents, the state can arise through the service's
   own operations, the task's story still makes sense, and the agent could see the change through some
   tool.
 
-`DOMAIN_VALIDATED` means "passed the rules provided", not "realistic". A world is only as believable
-as your rules. [Validity and fidelity](validity-and-fidelity.md) has the full table.
+`DOMAIN_VALIDATED` means "passed the rules provided, which cover what changed", not "realistic". A
+world is only as believable as your rules. [Validity and fidelity](validity-and-fidelity.md) has the full table.
 
 ### `execution_fidelity`: where did the outputs come from?
 
@@ -95,19 +97,23 @@ Minimized rows         4 to 2
 Reading it: *on a valid world that differs from mine by one NULL, the two queries return 70 and 170;
 the world is small enough to read; nobody has said which is right.* The next step is yours.
 
+Every field of a finding is about the same world. `world_fingerprint` identifies it, and `built_from`
+names, for each part, the world that part was built from; a report where they disagree is refused (see
+[One world per finding](../reference/report.md#one-world-per-finding)).
+
 ## How strong is this finding?
 
 Ask in this order:
 
 1. **Fidelity.** Native, or verified natively? An unverified `EMULATED` finding never fails CI.
-2. **Validity.** `DOMAIN_VALIDATED` means your rules held. `STRUCTURAL` only means the engine accepts
-   it, and a domain expert may still call it absurd.
+2. **Validity.** `DOMAIN_VALIDATED` means your rules held and cover what changed. `STRUCTURAL` only
+   means the engine accepts it, and a domain expert may still call it absurd.
 3. **Oracle.** Is the reference one you trust, and did its own assumptions cover this world?
 4. **Stability** (agents). Counts against the [baseline](live-agents.md#baseline-first). A rate claim names its test and decision.
 5. **Observability** (agents). Could the agent see the change? If not, the finding is about your tool
    contract, not the agent.
 
-Suite reports rank cases by this, strongest first: domain-validated counterexamples, structural-only,
+An agents case claims only what all its worlds share, a research case what its first finding has; each finding states its own validity. Suite reports rank cases by their strongest finding, strongest first: domain-validated counterexamples, structural-only,
 inconclusive or unsupported, not found.
 
 ## Not found is not correct

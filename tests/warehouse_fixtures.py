@@ -1,5 +1,4 @@
-# Proposed fixture: pending owner review.
-# Written by Claude, who also wrote the translation under test. The native outcomes are the
+# Written by the author of the translation under test. The native outcomes are the
 # behavior the engines' documentation states (claim ids E1..E17 in the 0.7 DECISIONS notes); a
 # documented outcome is not a confirmed one. A native outcome is `confirmed=False` until an engine
 # has run it: the 23 BigQuery fixtures sent to the owner's smoke test (2026-11-07) and the 15

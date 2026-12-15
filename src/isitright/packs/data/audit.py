@@ -7,7 +7,7 @@ nothing about the agent that wrote it until a live confirmation (`live.py`) is r
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,10 +30,17 @@ from isitright.core.evidence import (
 )
 from isitright.core.families import default_mutators
 from isitright.core.hints import Hints
-from isitright.core.minimize import minimize_world
-from isitright.core.mutations import Candidate, World
+from isitright.core.minimize import changed_atoms, minimize_world
+from isitright.core.mutations import Candidate, Mutation, World
 from isitright.core.replay import ReplayArtifact
 from isitright.core.search import Evaluation, SearchResult, Verdict, search
+from isitright.core.shown import (
+    built_from,
+    change_phrase,
+    searched_path_record,
+    surviving_path,
+    world_json_fingerprint,
+)
 from isitright.core.spec import WorldSpec
 from isitright.core.stochastic import Budget
 from isitright.core.subjects import SubjectKind
@@ -88,6 +95,52 @@ class AuditInputError(ValueError):
     """The task or the data cannot be audited; the message says why."""
 
 
+@dataclass
+class WorldCounts:
+    """What came of the worlds a search executed. Only an ``agreed`` or ``disagreed`` world was
+    judged. The others were not: either both programs ran and their answers could not be compared
+    (``not_compared``: a narrative or undefined answer, a precision the question does not settle),
+    or the reference or the program did not run to an answer (``not_run``: error, time or memory
+    limit, blocked code)."""
+
+    agreed: int = 0
+    disagreed: int = 0
+    not_compared: int = 0
+    not_run: int = 0
+
+    @property
+    def judged(self) -> int:
+        return self.agreed + self.disagreed
+
+    def add(self, verdict: Verdict, detail: dict[str, Any]) -> None:
+        if verdict is Verdict.AGREE:
+            self.agreed += 1
+        elif verdict is Verdict.DISAGREE:
+            self.disagreed += 1
+        elif detail.get("gold_status", "ok") == "ok" and detail.get("program_status", "ok") == "ok":
+            self.not_compared += 1
+        else:
+            self.not_run += 1
+
+    def record(self) -> dict[str, int]:
+        return {
+            "judged": self.judged,
+            "agreed": self.agreed,
+            "disagreed": self.disagreed,
+            "not_compared": self.not_compared,
+            "not_run": self.not_run,
+        }
+
+    def gaps(self) -> str:
+        """The worlds that were not judged, in words; empty when every world was."""
+        parts = []
+        if self.not_compared:
+            parts.append(f"the answers could not be compared on {self.not_compared} of them")
+        if self.not_run:
+            parts.append(f"the reference or the program did not run on {self.not_run}")
+        return " and ".join(parts)
+
+
 def validity_record(validity: Validity) -> ValidityRecord:
     return ValidityRecord(
         status=validity.status.value,
@@ -97,7 +150,7 @@ def validity_record(validity: Validity) -> ValidityRecord:
     )
 
 
-def _path(world: World) -> list[MutationRecord]:
+def _records(path: Sequence[Mutation]) -> list[MutationRecord]:
     return [
         MutationRecord(
             family=m.family,
@@ -106,8 +159,16 @@ def _path(world: World) -> list[MutationRecord]:
             hints=m.hints,
             atoms=[list(a) for a in m.atoms],
         )
-        for m in world.path
+        for m in path
     ]
+
+
+def _path(world: World) -> list[MutationRecord]:
+    return _records(world.path)
+
+
+class _NotReproduced(Exception):
+    """A disagreement that did not reproduce when its world was rerun: no finding is reported."""
 
 
 @dataclass
@@ -384,9 +445,12 @@ class DataAudit:
         )
         hints.validate(p.spec.schema)
 
+        worlds = WorldCounts()
+
         def evaluate(candidate: Candidate, validity: Validity) -> Evaluation:
             pair = self.run_pair(program.code, candidate.world.state)
             outcome, why, info = self.judge(pair)
+            worlds.add(outcome, info)
             return Evaluation(outcome, validity, info, why)
 
         budget = Budget(attempts=config.attempts)
@@ -402,23 +466,47 @@ class DataAudit:
             stop_on_first=config.findings <= 1,
             progress=progress,
         )
-        findings = [
-            self._finding(
-                program, case_id, n, f.candidate.world, f.validity, f.evaluation, hints, scan.flags
-            )
-            for n, f in enumerate(result.findings[: config.findings], 1)
-        ]
+        findings: list[Finding] = []
+        lost: list[str] = []
+        for n, f in enumerate(result.findings[: config.findings], 1):
+            try:
+                findings.append(
+                    self._finding(
+                        program,
+                        case_id,
+                        n,
+                        f.candidate.world,
+                        f.validity,
+                        f.evaluation,
+                        hints,
+                        scan.flags,
+                    )
+                )
+            except _NotReproduced as error:
+                lost.append(str(error))
+        # Nothing found counts as "not found" only if some world was judged to agree: a search that
+        # judged no world, whatever kept it from judging, has established nothing.
+        none_judged = worlds.judged == 0
         status = (
             DivergenceStatus.COUNTEREXAMPLE_FOUND
             if findings
+            else DivergenceStatus.INCONCLUSIVE
+            if lost or none_judged
             else DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
         )
         summary = (
             f"the program and the reference give different answers on {len(findings)} "
-            f"minimized world{'s' if len(findings) != 1 else ''}"
+            f"world{'s' if len(findings) != 1 else ''}"
             if findings
+            else "a disagreement was found but did not reproduce when its world was rerun "
+            "(the program is nondeterministic)"
+            if lost
+            else f"no world could be judged ({result.executed} executed, {result.attempts} tried)"
+            if none_judged
             else f"no disagreement in {result.executed} worlds executed ({result.attempts} tried)"
         )
+        if worlds.gaps() and not findings and not lost:
+            summary += f"; {worlds.gaps()}"
         return self._report(
             program,
             started,
@@ -426,9 +514,14 @@ class DataAudit:
             result,
             headline_for(status, summary),
             findings=findings,
+            errors=[
+                {"code": "NOT_REPRODUCED", "message": message, "phase": "confirmation"}
+                for message in lost
+            ],
             flags=scan.flags,
             base_pair=base_pair,
             hints=hints,
+            worlds=worlds,
         )
 
     def _finding(
@@ -459,16 +552,27 @@ class DataAudit:
             referenced=[f.table for f in self.task.files],
             max_attempts=config.minimization_max_attempts,
         )
-        final = minimized.world
-        pair = self.run_pair(program.code, final.state)
-        _, _, detail = self.judge(pair)
-        final_validity = p.spec.validate_world(final.state, world.path)
-        self.artifacts[f"{case_id}:{number}"] = self.replay_artifact(
-            program, case_id, final, detail
-        )
+        shown = minimized.world
+        pair = self.run_pair(program.code, shown.state)
+        verdict, _, detail = self.judge(pair)
+        if verdict is not Verdict.DISAGREE:  # the minimized world must be shown only if it differs
+            shown = world
+            pair = self.run_pair(program.code, shown.state)
+            verdict, _, detail = self.judge(pair)
+            if verdict is not Verdict.DISAGREE:
+                raise _NotReproduced(
+                    "the disagreement did not reproduce when the world it was found on was rerun"
+                )
+        is_minimized = shown is minimized.world
+        kept = surviving_path(world.path, shown, p.base)
+        final_validity = p.spec.validate_shown(p.base, shown.state, kept)
+        artifact = self.replay_artifact(program, case_id, shown, detail)
+        self.artifacts[f"{case_id}:{number}"] = artifact
+        fingerprint = shown.fingerprint()
+        world_diff = diff_states(p.base, shown.state)
         return Finding(
             finding_id=f"{case_id}:{number}",
-            world_id=world.fingerprint(),
+            world_id=fingerprint,
             validity=validity_record(final_validity),
             oracles=[
                 OracleRecord(
@@ -479,17 +583,17 @@ class DataAudit:
                     limits=GOLD_LIMITS,
                 )
             ],
-            world_diff=diff_states(p.base, final.state),
-            mutation_path=_path(world),
+            world_diff=world_diff,
+            mutation_path=_records(kept),
             divergence={
                 "scope": "this program on this world; not a statement about the agent",
-                "reproduces": self.judge(pair)[0] is Verdict.DISAGREE,
+                "reproduces": verdict is Verdict.DISAGREE,
                 "difference": detail.get("difference"),
                 "gold_answer": detail.get("gold_answer"),
                 "program_answer": detail.get("program_answer"),
                 "program_status": detail.get("program_status"),
                 "program_error": detail.get("program_error") or None,
-                "data_files": self.data_files(final.state),
+                "data_files": self.data_files(shown.state),
                 "gold_program": self.task.gold,
                 "program_flags": flags,
             },
@@ -499,13 +603,20 @@ class DataAudit:
                 "complete": minimized.complete,
                 "attempts": minimized.attempts,
                 "rows_before": minimized.atoms_before,
-                "rows_after": minimized.atoms_after,
-                "changed_atoms": minimized.changed_atoms,
+                "rows_after": minimized.atoms_after if is_minimized else minimized.atoms_before,
+                "changed_atoms": minimized.changed_atoms
+                if is_minimized
+                else changed_atoms(shown.state, p.base),
+                "shown": "minimized" if is_minimized else "unminimized",
+                **({"kept_domain_tier": True} if minimized.kept_domain_tier else {}),
+                **searched_path_record(world.path, kept),
             },
-            headline=(
-                f"Program and reference diverge after a "
-                f"{world.path[-1].family if world.path else 'baseline'} mutation"
-            ),
+            world_fingerprint=fingerprint,
+            built_from={
+                **built_from(fingerprint, "validity", "world_diff", "divergence"),
+                "replay": world_json_fingerprint(artifact.world),
+            },
+            headline=f"Program and reference diverge {change_phrase(kept, world.path, world_diff)}",
         )
 
     def fidelity(self, pair: Pair) -> FidelityRecord:
@@ -561,6 +672,7 @@ class DataAudit:
         flags: list[str] | None = None,
         base_pair: Pair | None = None,
         hints: Hints | None = None,
+        worlds: WorldCounts | None = None,
     ) -> CaseReport:
         task, config = self.task, self.config
         found = findings or []
@@ -648,6 +760,7 @@ class DataAudit:
                     "program_source_kind": program.source.kind,
                     "hints": hints.to_json() if hints is not None else [],
                     "row_key": ROW_KEY,
+                    **({"world_counts": worlds.record()} if worlds is not None else {}),
                 }
             },
         )

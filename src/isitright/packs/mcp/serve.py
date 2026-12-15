@@ -23,6 +23,7 @@ from isitright.core.mutations import World
 from isitright.core.world import State
 from isitright.packs.mcp.host import HostTool, build_server, serve_stdio
 from isitright.packs.mcp.model import (
+    INVALID_WORLD_FILE,
     WORLD_CHANGE,
     FixedWorld,
     Interference,
@@ -54,9 +55,10 @@ def build_world_server(
     world: World,
     run_dir: Path,
     interferences: tuple[Interference, ...] = (),
+    fixed: FixedWorld | None = None,
 ) -> Any:
     run_dir.mkdir(parents=True, exist_ok=True)
-    runtime = ServiceRuntime.for_world(scenario, world, interferences)
+    runtime = ServiceRuntime.for_world(scenario, world, interferences, fixed=fixed)
     state_after = run_dir / "state_after.json"
     write_state(run_dir / "state_before.json", runtime.service)
     write_state(state_after, runtime.service)
@@ -81,6 +83,8 @@ def build_world_server(
         for change in runtime.after_call(name, arguments):
             trace.record(WORLD_CHANGE, change, "", is_error=False)
         write_state(state_after, runtime.service)
+        if runtime.invalid:
+            write_state(run_dir / INVALID_WORLD_FILE, {"problems": runtime.invalid})
 
     return build_server(scenario.id, specs, handler, trace, after_call)
 
@@ -154,7 +158,8 @@ def main(argv: list[str] | None = None) -> int:
         if scenario.external is not None and not args.fixed:
             serve_external(scenario, world, args.run_dir)
             return 0
-        server = build_world_server(scenario, world, args.run_dir, interferences)
+        fixed = scenario.fixed(args.fixed) if args.fixed else None
+        server = build_world_server(scenario, world, args.run_dir, interferences, fixed)
     except ScenarioError as error:
         print(str(error), file=sys.stderr)
         return 2

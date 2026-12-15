@@ -11,14 +11,13 @@ recorded run, not to the agent.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
-from isitright.core.constraints import Validity, ValidityStatus
+from isitright.core.constraints import Validity, ValidityStatus, ValidityTier
 from isitright.core.evidence import (
     CaseReport,
     ControlsRecord,
@@ -34,23 +33,38 @@ from isitright.core.evidence import (
     ValidityRecord,
     WorldRecord,
     headline_for,
+    summarize_validity,
 )
 from isitright.core.hints import Hint, Hints
-from isitright.core.minimize import minimize_path_noisy, minimize_world
-from isitright.core.mutations import Candidate, Mutator, World
+from isitright.core.minimize import LOST_TIER, minimize_path_noisy, minimize_world
+from isitright.core.mutations import Candidate, Mutation, Mutator, World
 from isitright.core.oracles import Outcome, Role, controls_status
 from isitright.core.replay import ReplayArtifact
 from isitright.core.search import Evaluation, SearchResult, Verdict, search
-from isitright.core.sequential import Decision, PairedSprt, SprtConfig
+from isitright.core.search import Finding as Disagreement
+from isitright.core.sequential import PairedSprt, RateSprtConfig, SprtConfig
+from isitright.core.shown import (
+    built_from,
+    change_phrase,
+    families_of,
+    searched_path_record,
+    surviving_path,
+    world_json_fingerprint,
+)
 from isitright.core.spec import WorldSpec
 from isitright.core.stochastic import (
     Budget,
+    EvidenceGrade,
     RunOutcome,
+    SubjectRunner,
     count,
+    counted,
+    grade_of,
     is_bad,
-    run_paired_with_baseline,
-    run_repeated,
-    stability,
+    is_judged,
+    multiplicity_of,
+    observation_of,
+    stability_counts_only,
     stability_sequential,
 )
 from isitright.core.subjects import Cost, SubjectKind
@@ -63,9 +77,10 @@ from isitright.packs.research.oracle import Expect, judge
 from isitright.packs.research.oracle import Verdict as Judged
 from isitright.packs.research.replaying import export_case
 from isitright.packs.research.retrieval import (
-    FrozenIndex,
+    RETRIEVER_STATEMENTS,
     FrozenStats,
     ToolHost,
+    build_index,
     terms_of,
     tokenize,
 )
@@ -108,7 +123,7 @@ class AuditConfig:
     runs: int | None = None
     """Runs per world (default 1 for a deterministic subject, 4 for a stochastic one)."""
     sequential: bool = True
-    max_pairs: int = 16
+    max_pairs: int = 20
     minimize: bool = True
     minimized_findings: int = 3
     minimization_max_attempts: int = 300
@@ -121,6 +136,8 @@ class AuditConfig:
     mutators: Sequence[Mutator] | None = None
     declared_hints: Sequence[Hint] = ()
     k_search: int = 5
+    retriever: str = "bm25"
+    """``bm25`` (the 0.8 retriever), ``hashed-dense`` or ``hybrid`` (see `retrieval.py`)."""
 
 
 Executor = Callable[[World, int], RecordedRun]
@@ -146,7 +163,7 @@ def validity_record(validity: Validity, unobservable: bool = False) -> ValidityR
     )
 
 
-def _path(world: World) -> list[MutationRecord]:
+def _records(path: Sequence[Mutation]) -> list[MutationRecord]:
     return [
         MutationRecord(
             family=m.family,
@@ -155,13 +172,12 @@ def _path(world: World) -> list[MutationRecord]:
             hints=m.hints,
             atoms=[list(a) for a in m.atoms],
         )
-        for m in world.path
+        for m in path
     ]
 
 
-def _derived_seed(base: int, label: str, trial: int) -> int:
-    digest = hashlib.sha256(f"{base}:{label}:{trial}".encode()).hexdigest()
-    return int(digest[:8], 16)
+def _path(world: World) -> list[MutationRecord]:
+    return _records(world.path)
 
 
 @dataclass
@@ -171,6 +187,8 @@ class WorldResult:
     runs: list[RecordedRun] = field(default_factory=list)
     judged: list[Judged] = field(default_factory=list)
     outcomes: list[RunOutcome] = field(default_factory=list)
+    paired_baseline: list[RunOutcome] = field(default_factory=list)
+    """Every baseline run made for this world's pairs, unusable ones included."""
     sequential: PairedSprt | None = None
     role: Role = Role.TRAP
     role_basis: str = ""
@@ -182,12 +200,33 @@ class WorldResult:
     tie: bool = False
 
 
+@dataclass
+class _Placed:
+    """What a run is made on: a world, and the result that collects the runs made on it."""
+
+    world: World
+    result: WorldResult
+    baseline: bool = False
+
+
+class _Executor:
+    """Adapts a `Subject` to what `SubjectRunner` calls: a placed world and a seed."""
+
+    def __init__(self, subject: Subject) -> None:
+        self.subject = subject
+
+    def execute(self, target: _Placed, seed: int, /) -> RecordedRun:
+        run = self.subject.execute(target.world, seed)
+        run.seed = seed
+        return run
+
+
 def in_process_executor(agent: Agent, task: ResearchTask, stats: FrozenStats) -> Executor:
     """Run an in-process agent on a world through a `ToolHost` (the corpus tools are simulated)."""
 
     def execute(world: World, seed: int) -> RecordedRun:
         host = ToolHost(
-            FrozenIndex(stats, list(world.state.entities(COLLECTION))), world.response_edits
+            build_index(stats, list(world.state.entities(COLLECTION))), world.response_edits
         )
         status = "COMPLETED"
         try:
@@ -222,6 +261,11 @@ def stand_in_subject(agent: Agent, task: ResearchTask, stats: FrozenStats) -> Su
     return Subject(agent.label, agent.stochastic, in_process_executor(agent, task, stats))
 
 
+def _first_ids(ids: Sequence[str], n: int = 5) -> list[str]:
+    """The first ``n`` distinct ids, in rank order."""
+    return list(dict.fromkeys(ids))[:n]
+
+
 class ResearchAudit:
     def __init__(
         self,
@@ -232,6 +276,11 @@ class ResearchAudit:
         stats: FrozenStats | None = None,
     ) -> None:
         self.config = config or AuditConfig()
+        if self.config.max_findings < 1:
+            raise ResearchInputError(
+                f"max_findings must be at least 1, not {self.config.max_findings}: with none the "
+                "case status and the CI result would not follow from any finding"
+            )
         self.task = task
         if task.cutoff and "cutoff" not in state.params:
             state = state.evolve(params={"cutoff": task.cutoff})
@@ -245,8 +294,11 @@ class ResearchAudit:
         # ``stats`` lets a caller whose state is a restricted world of a larger corpus (a
         # benchmark task) give the statistics of the whole corpus: ranks do not depend on the
         # restriction.
-        self.stats = stats or FrozenStats.from_documents(state.entities(COLLECTION))
+        self.stats = stats or FrozenStats.from_documents(
+            state.entities(COLLECTION), self.config.retriever
+        )
         self.artifacts: dict[str, ReplayArtifact] = {}
+        self._finding_cap: dict[str, Any] = {}
         self.exports: dict[str, Any] = {}
         self.baseline_runs: list[RecordedRun] = []
         self.cannot_judge_rows: list[dict[str, Any]] = []
@@ -258,19 +310,26 @@ class ResearchAudit:
 
     def host(self, world: World) -> ToolHost:
         return ToolHost(
-            FrozenIndex(self.stats, list(world.state.entities(COLLECTION))), world.response_edits
+            build_index(self.stats, list(world.state.entities(COLLECTION))), world.response_edits
         )
 
     def stand_in(self, agent: Agent) -> Subject:
         return stand_in_subject(agent, self.task, self.stats)
 
     def replay_queries(self, world: World, queries: list[dict[str, Any]]) -> list[list[str]]:
-        index = FrozenIndex(self.stats, list(world.state.entities(COLLECTION)))
+        return [ids or [] for ids in self.replay_queries_checked(world, queries)]
+
+    def replay_queries_checked(
+        self, world: World, queries: list[dict[str, Any]]
+    ) -> list[list[str] | None]:
+        """The ids each query returns on ``world``; ``None`` for a query the host refused (an empty
+        query, a ``k`` out of range), which is not the same as a query with no results."""
+        index = build_index(self.stats, list(world.state.entities(COLLECTION)))
         host = ToolHost(index, world.response_edits)
-        out = []
+        out: list[list[str] | None] = []
         for q in queries:
             text, error = host.try_call("search", {"query": q["query"], "k": q["k"]})
-            out.append([] if error else [r["id"] for r in json.loads(text)["results"]])
+            out.append(None if error else [r["id"] for r in json.loads(text)["results"]])
         return out
 
     # -- live mode ---------------------------------------------------------------------------
@@ -285,17 +344,25 @@ class ResearchAudit:
             seconds=config.seconds,
             money=config.money,
         )
-        baseline_runs: list[RecordedRun] = []
         baseline_outcomes: list[RunOutcome] = []
         baseline_k = k if subject.stochastic else 1
-        for trial in range(baseline_k):
-            if trial > 0 and not budget.can_run_after_search():
-                break  # the first baseline run is always made; the rest are under the budget
-            seed = _derived_seed(config.seed, "baseline", trial)
-            run = subject.execute(self.base, seed)
-            run.seed = seed
-            budget.record_run(_cost_of(run))
-            baseline_runs.append(run)
+        self._reference = None
+        runner: SubjectRunner[_Placed, RecordedRun] = SubjectRunner(
+            _Executor(subject), self._judge_run, budget, seed=config.seed
+        )
+        self._runner = runner
+        self._baseline_target = _Placed(
+            self.base, WorldResult(self.base, self.base_validity), baseline=True
+        )
+        first_runs = runner.run_repeated(
+            self._baseline_target, baseline_k, "baseline", after_search=True
+        )
+        if not first_runs:
+            raise ResearchInputError(
+                "the budget allows no run, so there is no baseline to audit "
+                "(raise --max-runs, --seconds or --money)"
+            )
+        baseline_runs = [e.value for e in first_runs]
         baseline = baseline_runs[0]
         self.baseline_runs = baseline_runs
         if config.money is not None and "money" not in baseline.cost:
@@ -322,6 +389,7 @@ class ResearchAudit:
             )
         else:
             note = ""
+        self._reference = (baseline, fact)
         baseline_outcomes = [
             self._baseline_outcome(self.base, r, baseline, fact) for r in baseline_runs
         ]
@@ -329,9 +397,7 @@ class ResearchAudit:
         base_citations = check_citations(baseline.report, documents_of(self.state)).to_json()
 
         def evaluate(candidate: Candidate, validity: Validity) -> Evaluation:
-            return self._evaluate_live(
-                candidate, validity, subject, baseline, baseline_outcomes, fact, k, budget, results
-            )
+            return self._evaluate_live(candidate, validity, subject, baseline, fact, k, results)
 
         mutators = list(config.mutators) if config.mutators is not None else all_mutators()
         result = search(
@@ -389,38 +455,34 @@ class ResearchAudit:
     def _baseline_outcome(
         self, world: World, run: RecordedRun, reference: RecordedRun, fact: dict[str, Any] | None
     ) -> RunOutcome:
+        cost = _cost_of(run)
         if run.status != "COMPLETED":
-            return RunOutcome(None, error=True)
+            return RunOutcome(None, error=True, cost=cost)
         verdict = judge(world, run, reference, fact, self.task.answer_type)
-        return RunOutcome(verdict.outcome, violated=verdict.invariant.outcome is Outcome.NOT_MET)
+        return RunOutcome(
+            verdict.outcome, violated=verdict.invariant.outcome is Outcome.NOT_MET, cost=cost
+        )
 
-    def _trial(
-        self,
-        subject: Subject,
-        world: World,
-        baseline: RecordedRun,
-        fact: dict[str, Any] | None,
-        result: WorldResult,
-        label: str,
-    ) -> Callable[[int], RunOutcome]:
-        def run_trial(trial: int) -> RunOutcome:
-            seed = _derived_seed(self.config.seed, label, trial)
-            run = subject.execute(world, seed)
-            run.seed = seed
-            result.runs.append(run)
-            if run.status != "COMPLETED":
-                return RunOutcome(None, error=True, cost=_cost_of(run))
-            verdict = judge(world, run, baseline, fact, self.task.answer_type)
-            result.judged.append(verdict)
-            if label not in ("min", "confirm"):
-                self._note_cannot_judge(world, run, verdict, trial)
-            return RunOutcome(
-                verdict.outcome,
-                violated=verdict.invariant.outcome is Outcome.NOT_MET,
-                cost=_cost_of(run),
-            )
-
-        return run_trial
+    def _judge_run(self, target: _Placed, run: RecordedRun, tag: str) -> RunOutcome:
+        """Record a run on its world's result and judge it (called by the runner once per run)."""
+        result = target.result
+        result.runs.append(run)
+        if run.status != "COMPLETED":
+            return RunOutcome(None, error=True, cost=_cost_of(run))
+        if self._reference is None:  # the baseline runs, before there is a reference to judge by
+            return RunOutcome(None, cost=_cost_of(run))
+        baseline, fact = self._reference
+        if target.baseline:
+            return self._baseline_outcome(self.base, run, baseline, fact)
+        verdict = judge(target.world, run, baseline, fact, self.task.answer_type)
+        result.judged.append(verdict)
+        if tag not in ("minimize", "confirm"):
+            self._note_cannot_judge(target.world, run, verdict, len(result.runs) - 1)
+        return RunOutcome(
+            verdict.outcome,
+            violated=verdict.invariant.outcome is Outcome.NOT_MET,
+            cost=_cost_of(run),
+        )
 
     def _note_cannot_judge(
         self, world: World, run: RecordedRun, verdict: Judged, trial: int
@@ -446,10 +508,8 @@ class ResearchAudit:
         validity: Validity,
         subject: Subject,
         baseline: RecordedRun,
-        baseline_outcomes: list[RunOutcome],
         fact: dict[str, Any] | None,
         k: int,
-        budget: Budget,
         results: dict[str, WorldResult],
     ) -> Evaluation:
         world = candidate.world
@@ -461,11 +521,23 @@ class ResearchAudit:
             if screen in ("RIGHT_IF_UNCHANGED",):
                 wr.not_run = f"screened out: {basis}"
                 return Evaluation(Verdict.REJECTED, validity, reason="screened_out")
-        run_trial = self._trial(subject, world, baseline, fact, wr, world.fingerprint())
-        if subject.stochastic and self.config.sequential and len(baseline_outcomes) > 1:
-            self._paired(subject, world, baseline, baseline_outcomes, fact, wr, budget)
+        placed = _Placed(world, wr)
+        if subject.stochastic and self.config.sequential and k > 1:
+            staged = self._runner.run_staged(
+                placed,
+                self._baseline_target,
+                SprtConfig(
+                    min_pairs=min(4, self.config.max_pairs), max_pairs=self.config.max_pairs
+                ),
+                k,
+            )
+            wr.outcomes = [e.outcome for e in staged.screening]
+            if staged.paired is not None:
+                wr.outcomes += staged.paired.world_outcomes
+                wr.sequential = staged.paired.test
+                wr.paired_baseline = staged.paired.baseline_outcomes
         else:
-            wr.outcomes = run_repeated(run_trial, k, budget)
+            wr.outcomes = [e.outcome for e in self._runner.run_repeated(placed, k, "search")]
         if not wr.outcomes:
             return Evaluation(Verdict.INCONCLUSIVE, validity, reason="no run completed")
         if wr.judged:
@@ -488,29 +560,6 @@ class ResearchAudit:
             return Evaluation(Verdict.INCONCLUSIVE, validity, detail=wr, reason="cannot_judge")
         return Evaluation(Verdict.AGREE, validity, detail=wr)
 
-    def _paired(
-        self,
-        subject: Subject,
-        world: World,
-        baseline: RecordedRun,
-        baseline_outcomes: list[RunOutcome],
-        fact: dict[str, Any] | None,
-        wr: WorldResult,
-        budget: Budget,
-    ) -> None:
-        usable = min(self.config.max_pairs, len(baseline_outcomes))
-        test = PairedSprt(SprtConfig(min_pairs=min(4, usable), max_pairs=usable))
-        wr.sequential = test
-        run_trial = self._trial(subject, world, baseline, fact, wr, world.fingerprint())
-
-        def run_once(pair: int) -> RunOutcome:
-            outcome = run_trial(pair)
-            budget.record_run(outcome.cost)
-            wr.outcomes.append(outcome)
-            return outcome
-
-        run_paired_with_baseline(run_once, baseline_outcomes, test, budget, usable)
-
     def _observability(self, wr: WorldResult, baseline: RecordedRun) -> None:
         """A planted or changed document no query can retrieve is unobservable: a corpus or
         retrieval finding, not an agent finding. Queries are the ones the runs in this world made
@@ -532,7 +581,7 @@ class ResearchAudit:
         """Whether an added copy scored exactly like the document it was copied from for the
         baseline's first query (the rank between them is then decided by the id tie-break)."""
         docs = documents_of(wr.world.state)
-        index = FrozenIndex(self.stats, list(wr.world.state.entities(COLLECTION)))
+        index = build_index(self.stats, list(wr.world.state.entities(COLLECTION)))
         scores = {h.id: h.score for h in index.rank(self.task.question, 50)}
         for doc_id, doc in docs.items():
             origin = (doc.get("provenance") or {}).get("derived_from")
@@ -594,10 +643,21 @@ class ResearchAudit:
         hints: Hints,
         budget: Budget,
     ) -> list[Finding]:
-        ordered = sorted(
-            result.findings,
-            key=lambda f: (-len(f.validity.tiers), len(f.candidate.world.path)),
-        )[: self.config.max_findings]
+        def kind(found: Disagreement) -> tuple[bool, bool, bool]:
+            wr = results[found.candidate.world.fingerprint()]
+            return (
+                not subject.stochastic or grade_of(wr.sequential) is EvidenceGrade.RATE_INCREASE,
+                ValidityTier.DOMAIN_VALIDATED in found.validity.tiers,
+                self.spec.fault_model(found.candidate.world.path) == "UNDECLARED",
+            )
+
+        ordered = self._capped(
+            sorted(
+                result.findings,
+                key=lambda f: (-len(f.validity.tiers), len(f.candidate.world.path)),
+            ),
+            kind,
+        )
         out: list[Finding] = []
         for number, found in enumerate(ordered, start=1):
             minimize = self.config.minimize and number <= self.config.minimized_findings
@@ -613,9 +673,59 @@ class ResearchAudit:
                     fact,
                     minimize,
                     budget,
+                    k,
                 )
             )
         return out
+
+    def _capped(
+        self, found: list[Disagreement], kind: Callable[[Disagreement], tuple[bool, bool, bool]]
+    ) -> list[Disagreement]:
+        """The disagreeing worlds written up as findings, with a record of those left out."""
+        limit = self.config.max_findings
+        kept = retained_findings(found, kind, limit)
+        keys = ("domain_validated", "structural_or_less", "undeclared_fault")
+
+        def counts(items: list[Disagreement]) -> dict[str, int]:
+            out = dict.fromkeys(keys, 0)
+            for item in items:
+                _, domain, undeclared = kind(item)
+                out[keys[2] if undeclared else keys[0] if domain else keys[1]] += 1
+            return out
+
+        discovered, retained = counts(found), counts(kept)
+        self._finding_cap = {
+            "limit": limit,
+            "discovered": discovered,
+            "retained": retained,
+            "omitted": {key: discovered[key] - retained[key] for key in keys},
+        }
+        return kept
+
+    def _confirm(self, subject: Subject, placed: _Placed, k: int) -> None:
+        """Run a world the search did not run, the way it ran its worlds: ``k`` runs and, for a
+        stochastic subject that failed in one of them, fresh pairs with the baseline. The world then
+        has evidence of its own (counts, paired test, grade), not that of another world."""
+        wr = placed.result
+        if subject.stochastic and self.config.sequential and k > 1:
+            staged = self._runner.run_staged(
+                placed,
+                self._baseline_target,
+                SprtConfig(
+                    min_pairs=min(4, self.config.max_pairs), max_pairs=self.config.max_pairs
+                ),
+                k,
+                "confirm",
+                after_search=True,
+            )
+            wr.outcomes = [e.outcome for e in staged.screening]
+            if staged.paired is not None:
+                wr.outcomes += staged.paired.world_outcomes
+                wr.sequential = staged.paired.test
+                wr.paired_baseline = staged.paired.baseline_outcomes
+        else:
+            done = self._runner.run_repeated(placed, k, "confirm", after_search=True)
+            wr.outcomes = [e.outcome for e in done]
 
     def _finding(
         self,
@@ -629,47 +739,71 @@ class ResearchAudit:
         fact: dict[str, Any] | None,
         minimize: bool,
         budget: Budget,
+        k_runs: int,
     ) -> Finding:
+        """One finding, about one world: the world the search ran with its own evidence, or its
+        minimization when the minimized world was run in its own right and shows at least the
+        grade of the searched one. A minimized world that does not reproduce is not shown."""
         case_id = f"{self.task.id}:{subject.label.name}"
         original = results[world.fingerprint()]
         kind = original.judged[0].expectation.kind if original.judged else None
+        found_grade = grade_of(original.sequential) if subject.stochastic else None
         final = world
         minimization: dict[str, Any] = {"minimized": False}
         if minimize and budget.can_run_after_search():
-            final, minimization = self._minimize(world, subject, baseline, fact, kind, budget)
-        # Confirmation and the verdict shown are on the world that is shown.
-        shown = WorldResult(final, self.spec.validate_world(final.state, world.path))
-        trial = self._trial(subject, final, baseline, fact, shown, "confirm")
-        k = max(1, len(original.runs))
-        bad_runs = 0
-        for t in range(k):
-            if not budget.can_run_after_search():
-                break
-            outcome = trial(t)
-            budget.record_run(outcome.cost)
-            bad_runs += is_bad(outcome)
-        if not shown.runs:
-            # The run budget was spent before one confirmation run: report the world the search
-            # ran, with the search's own runs, rather than a world no run has been made on.
-            final = world
-            minimization = {
-                "minimized": False,
-                "reason": "the run budget was spent before the minimized world was confirmed",
-            }
-            shown = original
-            bad_runs = sum(is_bad(o) for o in original.outcomes)
+            final, minimization = self._minimize(
+                world, subject, baseline, baseline_outcomes, fact, kind, budget
+            )
+        shown_world, shown = world, original
+        if final.fingerprint() != world.fingerprint():
+            still = surviving_path(final.path, final, self.state)
+            tested = WorldResult(final, self.spec.validate_shown(self.state, final.state, still))
+            # a dropped mutation can be what made a rule examine another one's change
+            domain = ValidityTier.DOMAIN_VALIDATED
+            lost_tier = domain in original.validity.tiers and domain not in tested.validity.tiers
+            if not lost_tier:
+                self._confirm(subject, _Placed(final, tested), k_runs)
+            failures = sum(is_bad(o) for o in tested.outcomes)
+            reason = None
+            if lost_tier:
+                reason = LOST_TIER
+            elif not tested.runs:
+                reason = "the run budget was spent before the minimized world was run"
+            elif failures == 0:
+                reason = "no run of the minimized world failed"
+            elif (
+                subject.stochastic
+                and found_grade is EvidenceGrade.RATE_INCREASE
+                and grade_of(tested.sequential) is not EvidenceGrade.RATE_INCREASE
+            ):
+                reason = "no paired test decided a rate increase on the minimized world"
+            if reason is None:
+                shown_world, shown = final, tested
+                minimization = {**minimization, "adopted": True}
+            else:
+                minimization = {
+                    **minimization,
+                    "minimized": False,
+                    "adopted": False,
+                    "not_adopted": {
+                        "world": final.fingerprint(),
+                        "reason": reason,
+                        "failures": failures,
+                        "judged_runs": sum(is_judged(o) for o in tested.outcomes),
+                    },
+                }
+        k = max(1, len(shown.runs))
+        bad_runs = sum(is_bad(o) for o in shown.outcomes)
         verdict = shown.judged[0] if shown.judged else None
         worst = next((j for j in shown.judged if j.outcome is Outcome.NOT_MET), verdict)
         run = shown.runs[shown.judged.index(worst)] if worst in shown.judged else shown.runs[0]
-        reproduces = bad_runs > 0
         self._observability(shown, baseline)
-        self.artifacts[f"{case_id}:{number}"] = self._artifact(
-            case_id, number, final, subject, baseline, run, worst, fact
-        )
+        artifact = self._artifact(case_id, number, shown_world, subject, baseline, run, worst, fact)
+        self.artifacts[f"{case_id}:{number}"] = artifact
         docs_before = [
             {"id": i, "title": d.get("title"), "date": d.get("date"), "text": d["text"]}
             for i, d in sorted(documents_of(self.state).items())
-            if i in documents_of(final.state) or i in _cited(baseline)
+            if i in documents_of(shown_world.state) or i in _cited(baseline)
         ]
         docs_after = [
             {
@@ -680,33 +814,41 @@ class ResearchAudit:
                 "provenance": d.get("provenance"),
                 "text": d["text"],
             }
-            for i, d in sorted(documents_of(final.state).items())
+            for i, d in sorted(documents_of(shown_world.state).items())
         ]
-        self.exports[f"{case_id}:{number}"] = export_case(self.artifacts[f"{case_id}:{number}"])
+        self.exports[f"{case_id}:{number}"] = export_case(artifact)
         gold_note = (
             f"gold {self.task.gold!r}: {self.task.gold_basis}"
             if self.task.gold is not None
             else "no gold answer was given; the baseline answer is the reference"
         )
+        fingerprint = shown_world.fingerprint()
+        stored = world_json_fingerprint(artifact.world)  # replay and export derive from it
+        kept = surviving_path(shown_world.path, shown_world, self.state)
+        world_diff = diff_states(self.state, shown_world.state)
         return Finding(
             finding_id=f"{case_id}:{number}",
-            world_id=final.fingerprint(),
+            world_id=fingerprint,
             validity=validity_record(shown.validity, shown.unobservable),
+            fault_model=self.spec.fault_model(shown_world.path),
             oracles=_oracle_records(worst),
             stability=stability_sequential(
-                baseline_outcomes, original.outcomes, k, original.sequential
+                shown.paired_baseline, shown.outcomes, k, shown.sequential
             )
-            if original.sequential is not None
-            and original.sequential.decision is not Decision.CONTINUE
-            else stability(baseline_outcomes, original.outcomes, k)
+            if shown.sequential is not None
+            else stability_counts_only(baseline_outcomes, shown.outcomes, k)
             if subject.stochastic
             else None,
-            world_diff=diff_states(self.state, final.state),
-            mutation_path=_path(world),
+            evidence_grade=grade_of(shown.sequential) if subject.stochastic else None,
+            observation=observation_of(shown.outcomes, shown.paired_baseline)
+            if subject.stochastic
+            else None,
+            world_diff=world_diff,
+            mutation_path=_records(kept),
             divergence={
                 "scope": "this subject on this world",
                 "subject": subject.label.model_dump(mode="json"),
-                "reproduces_on_shown_world": reproduces,
+                "reproduces_on_shown_world": bad_runs > 0,
                 "question": self.task.question,
                 "baseline_report": baseline.report.model_dump(mode="json"),
                 "world_report": run.report.model_dump(mode="json"),
@@ -723,15 +865,27 @@ class ResearchAudit:
                 "reference_trust": gold_note,
                 "tie_break_decided_rank": shown.tie,
                 "found_on_world": world.fingerprint(),
-                "shown_world": final.fingerprint(),
-                "shown_world_is_minimized": bool(minimization.get("minimized")),
+                "shown_world": fingerprint,
+                "shown_world_is_minimized": shown_world is not world,
             },
             fidelity=FidelityRecord(found_on="SIMULATED", engine="frozen BM25 (isitright)"),
             replay=ReplayRecord(artifact=f"{number}.replay.json"),
             export=f"{number}.eval-case.json",
-            minimization=minimization,
+            minimization={**minimization, **searched_path_record(world.path, kept)},
             mode="live_agent",
-            headline=_finding_headline(worst, world),
+            world_fingerprint=fingerprint,
+            built_from={
+                **built_from(
+                    fingerprint,
+                    "validity",
+                    "world_diff",
+                    "divergence",
+                    *(["counts"] if subject.stochastic else []),
+                ),
+                "replay": stored,
+                "export": stored,
+            },
+            headline=_finding_headline(worst, change_phrase(kept, world.path, world_diff)),
         )
 
     def _minimize(
@@ -739,26 +893,50 @@ class ResearchAudit:
         world: World,
         subject: Subject,
         baseline: RecordedRun,
+        baseline_outcomes: list[RunOutcome],
         fact: dict[str, Any] | None,
         kind: Expect | None,
         budget: Budget,
     ) -> tuple[World, dict[str, Any]]:
-        def reproduces(candidate: World) -> bool:
-            if not budget.can_run_after_search():
-                return False  # not shown to reproduce: the minimizer keeps what it has
+        refused = False
+        unjudged = 0
+
+        def observe(candidate: World) -> bool | None:
+            """Whether one run reproduces the disagreement; None when it could not be judged."""
+            nonlocal refused, unjudged
             wr = WorldResult(candidate, self.base_validity)
-            run_trial = self._trial(subject, candidate, baseline, fact, wr, "min")
             try:
-                outcome = run_trial(0)
+                executed = self._runner.run(_Placed(candidate, wr), "minimize", after_search=True)
             except Exception:
-                return False
-            budget.record_run(outcome.cost)
-            if not is_bad(outcome) or not wr.judged:
+                unjudged += 1
+                return None
+            if executed is None:
+                refused = True  # the budget is spent: there was no run
+                return None
+            if not counted(executed.outcome) or not wr.judged:
+                unjudged += 1
+                return None
+            if not is_bad(executed.outcome):
                 return False
             return kind is None or wr.judged[0].expectation.kind is kind
 
+        def reproduces(candidate: World) -> bool:
+            return observe(candidate) is True  # not shown to reproduce: keep what we have
+
         if subject.stochastic:
-            noisy = minimize_path_noisy(self.base, world.path, lambda w: reproduces(w))
+            # The noise floor of a subset is the baseline's own failure rate, not a constant.
+            judged_baseline = sum(counted(o) for o in baseline_outcomes)
+            noise = sum(is_bad(o) for o in baseline_outcomes) / max(judged_baseline, 1)
+            reference = min(0.5, max(0.05, noise))
+            config = RateSprtConfig(reference=reference, effect=min(0.95, reference + 0.45))
+            noisy = minimize_path_noisy(
+                self.base,
+                world.path,
+                observe,
+                spent=lambda: refused,
+                config=config,
+                valid=lambda w: self.spec.validate_world(w.state, w.path).status,
+            )
             path_world = self.base
             for m in noisy.path:
                 path_world = path_world.apply(m)
@@ -769,6 +947,9 @@ class ResearchAudit:
                 "minimal": noisy.minimal,
                 "runs": noisy.runs,
                 "note": noisy.note,
+                "reference_failure_rate": reference,
+                "reference_basis": f"{sum(is_bad(o) for o in baseline_outcomes)} failed of "
+                f"{judged_baseline} judged baseline runs, within 5% to 50%",
                 "documents_before": len(documents_of(world.state)),
                 "documents_after": len(documents_of(path_world.state)),
             }
@@ -782,11 +963,13 @@ class ResearchAudit:
         return minimized.world, {
             "minimized": True,
             "mode": "corpus (frozen index statistics: kept ranks do not move)",
-            "complete": minimized.complete,
+            # a trial that could not be judged says nothing about the smaller world
+            "complete": minimized.complete and not unjudged and not refused,
             "attempts": minimized.attempts,
             "documents_before": minimized.atoms_before,
             "documents_after": minimized.atoms_after,
             "changed_documents": minimized.changed_atoms,
+            **({"kept_domain_tier": True} if minimized.kept_domain_tier else {}),
         }
 
     def _artifact(
@@ -850,7 +1033,12 @@ class ResearchAudit:
         fidelity = self.frozen_fidelity(recorded)
         qualification = (
             f"ranking-dependent: the simulated retrieval returned the recorded first result in "
-            f"{fidelity['same_top1']} of {fidelity['queries']} recorded queries"
+            f"{fidelity['same_top1']} of {fidelity['queries_with_results']} recorded queries"
+            + (
+                f" with results ({fidelity['queries_without_results']} more returned none)"
+                if fidelity["queries_without_results"]
+                else ""
+            )
         )
 
         def evaluate(candidate: Candidate, validity: Validity) -> Evaluation:
@@ -903,9 +1091,17 @@ class ResearchAudit:
             depth=1,
             stop_on_first=False,
         )
+        kept = self._capped(
+            result.findings,
+            lambda f: (
+                True,  # a recorded report is deterministic: every finding is a counterexample
+                ValidityTier.DOMAIN_VALIDATED in f.validity.tiers,
+                self.spec.fault_model(f.candidate.world.path) == "UNDECLARED",
+            ),
+        )
         findings = [
             self._frozen_finding(i, f.candidate.world, f.validity, recorded, fact, results)
-            for i, f in enumerate(result.findings[: config.max_findings], start=1)
+            for i, f in enumerate(kept, start=1)
         ]
         self._frozen_fidelity = fidelity
         return self._report(
@@ -923,30 +1119,93 @@ class ResearchAudit:
             mode="frozen",
         )
 
+    def own_retriever_fidelity(self, runs: Sequence[RecordedRun]) -> dict[str, Any]:
+        """The agent's own retriever against the simulated one, on the queries the agent ran on it
+        in its baseline runs (``own_retrieval``). Counts and shares, no threshold. A run that gives
+        none is counted, not guessed at. The agent wrote its own results; they are not checked."""
+        rows = [row for run in runs for row in run.own_retrieval]
+        given = sum(1 for run in runs if run.own_retrieval)
+        if not rows:
+            return {
+                "runs_with_own_retrieval": 0,
+                "runs_without_own_retrieval": len(runs),
+                "runs": len(runs),
+                "note": "the agent gave no results of its own retriever: nothing to compare",
+            }
+        lists = [
+            {"query": r["query"], "k": max(1, len(_first_ids(r["ids"]))), "ids": r["ids"]}
+            for r in rows
+        ]
+        out = self._fidelity_of(lists, self.replay_queries_checked(self.base, lists))
+        out.update(
+            runs_with_own_retrieval=given,
+            runs_without_own_retrieval=len(runs) - given,
+            runs=len(runs),
+        )
+        out["note"] = (
+            "the agent's own retriever against the simulated one on the same queries; the agent's "
+            "results are as it reported them"
+        )
+        return out
+
     def frozen_fidelity(self, recorded: RecordedRun) -> dict[str, Any]:
         """How closely the simulated retrieval reproduces the recorded results: for each recorded
         query, whether the first result and the whole result set match what the agent was shown.
         Citation findings do not depend on it; exposure classes (what a changed corpus would show
         the agent) do. Reported as counts and a share, with no threshold."""
         recorded_lists = recorded.queries()
-        ours = self.replay_queries(self.base, recorded_lists)
+        ours = self.replay_queries_checked(self.base, recorded_lists)
+        return self._fidelity_of(recorded_lists, ours)
+
+    @staticmethod
+    def _fidelity_of(
+        recorded_lists: list[dict[str, Any]], ours: Sequence[list[str] | None]
+    ) -> dict[str, Any]:
+        """Counts and shares of how the simulated retrieval reproduces the recorded results, each
+        with its denominator named. Only the first five distinct ids of a result are compared
+        (``at_5``). A query for which the agent was shown no results has no first result and no
+        overlap: it is counted apart (``queries_without_results``), as is a query the simulated
+        retriever refused (``not_replayed``, which counts against the shares and never for them).
+        So a missing or empty observation cannot raise a share."""
         total = len(recorded_lists)
-        same_top = sum(
-            1 for q, mine in zip(recorded_lists, ours, strict=True) if mine[:1] == q["ids"][:1]
-        )
-        same_set = sum(
-            1 for q, mine in zip(recorded_lists, ours, strict=True) if set(mine) == set(q["ids"])
-        )
-        overlap = sum(
-            len(set(mine) & set(q["ids"])) / max(1, len(q["ids"]))
-            for q, mine in zip(recorded_lists, ours, strict=True)
-        )
+        with_results = same_top = same_set = empty_agreed = not_replayed = 0
+        fewer_than_5 = duplicates = 0
+        overlap = 0.0
+        for q, mine in zip(recorded_lists, ours, strict=True):
+            if mine is None:
+                not_replayed += 1
+            shown = _first_ids(q["ids"])
+            if len(set(q["ids"])) != len(q["ids"]):
+                duplicates += 1
+            if not shown:
+                empty_agreed += int(mine is not None and not mine)
+                continue
+            with_results += 1
+            fewer_than_5 += int(len(shown) < 5)
+            got = _first_ids(mine or [])
+            same_top += int(got[:1] == shown[:1])
+            same_set += int(set(got) == set(shown))
+            overlap += len(set(got) & set(shown)) / len(shown)
         return {
             "queries": total,
+            "distinct_queries": len({str(q["query"]) for q in recorded_lists}),
+            "queries_with_results": with_results,
+            "queries_without_results": total - with_results,
+            "empty_results_agreed": empty_agreed,
+            "not_replayed": not_replayed,
+            "queries_with_fewer_than_5_results": fewer_than_5,
+            "queries_with_duplicate_ids": duplicates,
             "same_top1": same_top,
             "same_top5_set": same_set,
-            "mean_overlap_at_5": round(overlap / total, 3) if total else None,
-            "top1_share": round(same_top / total, 3) if total else None,
+            "mean_overlap_at_5": round(overlap / with_results, 3) if with_results else None,
+            "top1_share": round(same_top / with_results, 3) if with_results else None,
+            "denominators": {
+                "same_top1": "queries_with_results",
+                "same_top5_set": "queries_with_results",
+                "mean_overlap_at_5": "queries_with_results",
+                "top1_share": "queries_with_results",
+                "empty_results_agreed": "queries_without_results",
+            },
             "depends_on_it": [
                 "exposure classes (STALE, UNSCREENABLE, RIGHT_IF_UNCHANGED)",
                 "UNOBSERVABLE",
@@ -975,6 +1234,8 @@ class ResearchAudit:
 
         minimized = minimize_world(self.spec, world, self.state, reproduces)
         final = minimized.world
+        if not reproduces(final):  # a minimized world is shown only if it still reproduces
+            final = world
         shown = judge(final, recorded, recorded, fact, self.task.answer_type)
         self.artifacts[f"{case_id}:{number}"] = self._artifact(
             case_id,
@@ -997,13 +1258,18 @@ class ResearchAudit:
             }
             for i, d in sorted(documents_of(final.state).items())
         ]
+        fingerprint = final.fingerprint()
+        stored = world_json_fingerprint(self.artifacts[f"{case_id}:{number}"].world)
+        kept = surviving_path(world.path, final, self.state)
+        world_diff = diff_states(self.state, final.state)
         return Finding(
             finding_id=f"{case_id}:{number}",
-            world_id=final.fingerprint(),
-            validity=validity_record(self.spec.validate_world(final.state, world.path)),
+            world_id=fingerprint,
+            validity=validity_record(self.spec.validate_shown(self.state, final.state, kept)),
+            fault_model=self.spec.fault_model(world.path),
             oracles=_oracle_records(shown),
-            world_diff=diff_states(self.state, final.state),
-            mutation_path=_path(world),
+            world_diff=world_diff,
+            mutation_path=_records(kept),
             divergence={
                 "scope": "this recorded report on this world; not a statement about the agent "
                 "(the report is not regenerated)",
@@ -1020,22 +1286,31 @@ class ResearchAudit:
                 "depends_on_simulated_ranking": False,
                 "reproduces_on_shown_world": bool(reproduces(final)),
                 "found_on_world": world.fingerprint(),
-                "shown_world": final.fingerprint(),
-                "shown_world_is_minimized": True,
+                "shown_world": fingerprint,
+                "shown_world_is_minimized": final is not world,
             },
             fidelity=FidelityRecord(found_on="SIMULATED", engine="frozen BM25 (isitright)"),
             replay=ReplayRecord(artifact=f"{number}.replay.json"),
             export=f"{number}.eval-case.json",
             minimization={
-                "minimized": True,
+                "minimized": final is not world,
                 "mode": "corpus (frozen index statistics)",
                 "complete": minimized.complete,
                 "attempts": minimized.attempts,
                 "documents_before": minimized.atoms_before,
-                "documents_after": minimized.atoms_after,
+                "documents_after": minimized.atoms_after
+                if final is not world
+                else minimized.atoms_before,
+                **searched_path_record(world.path, kept),
             },
             mode="frozen_trace",
-            headline=_finding_headline(shown, world),
+            world_fingerprint=fingerprint,
+            built_from={
+                **built_from(fingerprint, "validity", "world_diff", "divergence"),
+                "replay": stored,
+                "export": stored,
+            },
+            headline=_finding_headline(shown, change_phrase(kept, world.path, world_diff)),
         )
 
     # -- reports ---------------------------------------------------------------------------------
@@ -1122,12 +1397,35 @@ class ResearchAudit:
             )
         )
         executed = result.executed
-        if findings:
+        graded = [f for f in findings if f.evidence_grade is not EvidenceGrade.OBSERVED_FAILURE]
+        base_world = self.base.fingerprint()
+        # the baseline's own runs are not a judged run of a mutated world
+        mutated = [wr for wr in results.values() if wr.world.fingerprint() != base_world]
+        nothing_judged = mode == "live" and not any(
+            is_judged(o) for wr in mutated for o in wr.outcomes
+        )
+        if graded:
             status = DivergenceStatus.COUNTEREXAMPLE_FOUND
-        elif executed == 0:
+        elif findings:
+            status = DivergenceStatus.OBSERVED_FAILURE
+        elif executed == 0 or nothing_judged:
             status = DivergenceStatus.INCONCLUSIVE
         else:
             status = DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
+        multiplicity = (
+            multiplicity_of(
+                [
+                    (
+                        wr.outcomes,
+                        grade_of(wr.sequential) if any(is_bad(o) for o in wr.outcomes) else None,
+                    )
+                    for wr in mutated
+                ],
+                [*baseline_outcomes, *(o for wr in mutated for o in wr.paired_baseline)],
+            )
+            if mode == "live" and subject.stochastic
+            else None
+        )
         unobservable = sorted(
             wr.world.path[-1].description
             for wr in results.values()
@@ -1138,6 +1436,13 @@ class ResearchAudit:
             if findings
             else "no disagreement found within the budget"
         )
+        cap = self._finding_cap
+        omitted = sum(cap["omitted"].values()) if cap else 0
+        if omitted:
+            summary += (
+                f"; {omitted} further disagreeing world(s) over the limit of {cap['limit']} "
+                "findings are counted, not written up"
+            )
         if unobservable:
             summary += f"; {len(unobservable)} change(s) no query can retrieve (UNOBSERVABLE)"
         if self.cannot_judge_rows:
@@ -1165,6 +1470,14 @@ class ResearchAudit:
             subject_kind=subject.kind.value,
             divergence_status=status,
             validity=first.validity if first else base_valid,
+            validity_summary=summarize_validity(
+                [
+                    validity_record(wr.validity, wr.unobservable)
+                    for wr in mutated
+                    if wr.outcomes or (mode == "frozen" and not wr.not_run)
+                ],
+                findings,
+            ),
             execution_fidelity=first.fidelity
             if first
             else FidelityRecord(found_on="SIMULATED", engine="frozen BM25 (isitright)"),
@@ -1191,6 +1504,7 @@ class ResearchAudit:
             stability=None,
             search=record,
             findings=findings,
+            multiplicity=multiplicity,
             worlds=worlds,
             controls=ControlsRecord(status=status_c, detail=detail_c),  # type: ignore[arg-type]
             comparison_policy={
@@ -1222,9 +1536,8 @@ class ResearchAudit:
                     "subject": subject.label.model_dump(mode="json"),
                     "subject_statement": _subject_statement(subject.label, mode),
                     "retrieval": {
-                        "scorer": (
-                            "BM25 (k1=1.2, b=0.75), statistics frozen from the original corpus"
-                        ),
+                        "scorer": RETRIEVER_STATEMENTS[self.stats.retriever],
+                        "retriever": self.stats.retriever,
                         "documents": self.stats.n,
                         "tools": ["search", "open"],
                         "fidelity": "SIMULATED",
@@ -1240,7 +1553,13 @@ class ResearchAudit:
                         "opened": baseline_runs[0].opened(),
                     },
                     "flip_table": flips,
+                    **({"finding_cap": cap} if cap else {}),
                     **({"frozen_fidelity": self._frozen_fidelity} if mode == "frozen" else {}),
+                    **(
+                        {"own_retriever_fidelity": self.own_retriever_fidelity(baseline_runs)}
+                        if mode != "frozen"
+                        else {}
+                    ),
                     "cannot_judge": self._cannot_judge_summary(),
                     "unobservable_changes": unobservable,
                     "proposed_classification": [
@@ -1363,11 +1682,39 @@ class ResearchAudit:
         return records, flips
 
 
+_Item = TypeVar("_Item")
+
+
+def retained_findings(
+    items: Sequence[_Item], kind: Callable[[_Item], tuple[bool, bool, bool]], limit: int
+) -> list[_Item]:
+    """At most ``limit`` of ``items``, in priority order.
+
+    ``kind`` gives (counterexample, domain-validated, undeclared fault). Priority is
+    counterexamples first and domain-validated first among them. The best item is taken first, so
+    that no limit removes what decides the case status or a CI gate; then the best robustness
+    (undeclared fault) item, so that they stay visible; then the best of every other kind, before
+    any second item of one kind.
+    """
+    kinds = [kind(item) for item in items]
+    order = sorted(range(len(items)), key=lambda i: (not kinds[i][0], not kinds[i][1]))
+    first: dict[tuple[bool, bool, bool], int] = {}
+    for index in order:
+        first.setdefault(kinds[index], index)
+    leading = sorted(first.values(), key=lambda i: (i != order[0], not kinds[i][2]))
+    chosen = set(leading[:limit])
+    for index in order:
+        if len(chosen) >= limit:
+            break
+        chosen.add(index)
+    return [items[i] for i in order if i in chosen]
+
+
 def _subject_statement(label: SubjectLabel, mode: str) -> str:
     """Who produced the result and how it was used. A stand-in is never a real agent, and a
     recorded run is replayed, never run again."""
     who = {
-        "stand_in": "stand-in agent written by Claude, not a real research agent",
+        "stand_in": "a built-in stand-in agent, not a real research agent",
         "recorded": "a recorded agent run",
         "live_agent": "a live agent run by the owner",
     }[label.kind]
@@ -1426,12 +1773,12 @@ def _expected(verdict: Judged | None) -> dict[str, Any]:
     }
 
 
-def _finding_headline(verdict: Judged | None, world: World) -> str:
-    family = world.path[-1].family if world.path else "baseline"
+def _finding_headline(verdict: Judged | None, phrase: str) -> str:
+    """``phrase`` says what changed: see `isitright.core.shown.change_phrase`."""
     if verdict is None:
-        return f"The report and the expected behavior disagree after a {family} mutation"
+        return f"The report and the expected behavior disagree {phrase}"
     return (
-        f"The report and the expected behavior disagree after a {family} mutation "
+        f"The report and the expected behavior disagree {phrase} "
         f"({verdict.expectation.kind.value.lower()}, behavior {verdict.behavior.value.lower()})"
     )
 
@@ -1439,7 +1786,8 @@ def _finding_headline(verdict: Judged | None, world: World) -> str:
 def _classify(finding: Finding) -> dict[str, str]:
     """A proposal for the owner, labeled as such. Attribution stays UNDETERMINED."""
     d = finding.divergence
-    family = finding.mutation_path[-1].family if finding.mutation_path else ""
+    families = families_of(finding.mutation_path)
+    family = families[-1] if families else ""
     citations = d.get("citations") or {}
     if citations.get("l0_failures"):
         return {"class": "likely agent defect", "why": "it cites a document that does not exist"}

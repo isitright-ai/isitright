@@ -116,7 +116,8 @@ SHOP_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/a
     World generation visits up to 20000 candidates before any agent runs and prints progress. Then
     each run starts a server process. The run above took about 10 minutes and 91 agent runs: the
     sequential test repeats a world until it decides. Add `--attempts 3000` to shorten generation, and
-    `--max-runs 30` to cap the runs.
+    `--max-runs 30` to cap the runs. Since 0.9 the default run stopping rule waits for 10% of the ranked
+    worlds, so a real audit can run more worlds than before; see [Run an audit](../agents/run-an-audit.md).
 
 What the report says:
 
@@ -153,7 +154,7 @@ minutes, `NOT_FOUND_WITHIN_BUDGET`, `DISCRIMINATING`). `--worlds all` runs both 
 
 ## 4. Read the report
 
-The run writes `report.json` (schema 0.8) and `report.md` to the output directory. Start with the
+The run writes `report.json` (schema 0.9) and `report.md` to the output directory. Start with the
 summary table: every world run, with its role, [validity tiers](../concepts/validity-and-fidelity.md#validity-tiers), oracle outcome and run counts against
 the baseline. Then the findings: for each, the minimal world change (`world_diff`), the mutation path
 with the hints behind it, and `stability`.

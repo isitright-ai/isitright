@@ -69,6 +69,8 @@ cannot be faked inside one response. It is a **service parameter** that your han
 mutators set its value. Whether a real service would ever behave that way is a plausibility question,
 which your validity rules answer.
 
+A `timing` change is validated on the state it leaves when it fires, and a `response` change counts toward `DOMAIN_VALIDATED` only when the tool [declares that fault](../agents/write-a-scenario.md#response-faults). See [Timers, response edits and the world that runs](validity-and-fidelity.md#timers-response-edits-and-the-world-that-runs).
+
 ## Families
 
 Families are generic over the entity model. Each one declares the [hint](hints.md) kinds it uses.

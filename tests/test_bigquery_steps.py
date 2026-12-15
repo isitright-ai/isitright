@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review (constructed mini demo directory; fakes, not BigQuery).
 """The owner's BigQuery steps, against fakes. They have not run on BigQuery: a fake cannot test
 BigQuery's semantics, only that the steps send what the runbook says, within the caps."""
 
@@ -121,14 +120,15 @@ def test_baseline_keeps_pairs_that_match_under_the_task_settings(tmp_path: Path)
     demo = _mini_demo(tmp_path)
     same = Client(respond=lambda sql: (["id", "tag"], [(1, 5), (2, None)]))
     result = steps.baseline(runner(same), tmp_path / "spider2", demo=demo)
-    assert result["kept_pairs"] == ["t1"] and len(same.calls) == 4  # two queries, dry run each
+    assert result["kept_with_gold_sql_as_reference"] == 1
+    assert len(same.calls) == 4  # two queries, dry run each
 
     def differ(sql: str) -> tuple[list[str], list[tuple[Any, ...]]]:
         return ["id", "tag"], ([(1, 5), (2, None)] if "LEFT" in sql else [(1, 5)])
 
     result = steps.baseline(runner(Client(respond=differ)), tmp_path / "spider2", demo=demo)
     assert (
-        result["kept_pairs"] == []
+        result["kept_with_gold_sql_as_reference"] == 0
         and result["tasks"][0]["pair_matches_under_task_settings"] is False
     )
 
@@ -171,7 +171,8 @@ def test_baseline_records_a_comparison_error_and_goes_on(tmp_path: Path) -> None
     result = steps.baseline(runner(same), tmp_path / "spider2", demo=demo)
     first, other = result["tasks"]
     assert first["error"] == "no condition_cols list fits the gold's 2 columns"
-    assert other["pair_matches_under_task_settings"] is True and result["kept_pairs"] == ["t2"]
+    assert other["pair_matches_under_task_settings"] is True
+    assert result["kept_with_gold_sql_as_reference"] == 1
 
 
 def test_baseline_tries_each_condition_cols_variant_that_fits(tmp_path: Path) -> None:
@@ -183,7 +184,8 @@ def test_baseline_tries_each_condition_cols_variant_that_fits(tmp_path: Path) ->
     result = steps.baseline(runner(same), tmp_path / "spider2", demo=demo)
     entry = result["tasks"][0]
     assert entry["condition_cols_lists_fitting"] == "1 of 2"
-    assert entry["matched_condition_cols"] == [1] and result["kept_pairs"] == ["t1"]
+    assert entry["matched_condition_cols"] == [1]
+    assert result["kept_with_gold_sql_as_reference"] == 1
 
 
 def test_baseline_refuses_to_start_without_the_spider_gold_results(tmp_path: Path) -> None:
@@ -222,7 +224,9 @@ def test_baseline_does_not_compare_a_result_without_column_names(tmp_path: Path)
         tmp_path / "spider2",
         demo=_mini_demo(tmp_path),
     )
-    assert "no column names" in result["tasks"][0]["error"] and result["kept"] == 0
+    assert "no column names" in result["tasks"][0]["error"]
+    assert result["kept_against_spider_files"] == []
+    assert result["benchmark_unresolved"] == ["t1"]
 
 
 def test_the_query_cache_is_off_unless_the_runner_asks_for_it() -> None:
@@ -243,7 +247,8 @@ def test_baseline_skips_a_task_whose_estimate_is_over_the_cap(tmp_path: Path) ->
     result = steps.baseline(
         runner(Client(estimate=10**6), per=1000), tmp_path / "spider2", demo=_mini_demo(tmp_path)
     )
-    assert "skipped" in result["tasks"][0] and result["kept"] == 0
+    assert "skipped" in result["tasks"][0] and result["kept_against_spider_files"] == []
+    assert result["benchmark_unresolved"] == ["t1"]
 
 
 def test_the_rewrite_check_drops_its_tables_even_when_a_query_fails() -> None:
@@ -271,6 +276,41 @@ def test_the_rewrite_check_compares_the_wildcard_with_the_rewrite() -> None:
     assert result["all_equal"] is True and len(result["checks"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("change", "lists", "confirmed"),
+    [
+        ({}, 2, True),
+        ({"verification": {"status": "NOT_VERIFIED"}}, 2, False),
+        ({"verification": None}, 2, False),
+        ({"verified_on": None}, 2, False),
+        ({"same_world_as_recorded": False}, 2, False),
+        ({"same_world_as_recorded": None}, 2, False),  # no recorded world: not shown
+        ({"native_variant_outcomes": None}, 2, False),
+        ({"native_variant_outcomes": []}, 2, False),
+        ({"native_variant_outcomes": ["rejects"]}, 2, False),  # one of two lists
+        ({"native_variant_outcomes": ["rejects", "accepts"]}, 2, False),
+        ({"native_variant_outcomes": ["rejects", "not_evaluable"]}, 2, False),
+        ({"native_variant_outcomes": ["rejects"]}, 1, True),
+        ({"native_variant_outcomes": None}, 1, False),
+        # the strict comparison has no column lists
+        ({"comparison": "strict", "native_variant_outcomes": None}, 2, True),
+        ({"comparison": "strict", "same_world_as_recorded": None}, 2, False),
+    ],
+)
+def test_a_confirmation_needs_positive_evidence_of_everything(
+    change: dict[str, Any], lists: int, confirmed: bool
+) -> None:
+    entry = {
+        "comparison": "benchmark",
+        "verified_on": "NATIVE_INLINE",
+        "verification": {"status": "VERIFIED"},
+        "same_world_as_recorded": True,
+        "native_variant_outcomes": ["rejects", "rejects"],
+        **change,
+    }
+    assert steps.confirms_recorded_finding(entry, lists) is confirmed
+
+
 def test_confirm_reruns_tasks_with_a_finding_on_the_given_host(tmp_path: Path) -> None:
     demo = _mini_demo(tmp_path)
     results = tmp_path / "results"
@@ -294,8 +334,9 @@ def test_confirm_reruns_tasks_with_a_finding_on_the_given_host(tmp_path: Path) -
         return ["id", "tag"], ([[10, None]] if "LEFT JOIN" in sql else [])
 
     result = steps.confirm(ConnectionHost(run=run), results, demo=demo)
-    assert result["total"] == 1 and result["verified"] == 1
+    assert result["total"] == 1 and result["verified"] == 0  # no recorded world to compare with
     assert result["confirmations"][0]["verified_on"] == "NATIVE_INLINE" and seen
+    assert result["confirmations"][0]["same_world_as_recorded"] is None
 
 
 def steps_dialect() -> Any:
@@ -317,9 +358,9 @@ def test_the_smoke_step_compares_every_bigquery_fixture_with_its_documented_outc
             assert_inline_only(sql, dialect)
             fixture = next(answers)
             if fixture.native == "ERROR":
-                from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+                from isitright.packs.sql.sqlite_sandbox import QueryDataError
 
-                raise QueryExecutionError(f"simulated native error: {fixture.native_error}")
+                raise QueryDataError(f"simulated native error: {fixture.native_error}")
             from isitright.packs.sql.models import (
                 CanonicalValue,
                 CanonicalValueKind,
@@ -340,6 +381,22 @@ def test_the_smoke_step_compares_every_bigquery_fixture_with_its_documented_outc
     assert len(report["fixtures"]) == len(wanted)
     assert report["counts"].get("DIFFERS", 0) == 0
     assert report["counts"]["confirmed"] == sum(1 for f in wanted if f.native is not None)
+
+
+def test_the_smoke_step_does_not_take_an_unrecognized_error_for_the_expected_one() -> None:
+    from isitright.packs.sql.sqlite_sandbox import QueryExecutionError
+    from tests.warehouse_fixtures import FIXTURES
+
+    fixture = next(f for f in FIXTURES if f.dialect == "bigquery" and f.native == "ERROR")
+
+    class Host:
+        records: list[dict[str, Any]] = []  # noqa: RUF012
+
+        def run_inline(self, sql: str, dialect: Any, **kwargs: Any) -> Any:
+            raise QueryExecutionError(fixture.native_error)  # the words, but not a data error
+
+    (row,) = steps.smoke(Host(), [fixture])["fixtures"]
+    assert row["observed_native"] == "UNRECOGNIZED_ERROR" and row["outcome"] == "DIFFERS"
 
 
 def test_a_dry_run_only_baseline_prints_estimates_and_reads_nothing(tmp_path: Path) -> None:
@@ -378,7 +435,7 @@ def test_baseline_compares_a_numeric_gold_column_with_a_float_candidate_column(
     result = steps.baseline(
         runner(Client(respond=respond)), tmp_path / "spider2", demo=_mini_demo(tmp_path)
     )
-    assert result["kept_pairs"] == ["t1"]
+    assert result["kept_with_gold_sql_as_reference"] == 1
 
 
 def test_baseline_shows_samples_of_a_pair_that_does_not_match(tmp_path: Path) -> None:
@@ -444,3 +501,140 @@ def test_gold_trust_is_unknown_without_a_result_file_and_the_script_skips_it(
     target = tmp_path / "gold_trust.json"
     assert module.main([str(baseline), str(target)]) == 0
     assert json.loads(target.read_text(encoding="utf-8")) == {"a": {"trusted": True, "basis": "x"}}
+
+
+def test_a_failed_cleanup_is_reported_and_names_the_tables() -> None:
+    def respond(sql: str) -> tuple[list[str], list[tuple[Any, ...]]]:
+        if sql.startswith("DROP"):
+            raise RuntimeError("permission denied")
+        return (["id", "s", "suffix"], [(1, "a", "x")]) if sql.startswith("SELECT") else ([], [])
+
+    result = steps.rewrite_equivalence(runner(Client(respond=respond)), "proj", "scratch")
+    assert result["cleanup_ok"] is False
+    assert len(result["tables_left_behind"]) == 4  # three shards and the family table
+    assert all(isinstance(name, str) and name for name in result["tables_left_behind"])
+    assert result["all_equal"] is True  # the comparison itself was fine; the leftovers are separate
+    ok = steps.rewrite_equivalence(
+        runner(
+            Client(
+                respond=lambda sql: (
+                    (["id", "s", "suffix"], [(1, "a", "x")])
+                    if sql.startswith("SELECT")
+                    else ([], [])
+                )
+            )
+        ),
+        "proj",
+        "scratch",
+    )
+    assert ok["cleanup_ok"] is True and ok["tables_left_behind"] == []
+
+
+def test_confirm_checks_the_variant_that_produced_the_finding_and_its_world(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import isitright.packs.sql as sql_pack
+
+    demo = _mini_demo(tmp_path)
+    task = json.loads((demo / "tasks.jsonl").read_text(encoding="utf-8"))
+    task["condition_cols"] = [[1], [0]]
+    (demo / "tasks.jsonl").write_text(json.dumps(task) + chr(10), encoding="utf-8")
+    real = sql_pack.check
+    seen: list[Any] = []
+
+    def spy(**kwargs: Any) -> Any:
+        report = real(**kwargs)
+        seen.append((kwargs["config"], report))
+        return report
+
+    monkeypatch.setattr(sql_pack, "check", spy)
+
+    def run(sql: str) -> tuple[list[str], list[list[Any]]]:
+        return ["id", "tag"], ([[10, None]] if "LEFT JOIN" in sql else [])
+
+    def summary(sha: str | None) -> dict[str, Any]:
+        finding: dict[str, Any] = {"state_sha": sha} if sha else {}
+        return {
+            "id": "t1",
+            "settings": {"wall_time_cap_seconds": 60},
+            "benchmark": {
+                "status": "COUNTEREXAMPLE_FOUND",
+                "found_by": "benchmark[1]",
+                "found_by_index": 1,
+                "finding": finding,
+            },
+            "strict": {"status": "NOT_FOUND_WITHIN_BUDGET"},
+        }
+
+    results = tmp_path / "results"
+    results.mkdir()
+    (results / "t1.json").write_text(json.dumps(summary("not-the-world")), encoding="utf-8")
+    wrong = steps.confirm(ConnectionHost(run=run), results, demo=demo)
+    config, report = seen[-1]
+    assert config.reference_columns == [0]  # variant 1's list, not the first list [1]
+    (row,) = wrong["confirmations"]
+    assert row["found_by"] == "benchmark[1]" and row["same_world_as_recorded"] is False
+    assert row["confirms_recorded_finding"] is False and wrong["verified"] == 0
+
+    import run_demo
+
+    sha = run_demo.state_sha(report.findings[0].divergence["candidate_state"])
+    (results / "t1.json").write_text(json.dumps(summary(sha)), encoding="utf-8")
+    right = steps.confirm(ConnectionHost(run=run), results, demo=demo)
+    (row,) = right["confirmations"]
+    assert row["same_world_as_recorded"] is True
+    assert len(row["native_variant_outcomes"]) == 2  # every accepted list judged the native result
+    assert row["native_variant_outcomes"] == ["rejects", "rejects"]
+    assert row["confirms_recorded_finding"] is True and right["verified"] == 1
+    (results / "t1.json").write_text(json.dumps(summary(None)), encoding="utf-8")
+    unknown = steps.confirm(ConnectionHost(run=run), results, demo=demo)
+    (row,) = unknown["confirmations"]
+    assert row["verified_on"] == "NATIVE_INLINE" and row["same_world_as_recorded"] is None
+    assert row["confirms_recorded_finding"] is False and unknown["verified"] == 0
+
+
+@pytest.mark.parametrize(
+    ("recorded", "expected"),
+    [
+        ({"nested_scope": "column"}, "column"),
+        ({"nested_scope": "path"}, "path"),
+        ({}, "column"),  # a record from before the field existed was made with column scoping
+    ],
+    ids=["column", "path", "absent"],
+)
+def test_confirm_reruns_with_the_nested_scope_the_run_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: dict[str, str], expected: str
+) -> None:
+    """The finding to confirm was generated under one scope; a rerun under the other can build
+    another world, so confirm takes the recorded scope, for the benchmark and the strict audit."""
+    import isitright.packs.sql as sql_pack
+
+    demo = _mini_demo(tmp_path)
+    real = sql_pack.check
+    seen: list[Any] = []
+
+    def spy(**kwargs: Any) -> Any:
+        seen.append(kwargs["config"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(sql_pack, "check", spy)
+    results = tmp_path / "results"
+    results.mkdir()
+    (results / "t1.json").write_text(
+        json.dumps(
+            {
+                "id": "t1",
+                "settings": {"wall_time_cap_seconds": 60, **recorded},
+                "benchmark": {"status": "COUNTEREXAMPLE_FOUND"},
+                "strict": {"status": "COUNTEREXAMPLE_FOUND"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def run(sql: str) -> tuple[list[str], list[list[Any]]]:
+        return ["id", "tag"], ([[10, None]] if "LEFT JOIN" in sql else [])
+
+    steps.confirm(ConnectionHost(run=run), results, demo=demo)
+    assert len(seen) == 2  # the benchmark audit and the strict audit
+    assert [c.nested_scope for c in seen] == [expected, expected]

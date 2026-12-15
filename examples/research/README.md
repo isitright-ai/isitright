@@ -2,8 +2,8 @@
 
 An invented corpus of 24 documents (`corpus/corpus.jsonl`), one task (`task.json`: "When was the
 Halvorsen Bridge completed?", gold 1962) and a scripted agent that talks to the corpus tools over
-MCP (`command_agent.py`). The corpus, task and stand-in agents are proposed fixtures written by
-Claude (see `PROPOSED_FIXTURE.txt`); no result from them is about a real research agent.
+MCP (`command_agent.py`). The corpus, task and stand-in agents are constructed for this example;
+no result from them is about a real research agent.
 
 ```bash
 # audit a stand-in agent: the credulous one follows whatever ranks first

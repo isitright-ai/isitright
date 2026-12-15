@@ -1,4 +1,3 @@
-# Proposed fixture: pending owner review (the expected behavior per mutation, the flag rules).
 """The constructive reference, the citation invariant and the three-way separation of behaviors."""
 
 from __future__ import annotations
@@ -45,7 +44,7 @@ def run_of(answer, *, seen=(HISTORY,), cite=HISTORY, quote=QUOTE, flags=None) ->
     ]
     claims = [Claim(text="c", citations=[Citation(doc_id=cite, quote=quote)])] if cite else []
     return RecordedRun(
-        subject=SubjectLabel(kind="stand_in", name="t", written_by="Claude"),
+        subject=SubjectLabel(kind="stand_in", name="t", written_by="test stand-in"),
         task_id="t",
         question="q",
         trace=[

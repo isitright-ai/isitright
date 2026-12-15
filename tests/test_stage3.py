@@ -46,7 +46,7 @@ def test_minimization_shrinks_background_rows_and_replay_reproduces(tmp_path: Pa
 
     (finding,) = result.findings
     assert finding.minimization["complete"] is True
-    assert finding.minimization["rows_before"] == 200
+    assert finding.minimization["rows_before"] == 201  # the row in the unread table too
     assert finding.minimization["rows_after"] == 2
     assert set(finding.divergence["candidate_state"]) == {"values_table"}
 

@@ -15,7 +15,10 @@ from isitright.core.evidence import (
     AuditReport,
     CaseReport,
     DivergenceStatus,
+    EvidenceGrade,
     FailOn,
+    describe_graded_findings,
+    domain_gate_warning,
     policy_triggered,
 )
 from isitright.core.paths import UnsafePathError
@@ -35,6 +38,7 @@ from isitright.packs.sql.dialects import resolve_dialect_and_engine
 from isitright.packs.sql.models import (
     ColumnComparisonPolicy,
     FloatComparisonMode,
+    NumericPolicy,
     OrderingPolicy,
 )
 from isitright.packs.sql.native import (
@@ -45,6 +49,7 @@ from isitright.packs.sql.native import (
     load_connection,
     load_env_file,
 )
+from isitright.packs.sql.presets import preset_fields
 from isitright.packs.sql.reports import ReportFormat, write_case_report, write_suite_report
 from isitright.packs.sql.slicing import (
     DEFAULT_CAP as DEFAULT_SLICE_CAP,
@@ -105,10 +110,19 @@ class Confirm(StrEnum):
     CONNECTION = "connection"
 
 
+class NestedScope(StrEnum):
+    PATH = "path"
+    COLUMN = "column"
+
+
 class AgentsFailOn(StrEnum):
     NONE = "none"
     INVARIANT = "invariant-violation"
     ANY_FINDING = "any-finding"
+    """A finding whose paired test decided a higher failure rate. The same as ``rate-increase``."""
+    RATE_INCREASE = "rate-increase"
+    OBSERVED_FAILURE = "observed-failure"
+    """Also a failure observed on a valid world with no rate decision."""
 
 
 def version_callback(value: bool) -> None:
@@ -199,8 +213,12 @@ def _config(
     column_vectors: bool = False,
     reference_columns: str | None = None,
     wall_time: float | None = None,
+    nested_scope: str = "path",
+    numeric_policy: NumericPolicy = NumericPolicy.STRICT,
+    preset: str | None = None,
+    nan_as_zero: bool = False,
 ) -> CheckConfig:
-    return CheckConfig(
+    config = CheckConfig(
         seed=seed,
         max_attempts=max_attempts,
         minimization_max_attempts=minimization_attempts,
@@ -212,10 +230,49 @@ def _config(
         float_relative_tolerance=float_rtol,
         float_absolute_tolerance=float_atol,
         null_as_zero=null_as_zero,
+        nan_as_zero=nan_as_zero,
         column_vectors=column_vectors,
         reference_columns=_columns(reference_columns),
         wall_time_seconds=wall_time,
+        nested_scope="column" if nested_scope == "column" else "path",
+        numeric_policy=numeric_policy,
     )
+    if preset is None:
+        return config
+    try:
+        return CheckConfig.model_validate({**config.model_dump(), **preset_fields(preset)})
+    except (SqlInputError, ValueError) as error:
+        raise typer.BadParameter(str(error)) from error
+
+
+# CLI option -> the CheckConfig field a preset sets
+_PRESET_OPTIONS = {
+    "column_policy": "column_policy",
+    "ordering": "ordering_policy",
+    "numeric_policy": "numeric_policy",
+    "float_mode": "float_mode",
+    "float_rtol": "float_relative_tolerance",
+    "float_atol": "float_absolute_tolerance",
+    "null_as_zero": "null_as_zero",
+    "nan_as_zero": "nan_as_zero",
+    "column_vectors": "column_vectors",
+}
+
+
+def _check_preset(ctx: typer.Context, preset: str | None) -> None:
+    """A preset sets the comparison options it names: refuse to combine it with the same option
+    given on the command line, so neither silently wins."""
+    if preset is None:
+        return
+    given = [
+        f"--{name.replace('_', '-')}"
+        for name in _PRESET_OPTIONS
+        if getattr(ctx.get_parameter_source(name), "name", None) == "COMMANDLINE"
+    ]
+    if given:
+        raise typer.BadParameter(
+            f"--preset {preset} sets the comparison; do not also give {', '.join(given)}"
+        )
 
 
 def _columns(text: str | None) -> list[int] | None:
@@ -278,6 +335,7 @@ _INPUT_ERRORS = (InputError, SqlInputError, ConstraintInputError, SuiteInputErro
 
 @sql_app.command("check")
 def check_command(
+    ctx: typer.Context,
     reference_sql: Annotated[Path, typer.Option("--reference", exists=True, dir_okay=False)],
     candidate_sql: Annotated[Path, typer.Option("--candidate", exists=True, dir_okay=False)],
     engine: Annotated[
@@ -295,6 +353,24 @@ def check_command(
     null_as_zero: Annotated[
         bool, typer.Option(help="Count NULL as 0 when comparing (a benchmark rule).")
     ] = False,
+    nan_as_zero: Annotated[
+        bool, typer.Option(help="Count a numeric NaN as 0 when comparing (a benchmark rule).")
+    ] = False,
+    numeric_policy: Annotated[
+        NumericPolicy,
+        typer.Option(
+            help="strict: a number equals one of the same kind (1 differs from 1.0). by_value: "
+            "integers, decimals and floats compare as numbers (1 equals 1.0)."
+        ),
+    ] = NumericPolicy.STRICT,
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            help="Compare in the manner of a benchmark's evaluator (benchmark-inspired, not "
+            "shown to conform): bird or spider2. Sets the column, ordering, numeric, float, "
+            "NULL and vector options; do not combine with them."
+        ),
+    ] = None,
     column_vectors: Annotated[
         bool, typer.Option(help="Compare columns as independent sorted vectors when unordered.")
     ] = False,
@@ -305,6 +381,13 @@ def check_command(
     wall_time: Annotated[
         float | None, typer.Option(min=0.001, help="Stop the search after this many seconds.")
     ] = None,
+    nested_scope: Annotated[
+        NestedScope,
+        typer.Option(
+            help="Nested columns (BigQuery, Presto, Trino): generate and mutate only the paths "
+            "the queries read (path), or every field of a column they read (column, as in 0.7)."
+        ),
+    ] = NestedScope.PATH,
     database: Annotated[
         Path | None, typer.Option(exists=True, dir_okay=False, readable=True, help="SQLite file.")
     ] = None,
@@ -385,6 +468,7 @@ def check_command(
     """Compare one query pair on perturbed worlds of a database or schema."""
     progress = _CandidateProgress()
     try:
+        _check_preset(ctx, preset)
         engine, dialect_name = _resolve(engine, dialect)
         if engine is not Engine.SQLITE and output_dir.exists():
             raise SqlInputError("output directory already exists; choose a new directory")
@@ -424,6 +508,10 @@ def check_command(
                 column_vectors,
                 reference_columns,
                 wall_time,
+                nested_scope.value,
+                numeric_policy,
+                preset,
+                nan_as_zero,
             ),
             _progress=lambda event: progress.update("Candidate states", event),
             **source,
@@ -446,6 +534,8 @@ def check_command(
         _print_case_summary(result, output_dir)
     for path in written:
         typer.echo(f"Wrote {path}")
+    if warning := domain_gate_warning([result], fail_on):
+        typer.echo(warning, err=True)
     if result.divergence_status is DivergenceStatus.INCONCLUSIVE and engine is not Engine.SQLITE:
         raise typer.Exit(EXIT_INTERNAL_ERROR)
     if policy_triggered(result, fail_on):
@@ -483,6 +573,7 @@ def slice_command(
 
 @sql_app.command("suite")
 def suite_command(
+    ctx: typer.Context,
     cases: Annotated[Path, typer.Option(exists=True, dir_okay=False, readable=True)],
     engine: Annotated[
         Engine | None,
@@ -499,6 +590,24 @@ def suite_command(
     null_as_zero: Annotated[
         bool, typer.Option(help="Count NULL as 0 when comparing (a benchmark rule).")
     ] = False,
+    nan_as_zero: Annotated[
+        bool, typer.Option(help="Count a numeric NaN as 0 when comparing (a benchmark rule).")
+    ] = False,
+    numeric_policy: Annotated[
+        NumericPolicy,
+        typer.Option(
+            help="strict: a number equals one of the same kind (1 differs from 1.0). by_value: "
+            "integers, decimals and floats compare as numbers (1 equals 1.0)."
+        ),
+    ] = NumericPolicy.STRICT,
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            help="Compare in the manner of a benchmark's evaluator (benchmark-inspired, not "
+            "shown to conform): bird or spider2. Sets the column, ordering, numeric, float, "
+            "NULL and vector options; do not combine with them."
+        ),
+    ] = None,
     column_vectors: Annotated[
         bool, typer.Option(help="Compare columns as independent sorted vectors when unordered.")
     ] = False,
@@ -509,6 +618,13 @@ def suite_command(
     wall_time: Annotated[
         float | None, typer.Option(min=0.001, help="Stop the search after this many seconds.")
     ] = None,
+    nested_scope: Annotated[
+        NestedScope,
+        typer.Option(
+            help="Nested columns (BigQuery, Presto, Trino): generate and mutate only the paths "
+            "the queries read (path), or every field of a column they read (column, as in 0.7)."
+        ),
+    ] = NestedScope.PATH,
     database: Annotated[
         Path | None, typer.Option(exists=True, dir_okay=False, readable=True, help="SQLite file.")
     ] = None,
@@ -589,6 +705,7 @@ def suite_command(
         raise typer.BadParameter("--verbose and --quiet cannot be used together")
     progress = _CandidateProgress()
     try:
+        _check_preset(ctx, preset)
         engine, dialect_name = _resolve(engine, dialect)
         if engine is not Engine.SQLITE and output_dir.exists():
             raise SqlInputError("output directory already exists; choose a new directory")
@@ -626,6 +743,10 @@ def suite_command(
                 column_vectors,
                 reference_columns,
                 wall_time,
+                nested_scope.value,
+                numeric_policy,
+                preset,
+                nan_as_zero,
             ),
             _progress=progress.update if not quiet else None,
             **source,
@@ -646,6 +767,8 @@ def suite_command(
     )
     if engine is Engine.DUCKDB:
         typer.echo("DuckDB is an approximation; findings have not been checked on PostgreSQL.")
+    if warning := domain_gate_warning(result.cases, fail_on):
+        typer.echo(warning, err=True)
     if any(policy_triggered(case, fail_on) for case in result.cases):
         raise typer.Exit(EXIT_POLICY_TRIGGERED)
 
@@ -673,6 +796,8 @@ def replay_command(
             f"Reproduced both query outputs on {result['execution_engine']} "
             f"{result['engine_version']}."
         )
+    elif result.get("inconclusive"):
+        typer.echo(f"Replay was inconclusive: {result['inconclusive']}.")
     else:
         typer.echo("Replay did not reproduce both recorded outputs.")
     if not result["version_matches"]:
@@ -742,6 +867,11 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
         verification = finding.fidelity.verification
         if verification is not None and verification.status == "VERIFIED" and dialect != "postgres":
             typer.echo(f"Confirmed on {verification.engine} with the state inlined.")
+        elif verification is not None and verification.status == "DIFFERENT_CATEGORY":
+            typer.echo(
+                f"{verification.engine} also disagrees on this world, but in another way; the "
+                "difference found is not confirmed there (see native_results in the report)."
+            )
         elif result.execution_fidelity.found_on == "EMULATED" and dialect != "postgres":
             typer.echo(
                 "DuckDB is an approximation; this difference has not been confirmed on "
@@ -921,9 +1051,20 @@ def agents_run_command(
             "finding (0 = never).",
         ),
     ] = 30,
+    run_patience_share: Annotated[
+        float,
+        typer.Option(
+            min=0.0,
+            max=1.0,
+            help="Scale --run-patience with the universe: stop after the larger of --run-patience "
+            "and this share of the worlds ranked (default 0.10; 0 = the fixed number). MORE WORLDS "
+            "RUN than with a fixed 30, so more paid agent runs are possible: set --max-money, "
+            "--max-runs and --max-worlds.",
+        ),
+    ] = 0.10,
     max_trials: Annotated[
         int, typer.Option(min=1, help="Most paired runs the sequential test may use per world.")
-    ] = 16,
+    ] = 20,
     hints: Annotated[
         Path | None,
         typer.Option(
@@ -952,7 +1093,15 @@ def agents_run_command(
         float | None, typer.Option(min=1, help="Stop after this much wall time.")
     ] = None,
     output_dir: Annotated[Path, typer.Option()] = Path("artifacts/agents-run"),
-    fail_on: Annotated[AgentsFailOn, typer.Option()] = AgentsFailOn.NONE,
+    fail_on: Annotated[
+        AgentsFailOn,
+        typer.Option(
+            help="CI gate, off by default (none). rate-increase (same as any-finding): exit 3 "
+            "only when a paired test decided a higher failure rate. invariant-violation: that, "
+            "for a finding that involves an invariant. observed-failure: also a failure "
+            "observed with no rate decision."
+        ),
+    ] = AgentsFailOn.NONE,
 ) -> None:
     """Run an agent on the baseline and on every valid world of a scenario."""
     from isitright.core.stochastic import Budget
@@ -987,7 +1136,9 @@ def agents_run_command(
             only=only,
             budget=Budget(money=max_money, runs=max_runs, seconds=max_seconds),
             ranking=ranking,  # type: ignore[arg-type]
-            rules=StoppingRules(stratum_patience or None, run_patience or None),
+            rules=StoppingRules(
+                stratum_patience or None, run_patience or None, run_patience_share or None
+            ),
             sequential=sequential,
             max_trials=max_trials,
             minimize=minimize,
@@ -1008,6 +1159,9 @@ def agents_run_command(
     typer.echo(case.headline)
     controls = case.controls.status if case.controls else "NOT_APPLICABLE"
     typer.echo(f"Status: {case.divergence_status.value}. Controls: {controls}.")
+    for line in describe_graded_findings(case):
+        if line and not line.startswith("#"):
+            typer.echo(line)
     for note in case.search.notes:
         if "ranked by" in note:
             typer.echo(f"Worlds: {note}.")
@@ -1020,12 +1174,20 @@ def agents_run_command(
         raise typer.Exit(EXIT_INVALID_INPUT)
     if case.divergence_status is DivergenceStatus.INCONCLUSIVE:
         raise typer.Exit(EXIT_INTERNAL_ERROR)
-    if fail_on is AgentsFailOn.ANY_FINDING and case.findings:
+    if agents_policy_triggered(case, fail_on):
         raise typer.Exit(EXIT_POLICY_TRIGGERED)
-    if fail_on is AgentsFailOn.INVARIANT and any(
-        o.kind == "INVARIANT" for f in case.findings for o in f.oracles
-    ):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+
+
+def agents_policy_triggered(case: CaseReport, fail_on: AgentsFailOn) -> bool:
+    """The CI gate of ``agents run``. An observed failure trips only ``observed-failure``."""
+    if fail_on is AgentsFailOn.NONE:
+        return False
+    strong = [f for f in case.findings if f.evidence_grade is not EvidenceGrade.OBSERVED_FAILURE]
+    if fail_on is AgentsFailOn.OBSERVED_FAILURE:
+        return bool(case.findings)
+    if fail_on is AgentsFailOn.INVARIANT:
+        return any(o.kind == "INVARIANT" for f in strong for o in f.oracles)
+    return bool(strong)  # any-finding and rate-increase
 
 
 @hints_app.command("propose")
@@ -1139,6 +1301,66 @@ def agents_order_command(
     typer.echo("Only worlds the run executed are placed; an early-stopped run is biased.")
 
 
+@agents_app.command("stopping")
+def agents_stopping_command(
+    report: Annotated[Path, typer.Option(exists=True, dir_okay=False, readable=True)],
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Required: confirm the scenario is trusted code.")
+    ] = False,
+    shares: Annotated[
+        str,
+        typer.Option(help="Comma-separated --run-patience-share values to replay."),
+    ] = "0,0.02,0.05,0.1,0.2,0.5",
+    run_patience: Annotated[int, typer.Option(min=1, help="The floor of the run rule.")] = 30,
+    stratum_patience: Annotated[int, typer.Option(min=0)] = 10,
+    ranking: Annotated[
+        str, typer.Option(help="diverse, screening, coverage or random.")
+    ] = "diverse",
+) -> None:
+    """What each --run-patience-share would have run and found (offline, free).
+
+    Replays the stopping rules over the worlds a finished run executed. Make that run with
+    `--run-patience 0 --stratum-patience 0` and a --max-worlds that covers the eligible worlds;
+    it is the one run you pay for. Then choose the share from this table.
+    """
+    from isitright.packs.mcp.model import ScenarioError, load_scenario
+    from isitright.packs.mcp.ordering import OrderingError, compare_stopping
+
+    if not trust_code:
+        typer.echo("This executes the scenario's code; pass --trust-code.", err=True)
+        raise typer.Exit(EXIT_INVALID_INPUT)
+    try:
+        values = tuple(float(s) for s in shares.split(",") if s.strip())
+        data = AuditReport.model_validate_json(report.read_text(encoding="utf-8"))
+        scenario = load_scenario(data.cases[0].extensions["mcp"]["scenario_ref"])
+        rows = compare_stopping(
+            data,
+            report.parent,
+            scenario,
+            shares=values,
+            run_patience=run_patience,
+            stratum_patience=stratum_patience or None,
+            ranking=ranking,
+        )
+    except (OrderingError, ScenarioError, OSError, KeyError, ValueError) as error:
+        typer.echo(f"Stopping error: {error}", err=True)
+        raise typer.Exit(EXIT_INVALID_INPUT) from error
+    typer.echo(
+        "share  patience  worlds run  worlds with findings  strata with findings  last finding at"
+    )
+    for r in rows:
+        last = "-" if r.last_finding_position is None else str(r.last_finding_position)
+        typer.echo(
+            f"{r.share:<6g} {r.run_patience:>8}  {r.worlds_run:>5}/{r.worlds_total:<5} "
+            f"{r.bad_found:>9}/{r.bad_total:<10} "
+            f"{r.strata_found:>10}/{r.strata_total:<9} {last:>10}"
+        )
+    typer.echo(
+        "Only worlds the run executed are replayed; a run that was stopped early understates what "
+        "a smaller share would have run. Every world run here is one agent run per trial."
+    )
+
+
 @agents_app.command("replay")
 def agents_replay_command(
     report: Annotated[Path, typer.Option(exists=True, dir_okay=False, readable=True)],
@@ -1198,14 +1420,28 @@ def agents_replay_command(
 def agents_export_command(
     report: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
     output: Annotated[Path, typer.Option(help="JSONL file to append eval cases to.")],
+    include_observed: Annotated[
+        bool,
+        typer.Option(
+            "--include-observed",
+            help="Also export findings graded OBSERVED_FAILURE (a failure seen on a valid world, "
+            "no higher failure rate decided). By default only RATE_INCREASE findings are exported.",
+        ),
+    ] = False,
 ) -> None:
     """Export a report's findings as new eval cases (world, task, recorded trace, verdict)."""
     from isitright.packs.mcp.audit import export_eval_cases
 
     try:
         data = AuditReport.model_validate_json(report.read_text(encoding="utf-8"))
+        held_back = sum(
+            f.evidence_grade is EvidenceGrade.OBSERVED_FAILURE for f in data.cases[0].findings
+        )
         cases = export_eval_cases(
-            data.cases[0].extensions["mcp"]["scenario_ref"], data, report.parent
+            data.cases[0].extensions["mcp"]["scenario_ref"],
+            data,
+            report.parent,
+            include_observed=include_observed,
         )
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("a", encoding="utf-8") as handle:
@@ -1215,6 +1451,11 @@ def agents_export_command(
         typer.echo(f"Export error: {error}", err=True)
         raise typer.Exit(EXIT_INVALID_INPUT) from error
     typer.echo(f"Exported {len(cases)} eval case(s) to {output}")
+    if held_back and not include_observed:
+        typer.echo(
+            f"{held_back} finding(s) graded OBSERVED_FAILURE were not exported; "
+            "pass --include-observed to export them."
+        )
 
 
 if __name__ == "__main__":

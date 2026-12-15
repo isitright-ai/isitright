@@ -73,5 +73,9 @@ def _json(value: Any, dialect: Dialect | None) -> Any:
             )
         return items
     if isinstance(value, dict):
-        return {str(k): _json(v, dialect) for k, v in value.items()}
+        mapping = {str(k): _json(v, dialect) for k, v in value.items()}
+        # data that looks like the marker of bytes (or like this wrapper) is wrapped
+        if set(mapping) in ({"$bytes"}, {"$literal"}):
+            return {"$literal": mapping}
+        return mapping
     raise QueryExecutionError(f"unsupported nested result type: {type(value).__name__}")

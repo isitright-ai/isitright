@@ -1,0 +1,1203 @@
+{
+ "spider2_commit": "cafb867313aab4e674652054198f383cf4018943",
+ "evaluator": "spider2-lite/evaluation_suite/evaluate.py --mode exec_result",
+ "observed": "2026-11-30, Windows, Python 3.12.10, pandas 2.3.3; synthetic files only",
+ "cases": [
+  {
+   "name": "single file matches",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "id,tag\n1,5\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "single file differs",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "id,tag\n1,6\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "second of two files matches",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "_a": "id,tag\n9,9\n",
+    "_b": "id,tag\n1,5\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "one list per file",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x,y\n9,0\n",
+    "_b": "x,y\n0,5\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "more files than lists, none mapped matches",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x\n9\n",
+    "_b": "x\n8\n",
+    "_c": "x\n1\n"
+   },
+   "isitright": "unresolved",
+   "spider_score": 0
+  },
+  {
+   "name": "more files than lists, first matches",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x\n1\n",
+    "_b": "x\n8\n",
+    "_c": "x\n7\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "fewer files than lists, no match",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x\n9\n"
+   },
+   "isitright": "unresolved",
+   "spider_score": 0
+  },
+  {
+   "name": "fewer files than lists, match",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     0
+    ],
+    [
+     0
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x\n1\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "letter gap, the file after it matches",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x,y\n9,9\n",
+    "_c": "x,y\n0,5\n"
+   },
+   "isitright": "unresolved",
+   "spider_score": 1,
+   "difference": {
+    "kind": "intentional",
+    "reason": "after a missing letter isitright maps no further file and says so; the evaluator maps by position"
+   }
+  },
+  {
+   "name": "flat list repeated for two files",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    1
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x,y\n0,9\n",
+    "_b": "x,y\n0,5\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "one suffixed file, flat list read to its first entry",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    1,
+    0
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x,y\n5,99\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "one suffixed file, flat list starting at zero",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    0,
+    1
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x,y\n1,99\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "column number, single file",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": 1,
+   "ignore_order": true,
+   "files": {
+    "": "x,y\n99,5\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "column number, two files",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": 1,
+   "ignore_order": true,
+   "files": {
+    "_a": "x,y\n99,5\n",
+    "_b": "x,y\n99,5\n"
+   },
+   "isitright": "unresolved",
+   "spider_score": 0
+  },
+  {
+   "name": "column number, one suffixed file",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": 1,
+   "ignore_order": true,
+   "files": {
+    "_a": "x,y\n99,5\n"
+   },
+   "isitright": "unresolved",
+   "spider_score": 0
+  },
+  {
+   "name": "several lists for a single file",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "": "id,tag\n1,5\n"
+   },
+   "isitright": "unresolved",
+   "spider_score": 0
+  },
+  {
+   "name": "no result file",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {},
+   "isitright": "unresolved",
+   "spider_score": 0
+  },
+  {
+   "name": "empty cell against zero",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     0
+    ]
+   ],
+   "condition_cols": [
+    0
+   ],
+   "ignore_order": true,
+   "files": {
+    "": "x,y\n,\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "null against empty cell",
+   "columns": [
+    "x",
+    "y"
+   ],
+   "rows": [
+    [
+     null,
+     1
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x,y\n,1\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "relative tolerance at 1e9",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1000000000.5
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1000000000\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 1,
+   "difference": {
+    "kind": "intentional",
+    "reason": "the evaluator uses math.isclose, whose default relative tolerance of 1e-9 adds to the 0.01; isitright uses the absolute 0.01 only"
+   }
+  },
+  {
+   "name": "within absolute tolerance",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1.005
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1.0\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "outside absolute tolerance",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1.02
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1.0\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "unordered numbers across a power of ten",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     9.99
+    ],
+    [
+     9.996
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n9.999\n10.005\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 0,
+   "difference": {
+    "kind": "intentional",
+    "reason": "unordered, the evaluator sorts values as strings before pairing them, so 10.005 comes before 9.999; isitright sorts numbers as numbers"
+   }
+  },
+  {
+   "name": "trailing space",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     "a "
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\na\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "letter case",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     "abc"
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\nAbc\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "NA text on both sides",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     "NA"
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\nNA\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "NA in the file against zero",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     0
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\nNA\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 1,
+   "difference": {
+    "kind": "intentional",
+    "reason": "pandas reads this text as a missing value, and a missing value as 0; isitright compares the text as written"
+   }
+  },
+  {
+   "name": "None text in the file against null",
+   "columns": [
+    "x",
+    "y"
+   ],
+   "rows": [
+    [
+     null,
+     1
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x,y\nNone,1\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 1,
+   "difference": {
+    "kind": "intentional",
+    "reason": "pandas reads this text as a missing value, and a missing value as 0; isitright compares the text as written"
+   }
+  },
+  {
+   "name": "leading zeros in the file",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     7
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n007\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "leading zeros as text on both sides",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     "7"
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n007\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "lowercase boolean in the file",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     true
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\ntrue\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 1,
+   "difference": {
+    "kind": "intentional",
+    "reason": "pandas reads true as a boolean; isitright reads the files' booleans only as pandas writes them (True, False)"
+   }
+  },
+  {
+   "name": "boolean against one",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\nTrue\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 1,
+   "difference": {
+    "kind": "intentional",
+    "reason": "in pandas True equals 1; isitright does not take a boolean for a number"
+   }
+  },
+  {
+   "name": "trailing zero in the file",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1.5
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1.50\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "exponent notation in the file",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1000
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1e3\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "date text",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     "2020-01-01"
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n2020-01-01\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "text and numbers in one column",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     "1"
+    ],
+    [
+     "a"
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1\na\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "integers differing by one at 1e16",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     10000000000000001
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n10000000000000000\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "rows in another order",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     2
+    ],
+    [
+     1
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1\n2\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "rows in another order, order matters",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     2
+    ],
+    [
+     1
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": false,
+   "files": {
+    "": "x\n1\n2\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "columns paired across rows",
+   "columns": [
+    "a",
+    "b"
+   ],
+   "rows": [
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "a,b\n1,3\n2,4\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "an extra candidate column",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n5\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "a missing candidate column",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x,y\n1,5\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "more candidate rows",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "no rows on either side",
+   "columns": [
+    "x"
+   ],
+   "rows": [],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "column out of range in the first file, second matches",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x\n1\n",
+    "_b": "x,y\n0,5\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 0,
+   "difference": {
+    "kind": "intentional",
+    "reason": "the evaluator loads and compares the files in one block, so a file that fails scores the task 0; isitright reports that file and compares the others"
+   }
+  },
+  {
+   "name": "first file empty, second matches",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "_a": "",
+    "_b": "id,tag\n1,5\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 0,
+   "difference": {
+    "kind": "intentional",
+    "reason": "the evaluator loads and compares the files in one block, so a file that fails scores the task 0; isitright reports that file and compares the others"
+   }
+  },
+  {
+   "name": "first file matches, second has no such column",
+   "columns": [
+    "id",
+    "tag"
+   ],
+   "rows": [
+    [
+     1,
+     5
+    ]
+   ],
+   "condition_cols": [
+    [
+     1
+    ],
+    [
+     1
+    ]
+   ],
+   "ignore_order": true,
+   "files": {
+    "_a": "x,y\n0,5\n",
+    "_b": "x\n1\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "booleans as pandas writes them",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     true
+    ],
+    [
+     false
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\nTrue\nFalse\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "booleans reversed",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     false
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\nTrue\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "a float column with a missing value",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1.0
+    ],
+    [
+     null
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1.0\n\"\"\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "an integer column with a missing value",
+   "columns": [
+    "x",
+    "y"
+   ],
+   "rows": [
+    [
+     1,
+     "a"
+    ],
+    [
+     null,
+     "b"
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x,y\n1.0,a\n,b\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "timestamp text",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     "2020-01-01 00:00:00+00:00"
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n2020-01-01 00:00:00+00:00\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "a list as text",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     "[1, 2]"
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n\"[1, 2]\"\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  },
+  {
+   "name": "a blank line in a one-column file",
+   "columns": [
+    "x"
+   ],
+   "rows": [
+    [
+     1.0
+    ],
+    [
+     null
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "x\n1.0\n\n"
+   },
+   "isitright": "rejected",
+   "spider_score": 0
+  },
+  {
+   "name": "rows shorter than the header",
+   "columns": [
+    "a",
+    "b",
+    "c"
+   ],
+   "rows": [
+    [
+     "x",
+     1,
+     null
+    ],
+    [
+     "y",
+     2,
+     3
+    ]
+   ],
+   "condition_cols": [],
+   "ignore_order": true,
+   "files": {
+    "": "a,b,c\nx,1\ny,2,3\n"
+   },
+   "isitright": "accepted",
+   "spider_score": 1
+  }
+ ]
+}

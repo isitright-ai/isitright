@@ -98,6 +98,10 @@ def test_an_agents_report_builds_for_a_world_and_an_invariant_named_with_a_verdi
 
 # -- Q4 --------------------------------------------------------------------------------------
 
+# A wide bound on purpose: it separates the counted comparison (well under a second) from one
+# that compares rows pair by pair, without measuring how fast the CI runner happens to be.
+SECONDS_FOR_100000_ROWS = 20.0
+
 
 def _value(kind: CanonicalValueKind, value: object) -> CanonicalValue:
     return CanonicalValue(kind=kind, value=cast(JsonValue, value))
@@ -121,7 +125,7 @@ def _timed(reference: QueryResult, candidate: QueryResult, policy: ComparisonPol
     ],
     ids=["tolerance", "exact"],
 )
-def test_100000_identical_rows_compare_in_under_two_seconds(policy: ComparisonPolicy) -> None:
+def test_100000_identical_rows_compare_in_under_twenty_seconds(policy: ComparisonPolicy) -> None:
     row = [
         _value(CanonicalValueKind.INTEGER, 7),
         _value(CanonicalValueKind.TEXT, "north"),
@@ -131,15 +135,15 @@ def test_100000_identical_rows_compare_in_under_two_seconds(policy: ComparisonPo
     candidate = _result([list(row) for _ in range(100_000)], width=3)
     outcome, seconds = _timed(reference, candidate, policy)
     assert outcome.matches is True
-    assert seconds < 2.0, f"{seconds:.2f}s"
+    assert seconds < SECONDS_FOR_100000_ROWS, f"{seconds:.2f}s"
 
 
-def test_100000_distinct_rows_without_floats_compare_in_under_two_seconds() -> None:
+def test_100000_distinct_rows_without_floats_compare_in_under_twenty_seconds() -> None:
     policy = ComparisonPolicy(ordering=OrderingPolicy.UNORDERED)
     rows = [[_value(CanonicalValueKind.INTEGER, i)] for i in range(100_000)]
     outcome, seconds = _timed(_result(rows), _result(list(reversed(rows))), policy)
     assert outcome.matches is True
-    assert seconds < 2.0, f"{seconds:.2f}s"
+    assert seconds < SECONDS_FOR_100000_ROWS, f"{seconds:.2f}s"
     changed = [*rows[:-1], [_value(CanonicalValueKind.INTEGER, -1)]]
     outcome, _ = _timed(_result(rows), _result(changed), policy)
     assert outcome.matches is False and outcome.difference == "unordered row multiset differs"
@@ -178,14 +182,14 @@ def test_rows_that_differ_outside_their_float_cells_never_match_each_other() -> 
     ).matches
 
 
-def test_decimals_that_are_numerically_equal_still_match_and_nan_never_does() -> None:
+def test_decimals_that_are_numerically_equal_still_match_and_so_does_nan() -> None:
     policy = ComparisonPolicy(ordering=OrderingPolicy.UNORDERED)
     one = _value(CanonicalValueKind.DECIMAL, "1.0")
     one_more_digit = _value(CanonicalValueKind.DECIMAL, "1.00")
     assert compare_results(_result([[one]]), _result([[one_more_digit]]), policy=policy).matches
     nan = float("nan")
     rows = [[_value(CanonicalValueKind.FLOAT, nan)]]
-    assert not compare_results(_result(rows), _result(list(rows)), policy=policy).matches
+    assert compare_results(_result(rows), _result(list(rows)), policy=policy).matches
 
 
 def test_a_result_with_other_values_never_matches_even_with_the_same_number_of_rows() -> None:
@@ -198,8 +202,10 @@ def test_a_result_with_other_values_never_matches_even_with_the_same_number_of_r
 
 
 @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity"])
-def test_a_non_finite_decimal_never_equals_anything_not_even_itself(text: str) -> None:
+def test_a_non_finite_decimal_equals_the_same_one_only(text: str) -> None:
     policy = ComparisonPolicy(ordering=OrderingPolicy.UNORDERED)
     cell = _value(CanonicalValueKind.DECIMAL, text)
     other = _value(CanonicalValueKind.DECIMAL, text)
-    assert not compare_results(_result([[cell]]), _result([[other]]), policy=policy).matches
+    assert compare_results(_result([[cell]]), _result([[other]]), policy=policy).matches
+    one = _value(CanonicalValueKind.DECIMAL, "1")
+    assert not compare_results(_result([[cell]]), _result([[one]]), policy=policy).matches

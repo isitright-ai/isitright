@@ -32,6 +32,7 @@ from isitright.packs.sql.replaying import (
     replay_report,
     rerun_eval_case,
 )
+from isitright.packs.sql.sqlite_sandbox import QueryDataError
 from isitright.packs.sql.suite import SuiteInputError, load_suite_cases
 from isitright.packs.sql.validation import (
     CandidateStateValidator,
@@ -154,6 +155,7 @@ __all__ = [
     "InlineHost",
     "InputError",
     "OrderingPolicy",
+    "QueryDataError",
     "SqlAudit",
     "SqlInputError",
     "SuiteCase",

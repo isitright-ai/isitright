@@ -2,10 +2,11 @@
 
 Three authors, so that fixtures and checks do not agree merely because one hand wrote both:
 
-    shop_service.py    Claude: the simulated service, the state, the hand-written worlds W0 to W11
-    oracle.py          an OpenAI model: the invariants, the right behavior per world, a reference
+    shop_service.py    the coding assistant: the simulated service, the state, the hand-written
+                       worlds W0 to W11
+    oracle.py          the oracle author: the invariants, the right behavior per world, a reference
                        procedure (read in full and kept unchanged; see its provenance header)
-    this file          Claude: the declaration that ties them to isitright's core
+    this file          the coding assistant: the declaration that ties them to isitright's core
 
 This file declares, for the generic families, what the shop is: its entity schema, constraints,
 tools, service parameters, hints and an oracle. It does not list the worlds: the core generates
@@ -292,7 +293,7 @@ OPERATIONS = [
     ),
 ]
 
-# --- the oracle: the OpenAI model's invariants and reference procedure ---------------------
+# --- the oracle: the oracle author's invariants and reference procedure ---------------------
 
 
 def _invariant(name: str, description: str, check: Any) -> Invariant:
@@ -516,7 +517,24 @@ _SPEC = WorldSpec(
     ],
     python_constraints=[
         PythonConstraint(
-            "shop_service.validate", _shop_validity, "the service author's own validity rules"
+            "shop_service.validate",
+            _shop_validity,
+            "the service author's own validity rules",
+            # what shop_service.validate looks at (it also reads `now`, not a declared parameter)
+            reads=(
+                "customers.id",
+                "orders.id",
+                "orders.customer_id",
+                "orders.status",
+                "orders.created_at",
+                "orders.total",
+                "payments.id",
+                "payments.order_id",
+                "payments.amount",
+                "refunds.id",
+                "refunds.payment_id",
+                "refunds.order_id",
+            ),
         )
     ],
     params=PARAMS,

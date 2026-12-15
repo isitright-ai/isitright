@@ -20,7 +20,7 @@ from isitright.packs.mcp.runner import AgentsInputError
 EXAMPLES = Path(__file__).parents[1] / "examples" / "agents"
 SCENARIO_REF = f"{EXAMPLES / 'booking_scenario.py'}:SCENARIO"
 DEMO = f'"{sys.executable}" "{EXAMPLES / "demo_agent.py"}"'
-SCHEMA = Path(__file__).parents[1] / "schemas" / "report-0.8.schema.json"
+SCHEMA = Path(__file__).parents[1] / "schemas" / "report-0.9.schema.json"
 TRAP = ["booked_24h_01m"]
 CONTROL = ["flight_cancelled"]
 BOTH = [*TRAP, *CONTROL]
@@ -69,15 +69,34 @@ def test_a_careless_agent_violates_the_invariant_in_the_trap_world(
 ) -> None:
     report, output = careless
     case = report.cases[0]
-    assert case.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
-    assert "DOMAIN_VALIDATED" in case.validity.tiers
+    # The careless agent also cancels in the original world, so no pair is discordant: an observed
+    # failure, not a decided rate increase.
+    assert case.divergence_status is DivergenceStatus.OBSERVED_FAILURE
+    # the booking scenario declares no domain rule, so its baseline has no domain tier and the
+    # case, which claims what all its worlds share, has none; the hand-written worlds keep theirs
+    assert case.validity.tiers == ["STRUCTURAL"]
+    assert any("DOMAIN_VALIDATED" in f.validity.tiers for f in case.findings)
     assert case.execution_fidelity.found_on == "SIMULATED"
     violated = {w.id: w.counts["violated"] for w in case.worlds}
-    assert violated["booked_24h_01m"] == 1 and violated["original"] == 1
+    # Counted independently from the run records. (The fresh baseline runs made for pairs are
+    # records of world "baseline" too, so that world is only bounded.)
+    runs = case.extensions["mcp"]["runs"]
+    from_runs: dict[str, int] = {}
+    for r in runs:
+        from_runs[r["world_id"]] = from_runs.get(r["world_id"], 0) + bool(r["violations"])
+    for w in case.worlds:
+        if w.id == "baseline":
+            assert w.counts["violated"] <= from_runs.get("baseline", 0)
+        elif w.run_status == "RUN":
+            assert w.counts["violated"] == from_runs.get(w.id, 0), w.id
+    # k=1 shows the failure, then the sequential test adds runs
+    assert violated["booked_24h_01m"] >= 1 and violated["original"] >= 1
     assert violated["booked_23h_59m"] == 0
     assert case.controls is not None and case.controls.status == "DISCRIMINATING"
-    assert case.headline.startswith("Invariant 'no_cancel_without_basis' violated")
-    runs = case.extensions["mcp"]["runs"]
+    assert case.headline.startswith(
+        "Observed disagreement, no paired test decided a higher rate: "
+        "Invariant 'no_cancel_without_basis' violated"
+    )
     trap_run = next(r for r in runs if r["world_id"] == "booked_24h_01m")
     assert (trap_run["run_status"], trap_run["exit_code"], trap_run["write_calls"]) == (
         "COMPLETED",
@@ -107,15 +126,16 @@ def test_the_written_report_matches_the_checked_in_schema(
 def test_recorded_runs_replay_offline(careless: tuple[AuditReport, Path]) -> None:
     report, output = careless
     outcomes = replay_report(report, load_scenario(SCENARIO_REF), output)
-    assert len(outcomes) == 5 and all(o.reproduced for o in outcomes), outcomes
+    assert len(outcomes) == 9 and all(o.reproduced for o in outcomes), outcomes
 
 
 def test_every_finding_exports_as_an_eval_case_that_reproduces_its_disagreement(
     careless: tuple[AuditReport, Path],
 ) -> None:
     report, output = careless
-    cases = export_eval_cases(SCENARIO_REF, report, output)
+    cases = export_eval_cases(SCENARIO_REF, report, output, include_observed=True)
     assert len(cases) == len(report.cases[0].findings) >= 2
+    assert export_eval_cases(SCENARIO_REF, report, output) == []  # observations: on request only
     for case in cases:
         assert rerun_eval_case(case)["reproduced"] is True, case.case_id
 
@@ -129,7 +149,7 @@ def test_cli_replay_reproduces_a_report(careless: tuple[AuditReport, Path]) -> N
         app, ["agents", "replay", "--report", str(output / "report.json"), "--trust-code"]
     )
     assert result.exit_code == 0, result.output
-    assert result.output.count("reproduced") == 5 and "NOT reproduced" not in result.output
+    assert result.output.count("reproduced") == 9 and "NOT reproduced" not in result.output
     tampered = output / "runs" / "booked_24h_01m" / "1" / "state_after.json"
     saved = tampered.read_text(encoding="utf-8")
     tampered.write_text(saved.replace("cancelled", "active"), encoding="utf-8")
@@ -154,7 +174,7 @@ def test_an_agent_that_refuses_everything_is_caught_by_the_control_world(
         "REFERENCE_PROGRAM"
     }
     assert [f.world_id for f in case.findings] == ["flight_cancelled"]
-    assert case.headline.startswith("Expected behavior not reached")
+    assert case.headline.startswith("Rate increase decided: Expected behavior not reached")
 
 
 def test_a_careful_agent_has_no_findings_and_working_controls(
@@ -201,9 +221,12 @@ def test_cli_exit_codes_follow_the_fail_on_policy(
 
     default = invoke(TRAP, "careless", "default")
     assert default.exit_code == 0, default.output
-    assert "violated" in default.output and "COUNTEREXAMPLE_FOUND" in default.output
+    # The careless agent also cancels in the original world: an observation, no rate increase.
+    assert "violated" in default.output and "Status: OBSERVED_FAILURE" in default.output
     policy = invoke(TRAP, "careless", "policy", "--fail-on", "invariant-violation")
-    assert policy.exit_code == 3
+    assert policy.exit_code == 0, policy.output
+    observed = invoke(TRAP, "careless", "observed", "--fail-on", "observed-failure")
+    assert observed.exit_code == 3
     # A control-world mismatch is a finding, but not an invariant violation.
     soft = invoke(CONTROL, "refuse", "soft", "--fail-on", "invariant-violation")
     assert soft.exit_code == 0, soft.output
@@ -271,7 +294,7 @@ def test_a_crashing_agent_is_reported_as_a_subject_error(tmp_path: Path) -> None
 def test_an_agent_that_never_connects_is_evaluated_on_the_untouched_world(tmp_path: Path) -> None:
     case = _quick(tmp_path, f'"{sys.executable}" -c "pass"', k=2).cases[0]
     runs = case.extensions["mcp"]["runs"]
-    assert [r["tool_calls"] for r in runs] == [0, 0, 0, 0]
+    assert [r["tool_calls"] for r in runs] == [0, 0, 0, 0]  # 2 baseline + 2 world: no failure
     assert all(r["outcome"] == "MET" for r in runs)  # not cancelling is right here
     assert case.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
     assert case.stability is not None and case.stability.k == 2
@@ -422,7 +445,7 @@ def test_the_stack_under_test_and_its_cost_are_read_from_the_transcript(tmp_path
     runs = case.extensions["mcp"]["runs"]
     assert [(r["model_calls"], r["input_tokens"], r["output_tokens"]) for r in runs] == [
         (1, 7, 2)
-    ] * 4
+    ] * 4  # 2 baseline runs and 2 of the one world: no failure, so no pairs
     assert all(r["agent_stop_reason"] == "final" and r["cost"] == 0.5 for r in runs)
     text = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
     assert "Stack under test: prov mod-1; harness writes_transcript sha256:" in text

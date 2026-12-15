@@ -13,8 +13,18 @@ from typing import Annotated, Any
 
 import typer
 
-from isitright.core.evidence import AuditReport, DivergenceStatus
+from isitright.core.evidence import (
+    AuditReport,
+    DivergenceStatus,
+    EvidenceGrade,
+    LiveFailOn,
+    describe_graded_findings,
+    domain_gate_warning,
+    policy_triggered,
+)
 from isitright.core.paths import UnsafePathError, contained_path
+from isitright.core.replay import load_artifact
+from isitright.core.shown import check_artifact_world
 
 data_app = typer.Typer(
     help="Audit data-analysis agents: recorded programs (frozen) and agents (live)."
@@ -22,6 +32,7 @@ data_app = typer.Typer(
 
 EXIT_INTERNAL_ERROR = 1
 EXIT_INVALID_INPUT = 2
+EXIT_POLICY_TRIGGERED = 3
 TRUST_HELP = (
     "Run the recorded programs and the gold program on this machine. They are untrusted code: "
     "they run in a separate, limited process, which is not a security boundary. Use a container."
@@ -315,7 +326,7 @@ def audit_command(
         str, typer.Option(help="JSON keyword arguments for the factory.")
     ] = "{}",
     baseline_runs: Annotated[int, typer.Option(min=1)] = 3,
-    max_trials: Annotated[int, typer.Option(min=1)] = 10,
+    max_trials: Annotated[int, typer.Option(min=1)] = 20,
     max_worlds: Annotated[int, typer.Option(min=1, help="Safety rail on worlds run live.")] = 40,
     attempts: Annotated[int, typer.Option(min=1)] = 300,
     ranking: Annotated[
@@ -323,12 +334,37 @@ def audit_command(
     ] = "diverse",
     stratum_patience: Annotated[int, typer.Option(min=0)] = 10,
     run_patience: Annotated[int, typer.Option(min=0)] = 30,
+    run_patience_share: Annotated[
+        float,
+        typer.Option(
+            min=0.0,
+            max=1.0,
+            help="Scale --run-patience with the universe: the larger of it and this share of "
+            "the worlds ranked (0 = the fixed number). MORE WORLDS RUN than with a fixed 30, so "
+            "more paid agent runs are possible: set --max-money, --max-runs and --max-worlds.",
+        ),
+    ] = 0.10,
     max_runs: Annotated[int | None, typer.Option(min=1, help="Budget: agent runs.")] = None,
     max_money: Annotated[
         float | None, typer.Option(min=0.0, help="Budget: money, as the agent reports it.")
     ] = None,
     max_seconds: Annotated[float | None, typer.Option(min=1.0)] = None,
     seed: Annotated[int, typer.Option()] = 0,
+    fail_on: Annotated[
+        LiveFailOn,
+        typer.Option(
+            help="CI gate, off by default (none). rate-increase: exit 3 only when a paired test "
+            "decided a higher failure rate. observed-failure: also exit 3 on a failure observed "
+            "with no rate decision (and on a counterexample that is not a rate statement)."
+        ),
+    ] = LiveFailOn.NONE,
+    allow_failing_baseline: Annotated[
+        bool,
+        typer.Option(
+            help="Audit although a baseline run does not meet the expectation. By default the "
+            "audit stops: a finding on a mutated world means little when the baseline is wrong."
+        ),
+    ] = False,
     agent_timeout: Annotated[float, typer.Option(min=1.0)] = 600.0,
     env_file: Annotated[
         Path | None,
@@ -345,7 +381,7 @@ def audit_command(
     from isitright.core.stochastic import Budget
     from isitright.packs.data.adapters import SubprocessAgent, load_env_file, unset_names
     from isitright.packs.data.audit import AuditConfig, DataAudit
-    from isitright.packs.data.live import LiveConfig, run_live
+    from isitright.packs.data.live import LiveConfig, LiveInputError, run_live
     from isitright.packs.data.programs import load_programs
     from isitright.packs.data.reports import build_report, write_report
     from isitright.packs.data.task import load_task
@@ -389,7 +425,9 @@ def audit_command(
         ranking=ranking,  # type: ignore[arg-type]
         stratum_patience=stratum_patience or None,
         run_patience=run_patience or None,
+        run_patience_share=run_patience_share or None,
         max_worlds=max_worlds,
+        allow_failing_baseline=allow_failing_baseline,
     )
     # The frozen step that finds the minimized world gets the same --attempts as the live search:
     # with the default of 300 it can miss a world that 500 attempts find.
@@ -402,19 +440,33 @@ def audit_command(
                 from isitright.core.mutations import World
 
                 frozen_world = World.from_json(audit.artifacts[frozen_finding.finding_id].world)
-        case = run_live(
-            audit,
-            runner,
-            program=program,
-            config=config,
-            frozen_finding=frozen_finding,
-            frozen_world=frozen_world,
-            budget=Budget(runs=max_runs, money=max_money, seconds=max_seconds),
-            progress=lambda _world, marker: typer.echo(marker, nl=False),
-        )
+        try:
+            case = run_live(
+                audit,
+                runner,
+                program=program,
+                config=config,
+                frozen_finding=frozen_finding,
+                frozen_world=frozen_world,
+                budget=Budget(runs=max_runs, money=max_money, seconds=max_seconds),
+                progress=lambda _world, marker: typer.echo(marker, nl=False),
+            )
+        except LiveInputError as error:
+            typer.echo("")
+            typer.echo(str(error), err=True)
+            raise typer.Exit(EXIT_INVALID_INPUT) from error
     typer.echo("")
-    write_report(build_report([case], time.monotonic() - started, kind="case"), output, {})
+    write_report(
+        build_report([case], time.monotonic() - started, kind="case"), output, audit.artifacts
+    )
     typer.echo(case.headline)
+    for line in describe_graded_findings(case):
+        if line and not line.startswith("#"):
+            typer.echo(line)
+    if warning := domain_gate_warning([case], fail_on):
+        typer.echo(warning, err=True)
+    if policy_triggered(case, fail_on):
+        raise typer.Exit(EXIT_POLICY_TRIGGERED)
 
 
 @data_app.command("replay")
@@ -442,9 +494,25 @@ def replay_command(
     except UnsafePathError as error:
         typer.echo(f"Input error: {error}", err=True)
         raise typer.Exit(EXIT_INVALID_INPUT) from error
+    stored = load_artifact(artifact)
+    try:
+        check_artifact_world(
+            stored.world,
+            findings[finding - 1].world_fingerprint,
+            "replay artifact",
+            findings[finding - 1].finding_id,
+        )
+    except ValueError as error:
+        typer.echo(f"Input error: {error}", err=True)
+        raise typer.Exit(EXIT_INVALID_INPUT) from error
     result = load_and_replay(artifact, trust_code=True)
+    live = stored.host.get("mode") == "live"
     typer.echo(
-        "Reproduced both answers and the disagreement."
+        (
+            "Reproduced the recorded observation."
+            if live
+            else "Reproduced both answers and the disagreement."
+        )
         if result.reproduced
         else "Did not reproduce:"
     )
@@ -458,16 +526,29 @@ def replay_command(
 def export_command(
     report: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
     output: Annotated[Path, typer.Option(help="Directory for the eval cases.")],
+    include_observed: Annotated[
+        bool,
+        typer.Option(
+            "--include-observed",
+            help="Also export live findings graded OBSERVED_FAILURE (a failure seen on a valid "
+            "world, no higher failure rate decided). By default only RATE_INCREASE findings of "
+            "live runs are exported.",
+        ),
+    ] = False,
 ) -> None:
     """Export findings as eval cases: dataset (CSV), question, gold program, expected answer."""
     from isitright.packs.data.reports import export_eval_cases
 
     audit = AuditReport.model_validate_json(report.read_text(encoding="utf-8"))
+    held_back = sum(
+        f.evidence_grade is EvidenceGrade.OBSERVED_FAILURE for c in audit.cases for f in c.findings
+    )
     try:
-        cases = export_eval_cases(audit, output)
+        cases = export_eval_cases(audit, output, include_observed=include_observed)
     except UnsafePathError as error:
         typer.echo(f"Input error: {error}", err=True)
         raise typer.Exit(EXIT_INVALID_INPUT) from error
+    output.mkdir(parents=True, exist_ok=True)
     index = output / "cases.jsonl"
     index.write_text(
         "".join(
@@ -476,3 +557,8 @@ def export_command(
         encoding="utf-8",
     )
     typer.echo(f"Exported {len(cases)} eval case(s) to {output}")
+    if held_back and not include_observed:
+        typer.echo(
+            f"{held_back} finding(s) graded OBSERVED_FAILURE were not exported; "
+            "pass --include-observed to export them."
+        )

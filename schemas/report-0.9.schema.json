@@ -96,6 +96,17 @@
           "title": "Inputs",
           "type": "object"
         },
+        "multiplicity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Multiplicity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "oracles": {
           "items": {
             "$ref": "#/$defs/OracleRecord"
@@ -156,6 +167,17 @@
         },
         "validity": {
           "$ref": "#/$defs/ValidityRecord"
+        },
+        "validity_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ValiditySummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "worlds": {
           "items": {
@@ -264,11 +286,21 @@
     "DivergenceStatus": {
       "enum": [
         "COUNTEREXAMPLE_FOUND",
+        "OBSERVED_FAILURE",
         "NOT_FOUND_WITHIN_BUDGET",
         "INCONCLUSIVE",
         "UNSUPPORTED"
       ],
       "title": "DivergenceStatus",
+      "type": "string"
+    },
+    "EvidenceGrade": {
+      "description": "What a live-agent finding supports. The two grades are never merged.",
+      "enum": [
+        "RATE_INCREASE",
+        "OBSERVED_FAILURE"
+      ],
+      "title": "EvidenceGrade",
       "type": "string"
     },
     "FidelityRecord": {
@@ -324,10 +356,28 @@
       "additionalProperties": false,
       "description": "One disagreement in one world; attribution is separate and undetermined by default.",
       "properties": {
+        "built_from": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Built From",
+          "type": "object"
+        },
         "divergence": {
           "additionalProperties": true,
           "title": "Divergence",
           "type": "object"
+        },
+        "evidence_grade": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvidenceGrade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "export": {
           "anyOf": [
@@ -340,6 +390,22 @@
           ],
           "default": null,
           "title": "Export"
+        },
+        "fault_model": {
+          "anyOf": [
+            {
+              "enum": [
+                "DECLARED",
+                "UNDECLARED"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fault Model"
         },
         "fidelity": {
           "$ref": "#/$defs/FidelityRecord"
@@ -392,6 +458,17 @@
           "title": "Mutation Path",
           "type": "array"
         },
+        "observation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Observation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "oracles": {
           "items": {
             "$ref": "#/$defs/OracleRecord"
@@ -420,6 +497,18 @@
           "additionalProperties": true,
           "title": "World Diff",
           "type": "object"
+        },
+        "world_fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "World Fingerprint"
         },
         "world_id": {
           "title": "World Id",
@@ -551,6 +640,66 @@
       "title": "Look",
       "type": "object"
     },
+    "Multiplicity": {
+      "additionalProperties": false,
+      "description": "What an audit that looks at many worlds must say about its per-world decisions.",
+      "properties": {
+        "alpha": {
+          "title": "Alpha",
+          "type": "number"
+        },
+        "decisions_corrected": {
+          "default": false,
+          "title": "Decisions Corrected",
+          "type": "boolean"
+        },
+        "expected_rate_increase_claims_under_no_effect": {
+          "title": "Expected Rate Increase Claims Under No Effect",
+          "type": "number"
+        },
+        "expected_worlds_with_observed_failure_under_no_effect": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Worlds With Observed Failure Under No Effect"
+        },
+        "note": {
+          "title": "Note",
+          "type": "string"
+        },
+        "worlds_tested": {
+          "minimum": 0,
+          "title": "Worlds Tested",
+          "type": "integer"
+        },
+        "worlds_with_observed_failure": {
+          "minimum": 0,
+          "title": "Worlds With Observed Failure",
+          "type": "integer"
+        },
+        "worlds_with_rate_increase": {
+          "minimum": 0,
+          "title": "Worlds With Rate Increase",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "worlds_tested",
+        "worlds_with_observed_failure",
+        "worlds_with_rate_increase",
+        "alpha",
+        "expected_rate_increase_claims_under_no_effect",
+        "note"
+      ],
+      "title": "Multiplicity",
+      "type": "object"
+    },
     "MutationRecord": {
       "additionalProperties": false,
       "properties": {
@@ -588,6 +737,36 @@
         "description"
       ],
       "title": "MutationRecord",
+      "type": "object"
+    },
+    "Observation": {
+      "additionalProperties": false,
+      "description": "What was seen on one world, apart from the label that summarizes it.",
+      "properties": {
+        "baseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RateWithInterval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "note": {
+          "default": "counts of judged runs on this world; an observation, not a statement that the mutation raises the agent's failure probability",
+          "title": "Note",
+          "type": "string"
+        },
+        "world": {
+          "$ref": "#/$defs/RateWithInterval"
+        }
+      },
+      "required": [
+        "world"
+      ],
+      "title": "Observation",
       "type": "object"
     },
     "OracleRecord": {
@@ -675,6 +854,81 @@
         "alpha"
       ],
       "title": "RateClaim",
+      "type": "object"
+    },
+    "RateWithInterval": {
+      "additionalProperties": false,
+      "description": "failures / judged runs, with errors and unjudged runs beside them and a Wilson interval.",
+      "properties": {
+        "errors": {
+          "minimum": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "failures": {
+          "minimum": 0,
+          "title": "Failures",
+          "type": "integer"
+        },
+        "interval": {
+          "default": "95% Wilson score interval, descriptive",
+          "title": "Interval",
+          "type": "string"
+        },
+        "interval_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interval High"
+        },
+        "interval_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interval Low"
+        },
+        "judged": {
+          "minimum": 0,
+          "title": "Judged",
+          "type": "integer"
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rate"
+        },
+        "unjudged": {
+          "minimum": 0,
+          "title": "Unjudged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "failures",
+        "judged",
+        "errors",
+        "unjudged"
+      ],
+      "title": "RateWithInterval",
       "type": "object"
     },
     "ReplayRecord": {
@@ -921,6 +1175,11 @@
           "title": "Alternative Share",
           "type": "number"
         },
+        "baseline_runs": {
+          "default": 0,
+          "title": "Baseline Runs",
+          "type": "integer"
+        },
         "beta": {
           "title": "Beta",
           "type": "number"
@@ -934,6 +1193,16 @@
         },
         "discordant_world_only": {
           "title": "Discordant World Only",
+          "type": "integer"
+        },
+        "excluded_errored": {
+          "default": 0,
+          "title": "Excluded Errored",
+          "type": "integer"
+        },
+        "excluded_unjudged": {
+          "default": 0,
+          "title": "Excluded Unjudged",
           "type": "integer"
         },
         "log_likelihood_ratio": {
@@ -985,6 +1254,11 @@
         "upper_boundary": {
           "title": "Upper Boundary",
           "type": "number"
+        },
+        "world_runs": {
+          "default": 0,
+          "title": "World Runs",
+          "type": "integer"
         }
       },
       "required": [
@@ -1113,6 +1387,28 @@
           ],
           "default": null,
           "title": "Stratum Patience"
+        },
+        "unjudged_patience": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unjudged Patience"
+        },
+        "worlds_judged": {
+          "default": 0,
+          "title": "Worlds Judged",
+          "type": "integer"
+        },
+        "worlds_run": {
+          "default": 0,
+          "title": "Worlds Run",
+          "type": "integer"
         }
       },
       "title": "StoppingRecord",
@@ -1169,6 +1465,11 @@
         "worlds_total": {
           "title": "Worlds Total",
           "type": "integer"
+        },
+        "worlds_unjudged": {
+          "default": 0,
+          "title": "Worlds Unjudged",
+          "type": "integer"
         }
       },
       "required": [
@@ -1220,6 +1521,31 @@
       "title": "Totals",
       "type": "object"
     },
+    "ValidityCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "domain_validated": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Domain Validated",
+          "type": "integer"
+        },
+        "other": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Other",
+          "type": "integer"
+        },
+        "structural_only": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Structural Only",
+          "type": "integer"
+        }
+      },
+      "title": "ValidityCounts",
+      "type": "object"
+    },
     "ValidityRecord": {
       "additionalProperties": false,
       "description": "Tiers reached, plus INVALID, INDETERMINATE or NOT_ASSESSED. Never merged with the rest.",
@@ -1267,6 +1593,26 @@
       "title": "ValidityRecord",
       "type": "object"
     },
+    "ValiditySummary": {
+      "additionalProperties": false,
+      "description": "How valid the worlds that ran and the findings were, beside the case's own validity, which\nis only what every searched world shares.",
+      "properties": {
+        "findings": {
+          "$ref": "#/$defs/ValidityCounts"
+        },
+        "findings_undeclared_fault": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Findings Undeclared Fault",
+          "type": "integer"
+        },
+        "worlds_run": {
+          "$ref": "#/$defs/ValidityCounts"
+        }
+      },
+      "title": "ValiditySummary",
+      "type": "object"
+    },
     "VerificationRecord": {
       "additionalProperties": false,
       "description": "What happened when an emulated finding was re-executed on the native engine.",
@@ -1283,6 +1629,30 @@
           "default": null,
           "title": "Engine"
         },
+        "found_category": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Found Category"
+        },
+        "native_category": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Native Category"
+        },
         "note": {
           "default": "",
           "title": "Note",
@@ -1291,6 +1661,7 @@
         "status": {
           "enum": [
             "VERIFIED",
+            "DIFFERENT_CATEGORY",
             "EMULATION_ARTIFACT",
             "NOT_VERIFIED"
           ],
@@ -1435,12 +1806,13 @@
       "type": "string"
     },
     "schema_version": {
-      "default": "0.8",
+      "default": "0.9",
       "enum": [
         "0.4",
         "0.5",
         "0.6",
-        "0.8"
+        "0.8",
+        "0.9"
       ],
       "title": "Schema Version",
       "type": "string"

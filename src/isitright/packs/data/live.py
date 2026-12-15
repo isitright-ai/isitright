@@ -17,7 +17,7 @@ from __future__ import annotations
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -41,6 +41,7 @@ from isitright.core.families import default_mutators
 from isitright.core.hints import Hints
 from isitright.core.mutations import Candidate, World
 from isitright.core.oracles import Outcome, Role
+from isitright.core.replay import ReplayArtifact
 from isitright.core.search import Evaluation, SearchResult, Verdict, search
 from isitright.core.selection import (
     Ranking,
@@ -51,15 +52,23 @@ from isitright.core.selection import (
     rank_worlds,
 )
 from isitright.core.sequential import PairedSprt, SprtConfig
+from isitright.core.shown import built_from, surviving_path, world_json_fingerprint
 from isitright.core.stochastic import (
     Budget,
+    EvidenceGrade,
     RunOutcome,
+    SubjectRunner,
+    counted,
+    grade_of,
     is_bad,
-    run_paired_with_baseline,
+    is_judged,
+    multiplicity_of,
+    observation_of,
     stability_sequential,
+    stop_observation,
 )
 from isitright.core.subjects import Cost, SubjectKind
-from isitright.core.world import State, diff_states
+from isitright.core.world import diff_states
 from isitright.packs.data.adapters import AgentRun, DataAgent
 from isitright.packs.data.audit import DataAudit, _path, validity_record
 from isitright.packs.data.comparison import undefined_answer
@@ -71,15 +80,21 @@ from isitright.packs.data.programs import RecordedProgram
 @dataclass
 class LiveConfig:
     baseline_runs: int = 3
-    max_trials: int = 10
+    max_trials: int = 20
     attempts: int = 300
     seed: int = 0
     ranking: Ranking = "diverse"
     stratum_patience: int | None = 10
     run_patience: int | None = 30
+    run_patience_share: float | None = 0.10
+    unjudged_patience: int | None = 10
+    """Stop after this many consecutive worlds with no judged run (None: never). A bound, not a
+    tuning option: it has no command-line option."""
     max_worlds: int | None = 40
     verify_minimized_runs: int = 3
     sprt: SprtConfig | None = None
+    allow_failing_baseline: bool = False
+    """Audit although a baseline run did not meet the expectation (it is reported either way)."""
 
 
 @dataclass
@@ -199,10 +214,17 @@ def _outcome(audit: DataAudit, gold_answer: Any, run: AgentRun) -> RunOutcome:
     return RunOutcome(Outcome.MET if comparison.matches else Outcome.NOT_MET, cost=cost)
 
 
-def _solve(audit: DataAudit, agent: DataAgent, state: State) -> AgentRun:
-    with tempfile.TemporaryDirectory(prefix="isitright-live-") as scratch:
-        write_state(state, audit.prepared.spec.schema, Path(scratch))
-        return agent.solve(audit.task.question, Path(scratch))
+class _AgentSubject:
+    """The agent as `SubjectRunner` runs it: on a world's state, in a scratch directory."""
+
+    def __init__(self, audit: DataAudit, agent: DataAgent) -> None:
+        self.audit = audit
+        self.agent = agent
+
+    def execute(self, target: WorldRuns, seed: int, /) -> AgentRun:
+        with tempfile.TemporaryDirectory(prefix="isitright-live-") as scratch:
+            write_state(target.world.world.state, self.audit.prepared.spec.schema, Path(scratch))
+            return self.agent.solve(self.audit.task.question, Path(scratch))
 
 
 def run_live(
@@ -249,22 +271,11 @@ def run_live(
         )
     )
 
-    def trial(target: WorldRuns, number: int) -> RunOutcome:
-        run = _solve(audit, agent, target.world.world.state)
-        _check_cost_reported(budget, run)
-        outcome = _outcome(audit, target.world.gold_answer, run)
-        budget.record_run(outcome.cost)
-        target.runs.append(run)
-        target.outcomes.append(outcome)
-        target.answers.append(run.answer)
-        if progress is not None:
-            progress(target.world.id, _marker(outcome))
-        return outcome
-
-    for number in range(config.baseline_runs):
-        if not budget.can_run():
-            break
-        trial(base, number)
+    runner = _runner(audit, agent, budget, config, progress)
+    comparison = WorldRuns(base.world)
+    """Fresh baseline runs made for the pairs; `base` keeps the runs made before the search."""
+    runner.run_repeated(base, config.baseline_runs, "baseline")
+    _check_baseline(base, config)
 
     ranked = rank_worlds(
         [w for w in worlds if w.role is not Role.UNJUDGEABLE],
@@ -277,7 +288,12 @@ def run_live(
         to_run = [w for w in worlds if w.id in set(only)]
     else:
         to_run = ranked if config.max_worlds is None else ranked[: config.max_worlds]
-    rules = StoppingRules(config.stratum_patience, config.run_patience)
+    rules = StoppingRules(
+        config.stratum_patience,
+        config.run_patience,
+        config.run_patience_share,
+        config.unjudged_patience,
+    )
     stop = StopState(rules, ranked)
     results: list[WorldRuns] = []
     not_run: dict[str, str] = {}
@@ -298,24 +314,13 @@ def run_live(
         if reason is not None:
             not_run[w.id] = reason
             continue
-        usable = min(config.max_trials, len(base.outcomes))
-        world_config = replace(
-            sprt_config,
-            min_pairs=max(1, min(sprt_config.min_pairs, usable)),
-            max_pairs=max(1, min(sprt_config.max_pairs, usable)),
-        )
-        target = WorldRuns(w, baselines=list(base.outcomes), sprt=PairedSprt(world_config))
+        target = WorldRuns(w)
         results.append(target)
-        assert target.sprt is not None
-        run_paired_with_baseline(
-            lambda number, target=target: trial(target, number),  # type: ignore[misc]
-            base.outcomes,
-            target.sprt,
-            budget,
-            usable,
-        )
-        stop.record(w, any(is_bad(o) for o in target.outcomes))
-    verification = _verify_minimized(audit, agent, base, frozen_world, config, budget, progress)
+        staged = runner.run_staged(target, comparison, sprt_config, sprt_config.min_pairs)
+        target.sprt = staged.test
+        target.baselines = staged.baseline_outcomes
+        stop.record(w, stop_observation(target.outcomes))
+    verification = _verify_minimized(audit, runner, base, frozen_world, config)
     return _report(
         audit,
         agent,
@@ -323,6 +328,7 @@ def run_live(
         config,
         budget,
         base,
+        comparison,
         results,
         not_run,
         screens,
@@ -337,6 +343,42 @@ def run_live(
     )
 
 
+def _check_baseline(base: WorldRuns, config: LiveConfig) -> None:
+    """Stop unless every baseline run met the expectation: a world is only a world of interest
+    against a baseline that gets the task right."""
+    if config.allow_failing_baseline:
+        return
+    met = sum(o.outcome is Outcome.MET and not o.error for o in base.outcomes)
+    if base.outcomes and met == len(base.outcomes):
+        return
+    detail = (
+        f"{met} of {len(base.outcomes)} baseline runs met the expectation"
+        if base.outcomes
+        else "no baseline run was made (the budget allowed none)"
+    )
+    raise LiveInputError(
+        f"the baseline does not meet the expectation in every run: {detail}. A finding on a "
+        "mutated world means little when the original world is already wrong. Fix the agent or "
+        "the task, or pass --allow-failing-baseline to audit anyway."
+    )
+
+
+def _verification_text(record: dict[str, Any]) -> str:
+    """What the separate run on the minimized world showed, in the three outcomes it can have."""
+    if record["status"] == "OBSERVED_FAILURE":
+        return f"the answer differed in {record['failures']} of {record['judged']} judged runs"
+    if record["status"] == "NOT_REPRODUCED":
+        return f"the answer did not differ in {record['judged']} judged runs"
+    why = (
+        f"the {record['stopped_by']} budget was spent first"
+        if record["runs"] == 0 and record["stopped_by"]
+        else f"{record['errors']} of {record['runs']} runs ended in an error"
+        if record["runs"]
+        else "it was not run"
+    )
+    return f"no run was judged ({why}): the disagreement is neither reproduced nor ruled out"
+
+
 def _marker(outcome: RunOutcome) -> str:
     if outcome.error:
         return "E"
@@ -347,12 +389,10 @@ def _marker(outcome: RunOutcome) -> str:
 
 def _verify_minimized(
     audit: DataAudit,
-    agent: DataAgent,
+    runner: SubjectRunner[WorldRuns, AgentRun],
     base: WorldRuns,
     world: World | None,
     config: LiveConfig,
-    budget: Budget,
-    progress: Callable[[str, str], None] | None,
 ) -> WorldRuns | None:
     """Run the agent on the minimized world of a frozen finding."""
     if world is None or config.verify_minimized_runs < 1:
@@ -362,26 +402,39 @@ def _verify_minimized(
         LiveWorld(
             "minimized",
             world,
-            audit.prepared.spec.validate(world.state),
+            audit.prepared.spec.validate_shown(
+                audit.prepared.base,
+                world.state,
+                surviving_path(world.path, world, audit.prepared.base),
+            ),
             Screened(ScreeningClass.WRONG_IF_UNCHANGED, "the minimized frozen counterexample"),
             Verdict.DISAGREE,
             gold,
         ),
         baselines=list(base.outcomes),
     )
-    for _ in range(config.verify_minimized_runs):
-        if not budget.can_run():
-            break
-        run = _solve(audit, agent, world.state)
+    runner.run_repeated(target, config.verify_minimized_runs, "confirm")
+    return target
+
+
+def _runner(
+    audit: DataAudit,
+    agent: DataAgent,
+    budget: Budget,
+    config: LiveConfig,
+    progress: Callable[[str, str], None] | None,
+) -> SubjectRunner[WorldRuns, AgentRun]:
+    def judge(target: WorldRuns, run: AgentRun, tag: str) -> RunOutcome:
         _check_cost_reported(budget, run)
-        outcome = _outcome(audit, gold, run)
-        budget.record_run(outcome.cost)
+        outcome = _outcome(audit, target.world.gold_answer, run)
         target.runs.append(run)
         target.outcomes.append(outcome)
         target.answers.append(run.answer)
         if progress is not None:
-            progress("minimized", _marker(outcome))
-    return target
+            progress(target.world.id, _marker(outcome))
+        return outcome
+
+    return SubjectRunner(_AgentSubject(audit, agent), judge, budget, seed=config.seed)
 
 
 def _counts(outcomes: list[RunOutcome]) -> dict[str, int]:
@@ -392,6 +445,81 @@ def _counts(outcomes: list[RunOutcome]) -> dict[str, int]:
         "cannot_judge": sum(o.outcome is Outcome.CANNOT_JUDGE for o in outcomes),
         "errors": sum(o.error for o in outcomes),
     }
+
+
+def _json_safe(value: Any) -> Any:
+    """The value as JSON holds it (numpy numbers and the like become their text)."""
+    import json
+
+    return json.loads(json.dumps(value, default=str))
+
+
+def _outcome_name(outcome: RunOutcome) -> str:
+    if outcome.error:
+        return "ERROR"
+    return outcome.outcome.value if outcome.outcome is not None else "ERROR"
+
+
+def run_records(target: WorldRuns) -> list[dict[str, Any]]:
+    """What the agent did on the world, run by run: the answer, the code if it returned any, and
+    how the answer compared with the reference."""
+    records = []
+    for number, (run, outcome) in enumerate(zip(target.runs, target.outcomes, strict=True), 1):
+        records.append(
+            {
+                "run": number,
+                "outcome": _outcome_name(outcome),
+                "answer": _json_safe(run.answer),
+                "code": run.code or None,
+                "error": run.error,
+                "input_tokens": run.input_tokens,
+                "output_tokens": run.output_tokens,
+            }
+        )
+    return records
+
+
+def live_artifact(
+    audit: DataAudit,
+    agent: DataAgent,
+    finding_id: str,
+    target: WorldRuns,
+    frozen_finding_id: str | None = None,
+) -> ReplayArtifact:
+    """The recorded observation of a live finding: the world, the reference, the policy and the
+    agent's runs. Replaying it checks the reference and the recorded comparison (and executes the
+    code the agent returned, where it returned any). It does not run the agent again."""
+    records = run_records(target)
+    code_answers: list[Any] = []
+    for record in records:
+        if record["code"] is None:
+            code_answers.append(None)
+            continue
+        result = audit.host.run(record["code"], target.world.world.state)
+        code_answers.append(_json_safe(result.answer()[0]) if result.status == "ok" else None)
+    return ReplayArtifact(
+        pack="data",
+        case_id=finding_id,
+        world=target.world.world.to_json(),
+        host={"fidelity": "NATIVE_ISOLATED", "mode": "live"},
+        inputs={
+            "task_id": audit.task.id,
+            "question": audit.task.question,
+            "gold_code": audit.task.gold,
+            "files": {f.table: f.file for f in audit.task.files},
+            "schema": audit.prepared.spec.schema.model_dump(mode="json"),
+            "policy": audit.comparator.describe(),
+            "agent": {"name": agent.name, "model": agent.model},
+            "runs": records,
+            "frozen_finding": frozen_finding_id,
+            "agent_rerun": False,
+        },
+        expected={
+            "gold_answer": _json_safe(target.world.gold_answer),
+            "recorded_outcomes": [r["outcome"] for r in records],
+            "code_answers": code_answers,
+        },
+    )
 
 
 def _live_record(target: WorldRuns, base: WorldRuns) -> LiveRecord:
@@ -420,6 +548,7 @@ def _report(
     config: LiveConfig,
     budget: Budget,
     base: WorldRuns,
+    comparison: WorldRuns,
     results: list[WorldRuns],
     not_run: dict[str, str],
     screens: dict[str, Screened],
@@ -467,55 +596,126 @@ def _report(
             if target.sprt is not None
             else None
         )
+        finding_id = f"{task.id}:live:{target.world.id}"
+        audit.artifacts[finding_id] = live_artifact(audit, agent, finding_id, target)
+        fingerprint = target.world.world.fingerprint()
         findings.append(
             Finding(
-                finding_id=f"{task.id}:live:{target.world.id}",
+                finding_id=finding_id,
                 world_id=target.world.id,
                 validity=validity_record(target.world.validity),
                 oracles=[_oracle(NOT_MET)],
                 stability=stability,
+                evidence_grade=grade_of(target.sprt),
+                observation=observation_of(target.outcomes, target.baselines),
                 world_diff=diff_states(p.base, target.world.world.state),
                 mutation_path=_path(target.world.world),
                 divergence={
-                    "scope": "the agent's own runs on this world",
+                    "scope": "the agent's own runs on this world, recorded; the agent is not "
+                    "rerun by replay or export",
+                    "agent": {"name": agent.name, "model": agent.model},
                     "agent_answers": [str(a)[:200] for a in target.answers],
+                    "agent_runs": run_records(target),
                     "gold_answer": target.world.gold_answer,
+                    "data_files": audit.data_files(target.world.world.state),
+                    "gold_program": audit.task.gold,
                 },
                 fidelity=FidelityRecord(found_on="NATIVE_ISOLATED", verified_on="LIVE_AGENT"),
                 mode="live_agent",
                 live=_live_record(target, base),
                 minimization={},
+                world_fingerprint=fingerprint,
+                built_from={
+                    **built_from(fingerprint, "validity", "world_diff", "divergence", "counts"),
+                    "replay": world_json_fingerprint(audit.artifacts[finding_id].world),
+                },
                 headline=(
                     f"The agent's answer differs from the reference in "
-                    f"{sum(is_bad(o) for o in target.outcomes)} of {len(target.outcomes)} runs "
+                    f"{sum(is_bad(o) for o in target.outcomes)} of "
+                    f"{sum(counted(o) for o in target.outcomes)} runs "
                     f"on a {target.world.id} world"
                 ),
             )
         )
+    generated_findings = list(findings)
+    verification_record: dict[str, Any] | None = None
     if verification is not None:
         world_records.append(record(verification))
-        if any(is_bad(o) for o in verification.outcomes):
+        verified_bad = sum(is_bad(o) for o in verification.outcomes)
+        verified_finding: str | None = None
+        if verified_bad:
+            verified_finding = f"{task.id}:live:minimized"
+            frozen_id = frozen_finding.finding_id if frozen_finding else None
+            audit.artifacts[verified_finding] = live_artifact(
+                audit, agent, verified_finding, verification, frozen_id
+            )
+            verified_fingerprint = verification.world.world.fingerprint()
             findings.append(
                 Finding(
-                    finding_id=f"{task.id}:live:minimized",
+                    finding_id=verified_finding,
                     world_id="minimized",
                     validity=validity_record(verification.world.validity),
                     oracles=[_oracle(NOT_MET)],
+                    evidence_grade=EvidenceGrade.OBSERVED_FAILURE,
+                    observation=observation_of(verification.outcomes),
                     world_diff=diff_states(p.base, verification.world.world.state),
                     mutation_path=_path(verification.world.world),
                     divergence={
-                        "scope": "the agent's own runs on the minimized frozen counterexample",
+                        "scope": "the agent's own runs on the minimized frozen counterexample: a "
+                        "separate verification, not one of the generated worlds of the search; "
+                        "recorded, the agent is not rerun by replay or export",
+                        "search_scope": "minimized_verification",
+                        "agent": {"name": agent.name, "model": agent.model},
                         "agent_answers": [str(a)[:200] for a in verification.answers],
+                        "agent_runs": run_records(verification),
                         "gold_answer": verification.world.gold_answer,
-                        "frozen_finding": frozen_finding.finding_id if frozen_finding else None,
+                        "data_files": audit.data_files(verification.world.world.state),
+                        "gold_program": audit.task.gold,
+                        "frozen_finding": frozen_id,
                     },
                     fidelity=FidelityRecord(found_on="NATIVE_ISOLATED", verified_on="LIVE_AGENT"),
                     mode="live_agent",
                     live=_live_record(verification, base),
                     minimization=dict(frozen_finding.minimization) if frozen_finding else {},
-                    headline="The agent's answer differs from the reference on the minimized world",
+                    world_fingerprint=verified_fingerprint,
+                    built_from={
+                        **built_from(
+                            verified_fingerprint, "validity", "world_diff", "divergence", "counts"
+                        ),
+                        "replay": world_json_fingerprint(audit.artifacts[verified_finding].world),
+                    },
+                    headline="The agent's answer differs from the reference on the minimized "
+                    "world (separate verification, not a generated world)",
                 )
             )
+        verified = _counts(verification.outcomes)
+        verified_judged = sum(is_judged(o) for o in verification.outcomes)
+        # Three outcomes: a judged failure; judged runs and no failure; and nothing judged (all
+        # runs errored, or none was made), which says nothing either way.
+        verified_status = (
+            "OBSERVED_FAILURE"
+            if verified_bad
+            else "NOT_REPRODUCED"
+            if verified_judged
+            else "INCONCLUSIVE"
+        )
+        verification_record = {
+            "scope": "the minimized world of a frozen finding, run apart from the search; it is "
+            "not one of the generated worlds and is not in `multiplicity`",
+            "world": "minimized",
+            "frozen_finding": frozen_finding.finding_id if frozen_finding else None,
+            "runs": verified["n"],
+            "failures": verified_bad,
+            "requested_runs": config.verify_minimized_runs,
+            "judged": verified_judged,
+            "errors": verified["errors"],
+            "stopped_by": budget.exhausted
+            if verified["n"] < config.verify_minimized_runs
+            else None,
+            "status": verified_status,
+            "finding": verified_finding,
+            "grade": "OBSERVED_FAILURE" if verified_bad else None,
+        }
     for world_id, reason in not_run.items():
         screened = screens.get(world_id)
         world_records.append(
@@ -535,21 +735,47 @@ def _report(
                 else None,
             )
         )
+    judged_search = sum(is_judged(o) for t in results for o in t.outcomes)
     status = (
         DivergenceStatus.COUNTEREXAMPLE_FOUND
+        if any(f.evidence_grade is EvidenceGrade.RATE_INCREASE for f in findings)
+        else DivergenceStatus.OBSERVED_FAILURE
         if findings
+        else DivergenceStatus.INCONCLUSIVE
+        if judged_search == 0
         else DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
+    )
+    grades = {f.world_id: f.evidence_grade for f in findings}
+    multiplicity = multiplicity_of(
+        [(t.outcomes, grades.get(t.world.id)) for t in results],
+        [*base.outcomes, *comparison.outcomes],
     )
     counts = {c.value: 0 for c in ScreeningClass}
     for s in screens.values():
         counts[s.cls.value] += 1
     ran = len(results)
-    summary = (
-        f"the agent's answer differed from the reference in {len(findings)} of {ran} worlds run "
-        f"({len(not_run)} not run)"
-        if findings
-        else f"no disagreement in the {ran} worlds the agent was run on ({len(not_run)} not run)"
-    )
+    rate_worlds = sum(f.evidence_grade is EvidenceGrade.RATE_INCREASE for f in generated_findings)
+    if generated_findings:
+        summary = (
+            f"the agent's answer differed from the reference in {len(generated_findings)} of "
+            f"{ran} generated worlds run ({rate_worlds} with a rate increase decided by the "
+            f"paired test, {len(generated_findings) - rate_worlds} observed only; "
+            f"{len(not_run)} not run)"
+        )
+    elif judged_search == 0:
+        summary = (
+            f"no generated world produced a judged run ({ran} worlds run; the baseline runs do "
+            f"not count; {len(not_run)} not run)"
+        )
+    else:
+        summary = (
+            f"no disagreement in the {ran} generated worlds the agent was run on "
+            f"({len(not_run)} not run)"
+        )
+    if verification_record is not None:
+        summary += "; separately, on the minimized frozen counterexample " + _verification_text(
+            verification_record
+        )
     account = generation.accounting()
     search_record = SearchRecord(
         **{**account, "budget": budget.to_json()},
@@ -576,6 +802,7 @@ def _report(
         oracles=[_oracle("NOT_MET" if findings else "MET")],
         search=search_record,
         findings=findings,
+        multiplicity=multiplicity,
         worlds=world_records,
         comparison_policy=audit.comparator.describe(),
         inputs={
@@ -584,6 +811,7 @@ def _report(
             "model": agent.model,
             "frozen_program": program.program_id if program else None,
             "baseline_runs": base_counts,
+            "paired_baseline_runs": _counts(comparison.outcomes),
             "generated_worlds": generated,
         },
         assumptions=[
@@ -597,6 +825,7 @@ def _report(
                 "mode": "live",
                 "baseline_codes": sorted({r.code for r in base.runs})[:3],
                 "budget": budget.to_json(),
+                "verification": verification_record,
             }
         },
     )

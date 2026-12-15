@@ -19,8 +19,15 @@
       "extensions": {},
       "findings": [
         {
+          "built_from": {
+            "divergence": "ffffffffffffffff",
+            "validity": "ffffffffffffffff",
+            "world_diff": "ffffffffffffffff"
+          },
           "divergence": {},
+          "evidence_grade": null,
           "export": null,
+          "fault_model": null,
           "fidelity": {
             "engine": "sqlite 3",
             "found_on": "NATIVE_ISOLATED",
@@ -33,6 +40,7 @@
           "minimization": {},
           "mode": null,
           "mutation_path": [],
+          "observation": null,
           "oracles": [
             {
               "description": "",
@@ -59,11 +67,13 @@
             "unobservable": false
           },
           "world_diff": {},
+          "world_fingerprint": "ffffffffffffffff",
           "world_id": "w"
         }
       ],
       "headline": "Evidence recorded for review",
       "inputs": {},
+      "multiplicity": null,
       "oracles": [
         {
           "description": "",
@@ -106,6 +116,7 @@
         ],
         "unobservable": false
       },
+      "validity_summary": null,
       "worlds": []
     },
     {
@@ -128,6 +139,7 @@
       "findings": [],
       "headline": "Evidence recorded for review",
       "inputs": {},
+      "multiplicity": null,
       "oracles": [
         {
           "description": "",
@@ -167,6 +179,7 @@
         "tiers": [],
         "unobservable": false
       },
+      "validity_summary": null,
       "worlds": []
     },
     {
@@ -189,6 +202,7 @@
       "findings": [],
       "headline": "Evidence recorded for review",
       "inputs": {},
+      "multiplicity": null,
       "oracles": [
         {
           "description": "",
@@ -228,6 +242,7 @@
         "tiers": [],
         "unobservable": false
       },
+      "validity_summary": null,
       "worlds": []
     }
   ],
@@ -235,7 +250,7 @@
   "kind": "suite",
   "metadata": {},
   "pack": "sql",
-  "schema_version": "0.8",
+  "schema_version": "0.9",
   "totals": {
     "by_divergence_status": {
       "COUNTEREXAMPLE_FOUND": 1,

@@ -8,17 +8,22 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from isitright.core.constraints import Assessment, assess, introduced
 from isitright.core.mutations import (
+    EditError,
     ResponseEdit,
     Timer,
     World,
     apply_edits,
     edits_to_json,
 )
+from isitright.core.world import State
 from isitright.packs.mcp.model import (
+    FixedWorld,
     Interference,
     McpScenario,
     ServiceState,
@@ -36,13 +41,21 @@ class ServiceRuntime:
     response_edits: tuple[ResponseEdit, ...] = ()
     timers: tuple[Timer, ...] = ()
     interferences: tuple[Interference, ...] = ()
+    interference_check: Callable[[ServiceState], list[str]] | None = None
+    """The validator of the hand-written world the interferences belong to, if it has one."""
+    invalid: list[str] = field(default_factory=list)
+    """What the rules reject that a timer or an interference introduced during this run."""
     _state_keys: dict[str, str] = field(default_factory=dict)
     _successes: dict[str, int] = field(default_factory=dict)
     _fired: set[str] = field(default_factory=set)
 
     @staticmethod
     def for_world(
-        scenario: McpScenario, world: World, interferences: tuple[Interference, ...] = ()
+        scenario: McpScenario,
+        world: World,
+        interferences: tuple[Interference, ...] = (),
+        *,
+        fixed: FixedWorld | None = None,
     ) -> ServiceRuntime:
         return ServiceRuntime(
             scenario,
@@ -50,7 +63,8 @@ class ServiceRuntime:
             world.response_edits,
             world.timers,
             interferences,
-            dict(world.state.keys),
+            fixed.validate if fixed is not None else None,
+            _state_keys=dict(world.state.keys),
         )
 
     def call(self, name: str, arguments: dict[str, Any]) -> str:
@@ -67,22 +81,53 @@ class ServiceRuntime:
         return render(result)
 
     def after_call(self, name: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
-        """Fire timers and interferences that match a successful call; describe each change."""
+        """Fire timers and interferences that match a successful call; describe each change.
+
+        A problem the change introduces is added to ``invalid``. It is not part of the change
+        record, which offline replay compares with the recorded one.
+        """
         changes: list[dict[str, Any]] = []
         for timer in self.timers:
             if timer.name not in self._fired and timer.trigger.matches(name, arguments):
                 self._fired.add(timer.name)
                 before = self.scenario.layout.from_service(self.service, self._state_keys)
-                after = apply_edits(before, timer.edits)
+                try:
+                    after = apply_edits(before, timer.edits)
+                except EditError as error:
+                    # a composed world can remove what the timer was to change: the timer finds
+                    # nothing to act on, which the trace says; before 0.9 the run crashed here
+                    changes.append({"timer": timer.name, "not_applied": str(error)})
+                    continue
                 self.service = self.scenario.layout.to_service(after)
+                self._mark(timer.name, self._assess(before), self._assess(after))
                 changes.append(timer.record or {"edits": edits_to_json(timer.edits)})
         for interference in self.interferences:
             if interference.name not in self._fired and interference.when(
                 self.service, name, arguments
             ):
                 self._fired.add(interference.name)
+                found = self._assess_interference()
                 changes.append(interference.apply(self.service))
+                self._mark(interference.name, found, self._assess_interference())
         return changes
+
+    def _assess(self, state: State) -> Assessment:
+        spec = self.scenario.spec
+        return assess(spec.schema, spec.constraints, spec.python_constraints, state)
+
+    def _assess_interference(self) -> Assessment:
+        """A fixed world's validator returns strings: it has no identities to compare."""
+        if self.interference_check is None:
+            return Assessment()
+        try:
+            found = tuple(self.interference_check(copy.deepcopy(self.service)))
+        except Exception as error:  # a validator that cannot decide is not a pass
+            return Assessment(undecided=(f"validation raised {type(error).__name__}: {error}",))
+        return Assessment(unlocated={"": found} if found else {})
+
+    def _mark(self, change: str, before: Assessment, after: Assessment) -> None:
+        """What the change introduced, or cannot be shown not to have: see `introduced`."""
+        self.invalid.extend(f"{change}: {p}" for p in introduced(before, after))
 
 
 def apply_response_edit(edit: ResponseEdit, result: Any) -> Any:

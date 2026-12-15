@@ -24,7 +24,9 @@ Compare one query pair on perturbed worlds of a database or schema.
 | `--reference-columns 0,2` | all | Compare only these reference columns (0-based) |
 | `--column-vectors` | off | Compare columns as independent sorted vectors when unordered |
 | `--null-as-zero` | off | Count NULL as 0 when comparing |
+| `--nan-as-zero` | off | Count a numeric NaN as 0 when comparing; text is never read as NaN |
 | `--wall-time SECONDS` | none | Stop the search after this long; the report says it was stopped by the time cap |
+| `--nested-scope path\|column` | `path` | Nested columns (BigQuery, Presto, Trino): generate and mutate only the paths the queries read, or every field of a column they read (the 0.7 behavior). New in 0.9 |
 | `--confirm bigquery\|trino\|connection` | none | Re-run findings on a native host with the state inlined |
 | `--connection MODULE:FUNCTION`, `--trust-code` | none | The function for `--confirm connection`: `run(sql) -> (columns, rows)` |
 | `--bq-project`, `--max-bytes-billed`, `--env-file` | none, 100 MB | BigQuery project, cap on bytes billed per query, a file from which only `GOOGLE_APPLICATION_CREDENTIALS` is read |
@@ -43,8 +45,9 @@ Compare one query pair on perturbed worlds of a database or schema.
 | `--float-rtol X`, `--float-atol X` | `1e-9`, `1e-12` | |
 | `--output-dir DIR` | `artifacts/check` | |
 | `--format json\|markdown\|both` | `both` | |
-| `--fail-on none\|domain-counterexample\|any-counterexample` | `none` | Exit code 3 |
+| `--fail-on none\|domain-counterexample\|any-counterexample` | `none` | Exit code 3. The live research modes also accept `rate-increase` and `observed-failure` ([CI](../guides/ci.md#live-agent-gates)) |
 | `--verify-native` / `--no-verify-native` | on | Re-execute DuckDB findings on PostgreSQL when installed |
+| `--gold-trusted` / `--gold-untrusted` | unknown | State that the reference query is right or is not known to be; the report says so beside a finding (0.7) |
 
 Writes `case_report.json`, `case_report.md`, and for a counterexample `counterexample.sql` and
 `replay.json`. For `postgres` and `duckdb` the output directory must not already exist.
@@ -99,15 +102,16 @@ Run an agent on the [baseline](../concepts/live-agents.md#baseline-first) and on
 | `--attempts N` | `20000` | Candidate worlds the generation may visit |
 | `--ranking diverse\|screening\|coverage\|random` | `diverse` | |
 | `--stratum-patience N` | `10` | `0` = never |
-| `--run-patience N` | `30` | `0` = never |
-| `--max-trials N` | `16` | Most paired runs per world for the [sequential test](../concepts/live-agents.md#sequential-testing-per-world) |
+| `--run-patience N` | `30` | `0` = never; the floor of the run rule |
+| `--run-patience-share S` | `0.10` | The run rule stops after the larger of `--run-patience` and this share of the worlds ranked; `0` = the fixed number. **More worlds run than with 0.8's fixed 30, so more paid agent runs are possible: set `--max-money`, `--max-runs` and `--max-worlds`** |
+| `--max-trials N` | `20` | Most pairs per world for the [sequential test](../concepts/live-agents.md#sequential-testing-per-world); each pair is two runs (the world and a fresh baseline run) |
 | `--sequential` / `--no-sequential` | on | |
 | `--minimize` / `--no-minimize` | off | Costs runs |
 | `--hints FILE` | | A [hints](../concepts/hints.md) file; confirmed hints count as declared, others as proposed |
 | `--max-money X` | | Needs agent-reported cost |
 | `--max-runs N`, `--max-seconds S` | | |
 | `--output-dir DIR` | `artifacts/agents-run` | |
-| `--fail-on none\|invariant-violation\|any-finding` | `none` | Exit code 3 |
+| `--fail-on none\|invariant-violation\|any-finding\|rate-increase\|observed-failure` | `none` | Exit code 3. `any-finding` and `rate-increase` need a decided rate increase; `observed-failure` also trips on an observation ([CI](../guides/ci.md#live-agent-gates)) |
 
 ## `isitright agents replay`
 
@@ -116,14 +120,21 @@ check they reproduce. The report records the scenario reference as you typed it;
 file has moved (or you replay from another directory), `--scenario file.py:SCENARIO` says where it is
 now. Without it, a recorded reference that cannot be loaded exits with code 2 and names `--scenario`.
 
-## `isitright agents export REPORT --output FILE`
+## `isitright agents export REPORT --output FILE [--include-observed]`
 
-Append the report's findings as eval cases (world, task, recorded trace, verdict).
+Append the report's findings as eval cases (world, task, recorded trace, verdict). Findings graded `OBSERVED_FAILURE` are left out (the command says how many) unless `--include-observed` is given.
 
 ## `isitright agents order`
 
 `--report FILE [--trust-code] [--random-seeds N]` (default 100). Re-rank the executed worlds with each
 ordering offline; prints how many worlds each needs before the first finding. Costs nothing.
+
+## `isitright agents stopping`
+
+`--report FILE --trust-code [--shares 0,0.02,0.05,0.1,0.2,0.5] [--run-patience N] [--stratum-patience N] [--ranking diverse|screening|coverage|random]`.
+Replay the stopping rules over the worlds a finished run executed and print, per `--run-patience-share`,
+the worlds and findings each would have run and reached. Make that run with `--run-patience 0 --stratum-patience 0`. Those options do not turn off the bound on worlds with no judged run (ten in a row end a stratum or the run), and a report that bound ended is refused; see [Tuning the run rule](../concepts/live-agents.md#tuning-the-run-rule).
+Costs nothing. See [Tuning the run rule](../concepts/live-agents.md#tuning-the-run-rule).
 
 ## `isitright agents hints propose`
 
@@ -150,17 +161,23 @@ result. See [Data analysis agents](../data.md#long-audits-resume-and-the-run-cac
 
 `--agent module:callable --output DIR --trust-code [--programs FILE] [--pass-env NAME ...]
 [--baseline-runs N] [--max-trials N] [--max-worlds N] [--ranking diverse|screening|coverage|random]
-[--stratum-patience N] [--run-patience N] [--max-runs N] [--max-money X] [--max-seconds S]`. Live
-audit: the agent is run on ranked worlds, paired with its own baseline runs, in a separate process
-that sees only the variables named by `--pass-env`.
+[--stratum-patience N] [--run-patience N] [--run-patience-share S] [--max-runs N] [--max-money X]
+[--max-seconds S] [--attempts N] [--seed N] [--agent-kwargs JSON] [--agent-timeout S] [--env-file FILE]
+[--allow-failing-baseline] [--fail-on none|rate-increase|observed-failure]`. `--attempts`
+(default 300) sets both the frozen check that finds the minimized world and the live world search;
+`--agent-kwargs` are the factory's keyword arguments as JSON; `--env-file` reads only the variables
+named by `--pass-env` from a dotenv-style file (a variable already in the environment wins). Live
+audit: the agent is run on ranked worlds, each run paired with a fresh baseline run (`--max-trials`
+pairs per world, default 20), in a separate process that sees only the variables named by
+`--pass-env`. A world is first run `--baseline-runs` times and goes on to the pairs only if one of those runs failed. The audit stops with a message (exit code 2) unless every baseline run met the expectation; `--allow-failing-baseline` audits anyway. `--fail-on` is `none` by default; `rate-increase` exits 3 on a decided rate increase, `observed-failure` also on an observation. Each live finding gets a replay artifact (`findings/<id>/replay.json`) and the dataset beside it.
 
 ## `isitright data replay REPORT`
 
-`--trust-code [--finding N]`. Rerun a finding from its concrete minimized world.
+`--trust-code [--finding N]`. Rerun a finding from its concrete minimized world. For a finding of a live audit the artifact is a recorded observation: the replay checks the reference answer on the recorded world, the recorded comparison of each agent answer with it, and runs any code the agent returned on the world. It says so and does not run the agent again.
 
-## `isitright data export REPORT --output DIR`
+## `isitright data export REPORT --output DIR [--include-observed]`
 
-Write each finding as an eval case: the dataset (CSV), the question, the gold program, the expected
+Write each finding as an eval case (live findings graded `OBSERVED_FAILURE` only with `--include-observed`): the dataset (CSV), the question, the gold program, the expected
 answer, and an index `cases.jsonl`.
 
 ## `isitright research check CORPUS`
@@ -170,10 +187,11 @@ Audit a research agent on mutated corpora (see [Research agents](../research/ind
 ```bash
 isitright research check CORPUS --task task.json --output DIR \
   (--stand-in NAME | --agent module:attr | --agent-command "..." | --recorded-run run.json) \
-  [--trust-code] [--hints hints.json] [--attempts 500] [--depth 2] [--runs K] [--max-runs N] \
+  [--trust-code] [--hints hints.json] [--attempts 500] [--depth 2] \
+  [--retriever bm25|hashed-dense|hybrid] [--support-judge quote-contains-answer|module:attr] [--seed N] [--runs K] [--max-runs N] \
   [--seconds S] [--max-money USD] [--timeout S] [--screen] [--no-minimize] \
-  [--allow-failing-baseline] [--record-runs DIR] \
-  [--fail-on none|domain-counterexample|any-counterexample]
+  [--allow-failing-baseline] [--record-runs DIR] [--export-observed] \
+  [--fail-on none|domain-counterexample|any-counterexample|rate-increase|observed-failure]
 ```
 
 `CORPUS` is a JSONL file or a directory. Choose exactly one subject. `--agent` and
@@ -182,15 +200,17 @@ isitright research check CORPUS --task task.json --output DIR \
 reports no cost. The output directory holds `report.json`, `findings-cases.md`, and per finding
 `N.replay.json` and `N.eval-case.json`.
 
+`--support-judge` (new in 0.9) judges whether each cited quote supports its claim (L2) on the baseline run: `quote-contains-answer` is a shipped rule that reports whether the answer occurs in the quote (`answer_present_in_quote`) and always says cannot judge; `module:attr` or `file.py:attr` is a judge of your own and needs `--trust-code`. The result is under `extensions.research.support` of the case and changes no level or outcome. `--retriever` (new in 0.9) chooses the retriever behind the tools: `bm25` (the default, as in 0.8), `hashed-dense` (a deterministic hashed bag-of-words embedding, a stand-in for a dense retriever) or `hybrid` (reciprocal rank fusion of the two). The report and the replay artifact record the choice. The HTTP server for hosted agents is a module, `python -m isitright.packs.research.http_server`; see [Research agents](../research/index.md#http-for-hosted-agents).
+
 ## `isitright research replay ARTIFACT`
 
 Reproduce a finding offline: the recorded tool calls must give the same results on the rebuilt
 corpus, the recorded report must earn the recorded verdict, and a stand-in agent run again with the
 recorded seed must give the same report. A live agent is not run again.
 
-## `isitright research export REPORT --output DIR`
+## `isitright research export REPORT --output DIR [--include-observed]`
 
-Write each finding as an eval case: the minimized corpus, the question and the expectation.
+Write each finding as an eval case: the minimized corpus, the question and the expectation. A finding of a stochastic agent graded `OBSERVED_FAILURE` gets its replay artifact but no eval case at audit time (`--export-observed` writes it) and is skipped here unless `--include-observed`.
 
 ## Exit codes
 

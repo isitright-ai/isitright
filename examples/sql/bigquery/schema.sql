@@ -1,4 +1,4 @@
--- Proposed fixture: pending owner review (constructed schema, written by Claude).
+-- A constructed schema.
 -- As INFORMATION_SCHEMA.TABLES.ddl returns it: a qualified name, a nested column, no key.
 CREATE TABLE `my-project.shop.orders`
 (

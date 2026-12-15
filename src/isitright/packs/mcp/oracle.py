@@ -17,6 +17,7 @@ from isitright.core.mutations import World
 from isitright.core.oracles import Judgement, Outcome, Role
 from isitright.packs.mcp.model import (
     WORLD_CHANGE,
+    FixedWorld,
     Interference,
     McpScenario,
     ServiceState,
@@ -38,24 +39,39 @@ class Reference:
     unjudgeable: str | None = None
     write_calls: tuple[str, ...] = ()
     """The reference's successful write calls, normalized and sorted."""
+    invalid_world: bool = False
+    """Unjudgeable because a change during the reference procedure left a state the rules reject."""
 
 
 def reference_outcome(
-    scenario: McpScenario, world: World, interferences: tuple[Interference, ...] = ()
+    scenario: McpScenario,
+    world: World,
+    interferences: tuple[Interference, ...] = (),
+    fixed: FixedWorld | None = None,
+    reject_invalid: bool = True,
 ) -> Reference:
-    """Run the reference procedure on a fresh runtime of the world."""
+    """Run the reference procedure on a fresh runtime of the world.
+
+    ``reject_invalid=False`` gives the verdict as it was given before a change during the run
+    could make a world unjudgeable: for replaying a recording made then.
+    """
     reason = scenario.oracle.judgeable(world)
     if reason is not None:
         return Reference(Role.UNJUDGEABLE, reason, None, 0, reason)
     if scenario.external is not None:
         return external_reference(scenario, world)
-    runtime = ServiceRuntime.for_world(scenario, world, interferences)
+    runtime = ServiceRuntime.for_world(scenario, world, interferences, fixed=fixed)
     caller = RuntimeCaller(runtime)
     try:
         scenario.oracle.reference(caller)
     except Exception as error:  # the reference itself failed: that is a statement about the oracle
         reason = f"the reference procedure raised {type(error).__name__}: {error}"
         return Reference(Role.UNJUDGEABLE, reason, None, 0, reason)
+    if reject_invalid and runtime.invalid:
+        reason = "a change during the reference procedure made the world invalid: " + "; ".join(
+            runtime.invalid[:3]
+        )
+        return Reference(Role.UNJUDGEABLE, reason, None, 0, reason, invalid_world=True)
     calls = successful_writes(scenario, caller.trace)
     writes = len(calls)
     if writes:

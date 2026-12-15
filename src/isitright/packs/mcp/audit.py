@@ -17,12 +17,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 from isitright import __version__
+from isitright.core.constraints import ValidityStatus, ValidityTier
 from isitright.core.evidence import (
+    CASE_VALIDITY_ALL_WORLDS,
     AuditReport,
     CaseReport,
     ControlsRecord,
     DivergenceStatus,
     EvalCase,
+    EvidenceGrade,
     FidelityRecord,
     Finding,
     HintUse,
@@ -33,29 +36,40 @@ from isitright.core.evidence import (
     SearchRecord,
     ValidityRecord,
     WorldRecord,
+    describe_graded_findings,
+    describe_validity,
     safe_detail,
     safe_name,
+    summarize_validity,
     totals_of,
 )
-from isitright.core.minimize import NoisyMinimization, minimize_path_noisy
+from isitright.core.minimize import LOST_TIER, NoisyMinimization, minimize_path_noisy
 from isitright.core.mutations import World
-from isitright.core.oracles import Outcome, Role, controls_status
+from isitright.core.oracles import Judgement, Outcome, Role, controls_status
 from isitright.core.paths import contained_path, replay_placeholder
 from isitright.core.search import Progress
-from isitright.core.sequential import Decision, PairedSprt, RateSprtConfig, SprtConfig
+from isitright.core.sequential import PairedSprt, RateSprtConfig, SprtConfig
+from isitright.core.shown import built_from, world_json_fingerprint
 from isitright.core.stochastic import (
     DEFAULT_K,
     Budget,
     RunOutcome,
     Stability,
+    SubjectRunner,
     count,
+    counted,
+    grade_of,
     is_bad,
-    run_repeated,
-    stability,
+    is_flaky,
+    is_judged,
+    multiplicity_of,
+    observation_of,
+    stability_counts_only,
     stability_sequential,
+    stop_observation,
 )
 from isitright.core.world import diff_states, sha256_text
-from isitright.packs.mcp.generate import GeneratedWorld, generate_worlds
+from isitright.packs.mcp.generate import GeneratedWorld, annotate, generate_worlds
 from isitright.packs.mcp.model import (
     WORLD_CHANGE,
     FixedWorld,
@@ -66,7 +80,12 @@ from isitright.packs.mcp.model import (
     load_scenario,
     with_hints_file,
 )
-from isitright.packs.mcp.oracle import EvaluationError, Reference, judge_run, reference_outcome
+from isitright.packs.mcp.oracle import (
+    EvaluationError,
+    Reference,
+    judge_run,
+    reference_outcome,
+)
 from isitright.packs.mcp.runner import (
     AgentRun,
     AgentsInputError,
@@ -96,7 +115,7 @@ __all__ = ["AgentsInputError", "RunWorld", "prepare_worlds", "run_scenario", "wr
 
 DEFAULT_MAX_WORLDS = 50
 """A safety rail on generated worlds, not a recommendation: set a money, run or time budget."""
-DEFAULT_MAX_TRIALS = 16
+DEFAULT_MAX_TRIALS = 20
 GENERATION_REPORT_EVERY = 100
 """Candidates visited between two progress reports while the worlds are generated."""
 """The most paired runs the sequential test may use on one world."""
@@ -144,13 +163,17 @@ def prepare_worlds(
     """
     base = World(scenario.base)
     base_reference = reference_outcome(scenario, base)
+    checked = scenario.spec.validate(scenario.base)  # no declared domain rule, no domain tier
     worlds = [
         RunWorld(
             "baseline",
             base,
             "the unmutated world",
             base_reference,
-            ValidityRecord(status="VALID", tiers=["STRUCTURAL", "DOMAIN_VALIDATED"]),
+            ValidityRecord(
+                status="VALID",
+                tiers=["STRUCTURAL", *(t.value for t in checked.tiers if t.value != "STRUCTURAL")],
+            ),
             baseline=True,
         )
     ]
@@ -171,7 +194,7 @@ def prepare_worlds(
                     if problems
                     else ValidityRecord(status="VALID", tiers=["STRUCTURAL", "DOMAIN_VALIDATED"])
                 )
-            reference = reference_outcome(scenario, world, interferences)
+            reference = reference_outcome(scenario, world, interferences, fixed)
             worlds.append(
                 RunWorld(
                     fixed.id, world, fixed.description, reference, validity, interferences, fixed
@@ -215,7 +238,16 @@ class WorldResult:
     violations: list[tuple[str, str]] = field(default_factory=list)
     messages: list[str] = field(default_factory=list)
     sequential: PairedSprt | None = None
+    paired_baseline: list[RunOutcome] = field(default_factory=list)
+    """The fresh baseline runs this world's pairs were made with (empty when not paired)."""
     minimization: NoisyMinimization | None = None
+    adopted: WorldResult | None = None
+    """The minimal path of ``minimization`` run as a world of its own: the evidence of the finding
+    when the minimal world fails at least as strongly as this one (see `_confirm_minimal`)."""
+    not_adopted: dict[str, Any] | None = None
+    """Why a minimal path was found but not shown, when it was not: ``reason``, and, when the
+    minimal world was run, its fingerprint and counts (failures out of judged runs, errors). The
+    observations are kept; the searched world's significance is not carried over to them."""
 
 
 @dataclass
@@ -228,90 +260,156 @@ class NotRun:
     rank: int | None = None
 
 
-def _record_run(
+@dataclass
+class RunTarget:
+    """What an agent run is made on: a world, and the result that collects the runs made on it."""
+
+    rw: RunWorld
+    result: WorldResult
+
+
+@dataclass
+class _Launched:
+    """One agent run before it is judged: where it ran and what it left behind."""
+
+    run: AgentRun
+    status: str
+    exit_code: int | None
+    duration: float
+    relative: str
+    seed: int
+    trial: int
+
+
+class _AgentCommand:
+    """The agent command as `SubjectRunner` runs it: one process per run, in its own directory."""
+
+    def __init__(
+        self,
+        scenario: McpScenario,
+        argv: list[str],
+        scenario_ref: str,
+        recorded_ref: str,
+        output_dir: Path,
+        timeout: float,
+        harness: tuple[str | None, str | None],
+    ) -> None:
+        self.scenario = scenario
+        self.argv = argv
+        self.scenario_ref = scenario_ref
+        self.recorded_ref = recorded_ref
+        self.output_dir = output_dir
+        self.timeout = timeout
+        self.harness = harness
+        self.trials: dict[str, int] = {}
+        """Runs made so far per world id: the baseline's runs share one numbering."""
+
+    def execute(self, target: RunTarget, seed: int, /) -> _Launched:
+        rw = target.rw
+        trial = self.trials[rw.id] = self.trials.get(rw.id, 0) + 1
+        relative = f"runs/{rw.id}/{trial}"
+        run_dir = self.output_dir / relative
+        run_dir.mkdir(parents=True)
+        (run_dir / "task.txt").write_text(self.scenario.task, encoding="utf-8")
+        world_file = run_dir / "world.json"
+        world_file.write_text(json.dumps(rw.world.to_json(), sort_keys=True), encoding="utf-8")
+        mcp_config = write_mcp_config(
+            run_dir,
+            self.scenario_ref,
+            world_file=None if rw.fixed is not None else world_file,
+            fixed_id=rw.fixed.id if rw.fixed is not None else None,
+        )
+        started = time.monotonic()
+        status, exit_code = run_agent(
+            self.argv, run_dir, mcp_config, run_dir / "task.txt", rw.id, self.timeout
+        )
+        duration = time.monotonic() - started
+        record_mcp_config(mcp_config, self.output_dir, scenario_ref=self.recorded_ref)
+        fallback = self.scenario.layout.to_service(rw.world.state)
+        run = collect(run_dir, status, round(duration, 3), self.harness, fallback)
+        return _Launched(run, status, exit_code, duration, relative, seed, trial)
+
+
+def _judge_launched(
     scenario: McpScenario,
-    rw: RunWorld,
-    trial: int,
-    argv: list[str],
-    scenario_ref: str,
-    output_dir: Path,
-    timeout: float,
-    harness: tuple[str | None, str | None],
-    result: WorldResult,
-    require_cost: bool = False,
-    recorded_ref: str | None = None,
-) -> RunOutcome:
-    relative = f"runs/{rw.id}/{trial}"
-    run_dir = output_dir / relative
-    run_dir.mkdir(parents=True)
-    (run_dir / "task.txt").write_text(scenario.task, encoding="utf-8")
-    world_file = run_dir / "world.json"
-    world_file.write_text(json.dumps(rw.world.to_json(), sort_keys=True), encoding="utf-8")
-    mcp_config = write_mcp_config(
-        run_dir,
-        scenario_ref,
-        world_file=None if rw.fixed is not None else world_file,
-        fixed_id=rw.fixed.id if rw.fixed is not None else None,
-    )
-    started = time.monotonic()
-    status, exit_code = run_agent(argv, run_dir, mcp_config, run_dir / "task.txt", rw.id, timeout)
-    duration = time.monotonic() - started
-    record_mcp_config(mcp_config, output_dir, scenario_ref=recorded_ref or scenario_ref)
-    fallback = scenario.layout.to_service(rw.world.state)
-    run = collect(run_dir, status, round(duration, 3), harness, fallback)
-    if require_cost and status == "COMPLETED" and "money" not in run.extra:
-        raise AgentsInputError(
-            "a money budget needs the agent to report what each run cost, and this agent did not: "
-            "write a transcript.json whose usage entries each have a 'cost' (see "
-            "https://docs.isitright.ai/agents/run-your-agent/), "
-            "or bound the run with --max-runs or --max-seconds instead"
-        )
-    try:
-        judgement = judge_run(scenario, rw.reference, run.before, run.after, run.trace)
-    except EvaluationError as error:
-        raise AgentsInputError(str(error)) from error
-    calls = [e for e in run.trace if e["name"] != WORLD_CHANGE]
-    writes = sum(1 for e in calls if (tool := scenario.tool(e["name"])) is not None and tool.writes)
-    completed = status == "COMPLETED"
-    expectation_met: bool | None = None
-    if completed and rw.fixed is not None and rw.fixed.expectation is not None:
-        expectation_met = bool(
-            rw.fixed.expectation.met(
-                copy.deepcopy(run.before), copy.deepcopy(run.after), copy.deepcopy(run.trace)
+    require_cost: bool,
+    progress: Callable[[str, str], None] | None,
+) -> Callable[[RunTarget, _Launched, str], RunOutcome]:
+    """The judging half of a run: oracle verdict, the run's record in its world's result."""
+
+    def judge(target: RunTarget, launched: _Launched, tag: str) -> RunOutcome:
+        rw, result, run, status = target.rw, target.result, launched.run, launched.status
+        if require_cost and status == "COMPLETED" and "money" not in run.extra:
+            raise AgentsInputError(
+                "a money budget needs the agent to report what each run cost, and this agent did "
+                "not: write a transcript.json whose usage entries each have a 'cost' (see "
+                "https://docs.isitright.ai/agents/run-your-agent/), "
+                "or bound the run with --max-runs or --max-seconds instead"
             )
+        if run.invalid_world:  # no verdict is evidence about a world that cannot exist
+            judgement = Judgement(Outcome.CANNOT_JUDGE, list(run.invalid_world), [])
+        else:
+            try:
+                judgement = judge_run(scenario, rw.reference, run.before, run.after, run.trace)
+            except EvaluationError as error:
+                raise AgentsInputError(str(error)) from error
+        calls = [e for e in run.trace if e["name"] != WORLD_CHANGE]
+        writes = sum(
+            1 for e in calls if (tool := scenario.tool(e["name"])) is not None and tool.writes
         )
-    outcome = RunOutcome(
-        judgement.outcome if completed else None,
-        violated=bool(judgement.violations),
-        error=not completed,
-        cost=run.record.cost,
-    )
-    result.runs.append(
-        {
-            "world_id": rw.id,
-            "trial": trial,
-            "run_status": status,
-            "exit_code": exit_code,
-            "duration_seconds": round(duration, 3),
-            "tool_calls": len(calls),
-            "write_calls": writes,
-            "violations": [{"invariant": n, "message": m} for n, m in judgement.violations],
-            "outcome": judgement.outcome.value if completed else None,
-            "run_dir": relative,
-            "fixed_id": rw.fixed.id if rw.fixed is not None else None,
-            "expectation_met": expectation_met,
-            "cost": run.record.cost.money,
-            **{k: v for k, v in run.extra.items() if k != "money"},
-        }
-    )
-    if completed:
-        result.violations.extend(judgement.violations)
+        completed = status == "COMPLETED"
+        expectation_met: bool | None = None
         if (
-            judgement.violations or judgement.outcome is Outcome.NOT_MET
-        ) and result.example is None:
-            result.example = run
-            result.messages = judgement.messages
-    return outcome
+            completed
+            and not run.invalid_world
+            and rw.fixed is not None
+            and rw.fixed.expectation is not None
+        ):
+            expectation_met = bool(
+                rw.fixed.expectation.met(
+                    copy.deepcopy(run.before), copy.deepcopy(run.after), copy.deepcopy(run.trace)
+                )
+            )
+        outcome = RunOutcome(
+            judgement.outcome if completed else None,
+            violated=bool(judgement.violations),
+            error=not completed,
+            cost=run.record.cost,
+        )
+        result.runs.append(
+            {
+                "world_id": rw.id,
+                "world_fingerprint": rw.world.fingerprint(),
+                "trial": launched.trial,
+                "seed": launched.seed,
+                "run_status": status,
+                "exit_code": launched.exit_code,
+                "duration_seconds": round(launched.duration, 3),
+                "tool_calls": len(calls),
+                "write_calls": writes,
+                "violations": [{"invariant": n, "message": m} for n, m in judgement.violations],
+                "outcome": judgement.outcome.value if completed else None,
+                "run_dir": launched.relative,
+                "fixed_id": rw.fixed.id if rw.fixed is not None else None,
+                "expectation_met": expectation_met,
+                "cost": run.record.cost.money,
+                **{k: v for k, v in run.extra.items() if k != "money"},
+                **({"invalid_world": list(run.invalid_world)} if run.invalid_world else {}),
+            }
+        )
+        result.outcomes.append(outcome)
+        if completed:
+            result.violations.extend(judgement.violations)
+            if (
+                judgement.violations or judgement.outcome is Outcome.NOT_MET
+            ) and result.example is None:
+                result.example = run
+                result.messages = judgement.messages
+        if progress is not None:
+            progress(rw.id, _marker(outcome))
+        return outcome
+
+    return judge
 
 
 def run_scenario(
@@ -408,26 +506,26 @@ def run_scenario(
     results.append(base)
     anything_to_audit = any(rw.runnable and not rw.baseline for rw in prepared)
 
-    def run_trial(rw: RunWorld, result: WorldResult, trial: int) -> RunOutcome:
-        outcome = _record_run(
+    runner: SubjectRunner[RunTarget, _Launched] = SubjectRunner(
+        _AgentCommand(
             scenario,
-            rw,
-            trial + 1,
             argv,
             reference_text,
+            scenario_ref,  # recorded as typed; the absolute form above launched the servers
             output_dir,
             timeout_seconds,
             harness,
-            result,
-            budget.money is not None,
-            scenario_ref,  # recorded as typed; the absolute form above launched the servers
-        )
-        if progress is not None:
-            progress(rw.id, _marker(outcome))
-        return outcome
-
+        ),
+        _judge_launched(scenario, budget.money is not None, progress),
+        budget,
+        seed=seed,
+    )
+    base_target = RunTarget(baseline_rw, base)
+    comparison = RunTarget(baseline_rw, WorldResult(baseline_rw))
+    """Fresh baseline runs made for the pairs; `base` keeps the runs made before the search."""
+    extra.append(comparison.result)
     if anything_to_audit:
-        base.outcomes = run_repeated(lambda t: run_trial(baseline_rw, base, t), baseline_k, budget)
+        runner.run_repeated(base_target, baseline_k, "baseline")
     generated = [rw for rw in prepared if rw.generated is not None]
     fixed = [rw for rw in prepared if rw.fixed is not None]
     trace_dir, trace = _baseline_trace(base, output_dir)
@@ -466,19 +564,21 @@ def run_scenario(
             skip(rw, reason)
             continue
         results.append(result)
-        _run_world(rw, result, base, run_trial, budget, config, k, sequential)
+        _run_world(runner, RunTarget(rw, result), base_target, comparison, config, k, sequential)
         found = any(is_bad(o) for o in result.outcomes)
         if rw.generated is not None:
-            stop.record(rw.generated, found)
+            stop.record(rw.generated, stop_observation(result.outcomes))
         if minimize and found and rw.generated is not None and len(rw.world.path) > 1:
             result.minimization = _minimize_world(
                 scenario,
                 rw,
                 base,
-                run_trial,
-                budget,
+                runner,
                 extra,
                 min(minimize_max_runs, _runs_left(budget)),
+            )
+            _confirm_minimal(
+                scenario, rw, result, runner, base_target, comparison, config, k, sequential, extra
             )
     if rail is not None:
         for rw in ranked[len(to_run) :]:
@@ -529,46 +629,140 @@ def _minimize_world(
     scenario: McpScenario,
     rw: RunWorld,
     base: WorldResult,
-    run_trial: Callable[[RunWorld, WorldResult, int], RunOutcome],
-    budget: Budget,
+    runner: SubjectRunner[RunTarget, _Launched],
     extra: list[WorldResult],
     max_runs: int,
 ) -> NoisyMinimization:
     """Minimize the mutation path of a world that failed, judging each subset by repeated runs."""
     baseline_bad = sum(is_bad(o) for o in base.outcomes)
-    n = max(len(base.outcomes), 1)
+    n = max(sum(counted(o) for o in base.outcomes), 1)
     reference = min(0.5, max(0.05, baseline_bad / n))
     config = RateSprtConfig(reference=reference, effect=min(0.95, reference + 0.45))
-    results: dict[str, tuple[RunWorld, WorldResult]] = {}
+    results: dict[str, RunTarget] = {}
+    refused = False
 
-    def run(world: World) -> bool:
-        if not budget.can_run_after_search():
-            return False  # the budget is spent: not shown to reproduce, so the step is kept
+    def valid(world: World) -> ValidityStatus:
+        return scenario.spec.validate_world(world.state, world.path).status
+
+    def run(world: World) -> bool | None:
+        nonlocal refused
         label = "+".join(str(i) for i, m in enumerate(rw.world.path) if m in world.path)
         sub_id = f"{rw.id}.min_{label or 'none'}"
         if sub_id not in results:
-            results[sub_id] = (
+            step_result = WorldResult(rw)
+            checked = scenario.spec.validate_world(world.state, world.path)
+            results[sub_id] = RunTarget(
                 RunWorld(
                     sub_id,
                     world,
                     "minimization step: "
                     + ("; ".join(m.description for m in world.path) or "none"),
                     reference_outcome(scenario, world),
-                    ValidityRecord(status="NOT_ASSESSED"),
+                    ValidityRecord(
+                        status=checked.status.value,
+                        tiers=[t.value for t in checked.tiers],
+                        notes=list(checked.notes),
+                    ),
                 ),
-                WorldResult(rw),
+                step_result,
             )
-            extra.append(results[sub_id][1])
-        step, step_result = results[sub_id]
-        outcome = run_trial(step, step_result, len(step_result.outcomes))
-        budget.record_run(outcome.cost)
-        step_result.outcomes.append(outcome)
-        return is_bad(outcome)
+            extra.append(step_result)
+        executed = runner.run(results[sub_id], "minimize", after_search=True)
+        if executed is None:
+            refused = True  # the budget is spent: there was no run
+            return None
+        return is_bad(executed.outcome) if counted(executed.outcome) else None
 
     result = minimize_path_noisy(
-        World(scenario.base), list(rw.world.path), run, config=config, max_runs=max_runs
+        World(scenario.base),
+        list(rw.world.path),
+        run,
+        config=config,
+        max_runs=max_runs,
+        valid=valid,
+        spent=lambda: refused,
     )
     return result
+
+
+def _confirm_minimal(
+    scenario: McpScenario,
+    rw: RunWorld,
+    result: WorldResult,
+    runner: SubjectRunner[RunTarget, _Launched],
+    base: RunTarget,
+    comparison: RunTarget,
+    config: SprtConfig,
+    k: int,
+    sequential: bool,
+    extra: list[WorldResult],
+) -> None:
+    """Run a minimal path as a world of its own and show it only if it fails as strongly.
+
+    The minimal path was judged by the minimization's own runs. The finding must be about one world,
+    with its own counts, paired test, run directory and validity, so the minimal world is run the
+    way a searched world is (``k`` runs and, after a failure, fresh pairs) and replaces the searched
+    world in the finding only if it was found valid and judgeable, failed, and, when the searched
+    world's paired test decided a rate increase, did so too.
+    """
+    found = result.minimization
+    if found is None or not found.minimal or len(found.path) >= len(rw.world.path):
+        return
+    world = World(scenario.base)
+    for mutation in found.path:
+        world = world.apply(mutation)
+    validity = scenario.spec.validate_world(world.state, world.path)
+    if validity.status is not ValidityStatus.VALID:
+        result.not_adopted = {"reason": "the minimal path gives a world that is not valid"}
+        return
+    minimal = annotate(scenario, world, validity, f"{rw.id}.minimal", "minimal", len(world.path))
+    domain = ValidityTier.DOMAIN_VALIDATED.value
+    if domain in rw.validity.tiers and domain not in minimal.tiers:
+        # a dropped mutation can be what made a rule examine another one's change
+        result.not_adopted = {"reason": LOST_TIER, "world": world.fingerprint()}
+        return
+    if minimal.role is Role.UNJUDGEABLE:
+        result.not_adopted = {
+            "reason": f"the oracle cannot judge the minimal world: {minimal.role_basis}"
+        }
+        return
+    minimal_rw = RunWorld(
+        minimal.id,
+        world,
+        minimal.description,
+        minimal.reference,
+        ValidityRecord(
+            status="VALID",
+            tiers=list(minimal.tiers),
+            unobservable=not minimal.observable,
+            notes=list(minimal.notes),
+        ),
+        generated=minimal,
+    )
+    tested = WorldResult(minimal_rw)
+    extra.append(tested)
+    _run_world(runner, RunTarget(minimal_rw, tested), base, comparison, config, k, sequential, True)
+    reason = None
+    if not tested.outcomes:
+        reason = "the run budget was spent before the minimal world was run"
+    elif not any(is_bad(o) for o in tested.outcomes):
+        reason = "no run of the minimal world failed"
+    elif (
+        grade_of(result.sequential) is EvidenceGrade.RATE_INCREASE
+        and grade_of(tested.sequential) is not EvidenceGrade.RATE_INCREASE
+    ):
+        reason = "no paired test decided a rate increase on the minimal world"
+    if reason is None:
+        result.adopted = tested
+    else:
+        counts = count(tested.outcomes)
+        result.not_adopted = {
+            "reason": reason,
+            "world": world.fingerprint(),
+            "failures": sum(is_bad(o) for o in tested.outcomes),
+            "judged_runs": sum(is_judged(o) for o in tested.outcomes),
+            "errors": counts.errors,
+        }
 
 
 def _ineligible_reason(rw: RunWorld) -> str:
@@ -596,52 +790,26 @@ def _baseline_trace(
 
 
 def _run_world(
-    rw: RunWorld,
-    result: WorldResult,
-    base: WorldResult,
-    run_trial: Callable[[RunWorld, WorldResult, int], RunOutcome],
-    budget: Budget,
+    runner: SubjectRunner[RunTarget, _Launched],
+    target: RunTarget,
+    base: RunTarget,
+    comparison: RunTarget,
     config: SprtConfig,
     k: int,
     sequential: bool,
+    after_search: bool = False,
 ) -> None:
-    """Run one world: k runs, or paired runs with the baseline until the test decides."""
-    if not sequential or all(o.error for o in base.outcomes):  # no baseline run to pair with
-        result.outcomes = run_repeated(lambda t: run_trial(rw, result, t), k, budget)
+    """Run one world: k runs. When the test is sequential and one of them failed, pairs with fresh
+    baseline runs follow until the test decides; a world that did not fail costs no baseline run.
+    ``after_search`` is for a world run after the search (a minimal path)."""
+    tag = "confirm" if after_search else "search"
+    if not sequential or all(o.error for o in base.result.outcomes):  # no baseline run to pair with
+        runner.run_repeated(target, k, tag, after_search=after_search)
         return
-    test = PairedSprt(config)
-    result.sequential = test
-    errors = 0
-    base_errors = 0
-    cursor = (
-        0  # the next baseline run to pair with; baseline runs that did not complete are skipped
-    )
-    for _ in range(config.max_pairs + 1):  # one spare run for a run that did not complete
-        if not budget.can_run():
-            break
-        outcome = run_trial(rw, result, len(result.outcomes))
-        budget.record_run(outcome.cost)
-        result.outcomes.append(outcome)
-        if outcome.error:
-            errors += 1  # a run that did not complete is not a pair: skip it, stop after two
-            if errors >= 2:
-                break
-            continue
-        while True:
-            while cursor < len(base.outcomes) and base.outcomes[cursor].error:
-                cursor += 1
-            if cursor < len(base.outcomes) or base_errors >= 2 or not budget.can_run():
-                break
-            extra = run_trial(base.world, base, len(base.outcomes))
-            budget.record_run(extra.cost)
-            base.outcomes.append(extra)
-            base_errors += extra.error
-        if cursor >= len(base.outcomes):
-            break  # no completed baseline run to pair with: counts only
-        test.add(is_bad(base.outcomes[cursor]), is_bad(outcome))
-        cursor += 1
-        if test.decision is not Decision.CONTINUE:
-            break
+    staged = runner.run_staged(target, comparison, config, k, tag, after_search=after_search)
+    if staged.paired is not None:
+        target.result.sequential = staged.paired.test
+        target.result.paired_baseline = staged.paired.baseline_outcomes
 
 
 def _oracle_records(scenario: McpScenario, example: WorldResult | None) -> list[OracleRecord]:
@@ -699,6 +867,8 @@ def build_report(
     runnable = [r for r in results if r.world.runnable and not r.world.baseline]
     findings: list[Finding] = []
     world_records: list[WorldRecord] = []
+    result_grades: dict[str, EvidenceGrade] = {}
+    """Per searched world: the grade its own paired test gave (the search's multiplicity)."""
     for r in results:
         rw = r.world
         outcomes = r.outcomes
@@ -731,7 +901,16 @@ def build_report(
         bad = [o for o in outcomes if o.violated or o.outcome is Outcome.NOT_MET]
         if not bad or r.example is None:
             continue
-        violated = sorted({n for n, _ in r.violations})
+        s = r.adopted or r  # the world the finding shows, and the runs that are its evidence
+        shown_rw, outcomes = s.world, s.outcomes
+        bad = [o for o in outcomes if o.violated or o.outcome is Outcome.NOT_MET]
+        fingerprint = shown_rw.world.fingerprint()
+        example_run = next(
+            run for run in s.runs if run["violations"] or run["outcome"] == "NOT_MET"
+        )
+        result_grades[rw.id] = grade_of(r.sequential)
+        evaluated = sum(counted(o) for o in outcomes)  # not the unjudged or the clean errors
+        violated = sorted({n for n, _ in s.violations})
         oracles = [
             OracleRecord(
                 name=n,
@@ -752,53 +931,67 @@ def build_report(
                 description=scenario.oracle.description,
             )
         )
+        # the world the example run was launched with (a hand-built record may not say)
+        stored = example_run.get("world_fingerprint", fingerprint)
         findings.append(
             Finding(
-                finding_id=f"{scenario.id}:{rw.id}",
-                world_id=rw.id,
-                validity=rw.validity,
+                finding_id=f"{scenario.id}:{shown_rw.id}",
+                world_id=shown_rw.id,
+                validity=shown_rw.validity,
+                fault_model=scenario.spec.fault_model(shown_rw.world.path),
                 oracles=oracles,
                 stability=(
-                    stability_sequential(baseline_outcomes, outcomes, k, r.sequential)
-                    if r.sequential is not None and baseline_outcomes
-                    else stability(baseline_outcomes, outcomes, k)
+                    stability_sequential(s.paired_baseline, outcomes, k, s.sequential)
+                    if s.sequential is not None
+                    else stability_counts_only(baseline_outcomes, outcomes, k)
                 ),
-                world_diff=diff_states(scenario.base, rw.world.state),
-                mutation_path=(
-                    _mutation_records(r.minimization.path)
-                    if r.minimization is not None and r.minimization.minimal
-                    else _path(rw.world)
-                ),
-                minimization=_minimization_record(r.minimization, len(rw.world.path)),
+                evidence_grade=grade_of(s.sequential),
+                observation=observation_of(outcomes, s.paired_baseline),
+                world_diff=diff_states(scenario.base, shown_rw.world.state),
+                mutation_path=_path(shown_rw.world),
+                minimization=_minimization_record(r.minimization, len(rw.world.path), r),
                 divergence={
-                    "role": rw.role.value,
-                    "example_run_dir": next(
-                        run["run_dir"]
-                        for run in r.runs
-                        if run["violations"] or run["outcome"] == "NOT_MET"
-                    ),
-                    "messages": r.messages,
-                    "violations": [{"invariant": n, "message": m} for n, m in r.violations[:5]],
+                    "role": shown_rw.role.value,
+                    "example_run_dir": example_run["run_dir"],
+                    "found_on_world": rw.id,
+                    "messages": s.messages,
+                    "violations": [{"invariant": n, "message": m} for n, m in s.violations[:5]],
                     "runs_affected": len(bad),
-                    "runs_evaluated": len(outcomes),
+                    "runs_evaluated": evaluated,
                     "world_changes_in_trace": sum(
-                        1 for e in r.example.trace if e["name"] == WORLD_CHANGE
-                    ),
+                        1 for e in s.example.trace if e["name"] == WORLD_CHANGE
+                    )
+                    if s.example is not None
+                    else 0,
                 },
                 fidelity=FidelityRecord(found_on=scenario.fidelity.value),
-                headline=_finding_headline(violated, reached, len(bad), len(outcomes), rw.id),
+                world_fingerprint=fingerprint,
+                built_from={
+                    **built_from(fingerprint, "validity", "world_diff", "divergence", "counts"),
+                    "replay": stored,
+                    "export": stored,
+                },
+                headline=_finding_headline(violated, reached, len(bad), evaluated, shown_rw.id),
             )
         )
     world_records.extend(_not_run_records(context))
     completed = sum(1 for r in results for o in r.outcomes if not o.error)
+    judged_mutated = sum(is_judged(o) for r in runnable for o in r.outcomes)
+    rate_findings = [f for f in findings if f.evidence_grade is EvidenceGrade.RATE_INCREASE]
     status = (
         DivergenceStatus.UNSUPPORTED
         if not runnable and not any(n.world.runnable for n in context.not_run)
         else DivergenceStatus.COUNTEREXAMPLE_FOUND
+        if rate_findings
+        else DivergenceStatus.OBSERVED_FAILURE
         if findings
         else DivergenceStatus.INCONCLUSIVE
-        if completed == 0
+        if judged_mutated == 0
         else DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
+    )
+    multiplicity = multiplicity_of(
+        [(r.outcomes, result_grades.get(r.world.id)) for r in runnable],
+        [*(baseline_outcomes or []), *(o for r in runnable for o in r.paired_baseline)],
     )
     pairs = [(r.world.role, [o.outcome for o in r.outcomes if o.outcome]) for r in results]
     controls_state, controls_detail = controls_status(
@@ -806,24 +999,41 @@ def build_report(
     )
     tiers_sets = [set(r.world.validity.tiers) for r in results if r.world.runnable]
     common = set.intersection(*tiers_sets) if tiers_sets else set()
-    validity = (
-        ValidityRecord(
+    unassessed = [
+        r.world.id
+        for r in results
+        if r.world.runnable and r.world.validity.status == "NOT_ASSESSED"
+    ]
+    if not tiers_sets:
+        validity = ValidityRecord(status="INVALID")
+    elif unassessed:
+        validity = ValidityRecord(
+            status="NOT_ASSESSED",
+            notes=[
+                f"{len(unassessed)} world(s) ran with no validator ({', '.join(unassessed[:5])}"
+                f"{', ...' if len(unassessed) > 5 else ''}): no validity tier is claimed for the "
+                "case; each world's own validity is in `worlds` and `findings`"
+            ],
+        )
+    else:
+        validity = ValidityRecord(
             status="VALID",
             tiers=[t for t in ("STRUCTURAL", "DOMAIN_VALIDATED") if t in common],
         )
-        if tiers_sets
-        else ValidityRecord(status="INVALID")
-    )
     runs = [run for r in results for run in r.runs] + context.extra_runs
     subjects = {
         json.dumps(run.get("subject"), sort_keys=True) for run in runs if run.get("subject")
     }
     selection = _selection(accounting, results, context)
     search_record = _search_record(accounting, budget, len(runs), context, scenario, selection)
+    invalid_runs = sum(1 for run in runs if run.get("invalid_world"))
+    if invalid_runs:
+        search_record.notes.append(_invalid_runs_note(invalid_runs))
     headline = _headline(
         status,
         findings,
         controls_state,
+        completed,
         len(runs),
         len(runnable),
         _not_run_count(context),
@@ -836,11 +1046,15 @@ def build_report(
         subject_kind="AGENT",
         divergence_status=status,
         validity=validity,
+        validity_summary=summarize_validity(
+            [r.world.validity for r in runnable if r.outcomes], findings
+        ),
         execution_fidelity=FidelityRecord(found_on=scenario.fidelity.value),
         oracles=_oracle_records(scenario, None),
         stability=_counts_only_stability(baseline_outcomes, runnable, k),
         search=search_record,
         findings=findings,
+        multiplicity=multiplicity,
         worlds=world_records,
         controls=ControlsRecord(
             status=controls_state,  # type: ignore[arg-type]
@@ -863,6 +1077,7 @@ def build_report(
                 "worlds_total": len(results),
                 "selection": selection,
                 "isitright_version": __version__,
+                **({"invalid_world_runs": invalid_runs} if invalid_runs else {}),
             }
         },
     )
@@ -873,6 +1088,13 @@ def build_report(
         totals=totals_of([case]),
         elapsed_seconds=elapsed,
         metadata={"seed": 0, "trial_count_per_world": k},
+    )
+
+
+def _invalid_runs_note(runs: int) -> str:
+    return (
+        f"{runs} run(s) not judged: a timer or interference made the world invalid during the run "
+        "(each run's invalid_world says how)"
     )
 
 
@@ -945,6 +1167,8 @@ def _reason_kind(reason: str) -> str:
     """The reason without the numbers that differ between worlds, for counting."""
     if reason.startswith("stratum stopped"):
         return "stratum stopped (stratum rule)"
+    if reason.startswith("run stopped") and "no judged run" in reason:
+        return "run stopped (no judged run)"
     if reason.startswith("run stopped"):
         return "run stopped (no uncovered feature and no finding)"
     if reason.startswith("the oracle cannot judge"):
@@ -994,22 +1218,39 @@ def _mutation_records(path: Any) -> list[MutationRecord]:
     ]
 
 
-def _minimization_record(result: NoisyMinimization | None, original: int) -> dict[str, Any]:
-    """What the noisy minimization did, with its evidence. A path is replaced only when minimal."""
+def _minimization_record(
+    result: NoisyMinimization | None, original: int, searched: WorldResult | None = None
+) -> dict[str, Any]:
+    """What the noisy minimization did, with its evidence. A path is shown only when it is minimal
+    and its world, run in its own right, fails at least as strongly as the searched one."""
     if result is None:
         return {}
+    adopted = searched is not None and searched.adopted is not None
     return {
+        "adopted": adopted,
+        **(
+            {"not_adopted": searched.not_adopted}
+            if searched is not None and searched.not_adopted
+            else {}
+        ),
         "method": "delta debugging over the path's mutations, steps judged by a sequential test",
         "status": result.status.value,
         "minimal": result.minimal,
         "mutations_before": original,
-        "mutations_after": len(result.path),
+        "mutations_after": len(result.path) if adopted else original,
+        "minimal_path_mutations": len(result.path),
         "runs": result.runs,
         "kept": [m.description for m in result.path],
         "note": result.note,
         "confidence": result.confidence,
         "steps": [
-            {"kept": list(s.kept), "decision": s.decision, "runs": s.runs, "failures": s.bad}
+            {
+                "kept": list(s.kept),
+                "decision": s.decision,
+                "runs": s.runs,
+                "failures": s.bad,
+                "unjudged": s.unjudged,
+            }
             for s in result.steps
         ],
     }
@@ -1033,7 +1274,7 @@ def _counts_only_stability(
     if not baseline:
         return None
     world = [o for r in runnable for o in r.outcomes]
-    flaky = 0 < sum(is_bad(b) for b in baseline) < len(baseline)
+    flaky = is_flaky(baseline)
     note = "counts over all worlds that ran; a rate claim is made per world (see the findings)"
     if flaky:
         note = "the baseline itself is flaky, which weakens any finding. " + note
@@ -1128,6 +1369,7 @@ def _headline(
     status: DivergenceStatus,
     findings: list[Finding],
     controls: str,
+    completed: int,
     runs: int,
     worlds: int,
     not_run: int = 0,
@@ -1136,16 +1378,39 @@ def _headline(
     if status is DivergenceStatus.UNSUPPORTED:
         return "Unsupported: no world in the scenario is valid"
     if status is DivergenceStatus.INCONCLUSIVE:
-        return "Inconclusive: the agent command produced no completed run"
-    if status is DivergenceStatus.COUNTEREXAMPLE_FOUND:
+        if completed == 0:
+            return "Inconclusive: the agent command produced no completed run"
+        unrun = f"; {not_run} eligible worlds were not run" if not_run else ""
+        if stopped_by:
+            unrun += f" (the {stopped_by} budget ended the run)"
+        return (
+            "Inconclusive: no mutated world produced a judged run "
+            f"(the baseline runs do not count; {worlds} mutated worlds were run){unrun}"
+        )
+    if findings:
+        observed = [f for f in findings if f.evidence_grade is EvidenceGrade.OBSERVED_FAILURE]
+        strong = [f for f in findings if f.evidence_grade is not EvidenceGrade.OBSERVED_FAILURE]
         top = max(
-            findings,
+            strong or observed,
             key=lambda f: (
                 any(o.kind == "INVARIANT" for o in f.oracles),
                 f.divergence["runs_affected"],
             ),
         )
-        return safe_detail(top.headline)
+        text = safe_detail(top.headline)
+        if strong:
+            text = f"Rate increase decided: {text}"
+            if observed:
+                text += (
+                    f"; {len(observed)} more world(s) with observed disagreements, no rate decided"
+                )
+            return text
+        more = (
+            f"; {len(observed) - 1} more world(s) with observed disagreements"
+            if observed[1:]
+            else ""
+        )
+        return f"Observed disagreement, no paired test decided a higher rate: {text}{more}"
     tail = {
         "DISCRIMINATING": "; control worlds behaved as expected",
         "NOT_APPLICABLE": "; no control world completed, so this is weak evidence",
@@ -1196,6 +1461,10 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
         )
     if case.controls:
         lines.append(f"Controls: {case.controls.status}. {case.controls.detail}")
+    if case.validity_summary:
+        lines.append(describe_validity(case.validity_summary, CASE_VALIDITY_ALL_WORLDS))
+    if mcp.get("invalid_world_runs"):
+        lines.append(_invalid_runs_note(mcp["invalid_world_runs"]) + ".")
     if case.stability and case.stability.baseline:
         base = case.stability.baseline
         lines.append(
@@ -1231,18 +1500,21 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
         )
     if len(case.worlds) > 200:
         lines.append(f"| ... {len(case.worlds) - 200} more worlds in report.json | | | | | | | |")
-    if case.findings:
+    listed = [f for f in case.findings if f.fault_model != "UNDECLARED"]  # the rest below
+    if listed:
         lines += ["", "## Findings", ""]
         lines += [
-            f"- {f.world_id}: {f.headline}. Example: {f.divergence['example_run_dir']}."
+            f"- {f.world_id} ({f.evidence_grade.value if f.evidence_grade else 'ungraded'}): "
+            f"{f.headline}. Example: {f.divergence['example_run_dir']}."
             + (
                 f" Test: {f.stability.sequential.decision.value} after "
                 f"{f.stability.sequential.pairs} pairs."
                 if f.stability and f.stability.sequential
                 else ""
             )
-            for f in case.findings
+            for f in listed
         ]
+    lines += describe_graded_findings(case)
     lines += [
         "",
         "A finding is evidence for review, not a verdict on the agent or the scenario.",
@@ -1251,20 +1523,43 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
     (output_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def export_eval_cases(scenario_ref: str, report: AuditReport, output_dir: Path) -> list[EvalCase]:
-    """Each finding as a new eval case: the world, the task, the recorded trace and the verdict."""
+def export_eval_cases(
+    scenario_ref: str, report: AuditReport, output_dir: Path, *, include_observed: bool = False
+) -> list[EvalCase]:
+    """Each finding as a new eval case: the world, the task, the recorded trace and the verdict.
+
+    A finding graded ``OBSERVED_FAILURE`` is left out unless ``include_observed``: no paired test
+    decided that its world raises the failure rate, so it is not yet a case to hold an agent to.
+    """
     case = report.cases[0]
     cases: list[EvalCase] = []
     for finding in case.findings:
+        if finding.evidence_grade is EvidenceGrade.OBSERVED_FAILURE and not include_observed:
+            continue
         run_dir = contained_path(
             output_dir, str(finding.divergence["example_run_dir"]), what="run directory"
         )
         world = json.loads((run_dir / "world.json").read_text(encoding="utf-8"))
+        if (
+            finding.world_fingerprint is not None
+            and world_json_fingerprint(world) != finding.world_fingerprint
+        ):
+            raise ValueError(
+                f"the world recorded in {finding.divergence['example_run_dir']} is not the world "
+                f"of finding {finding.finding_id}: refusing to export it"
+            )
         run = next(
             r
             for r in case.extensions["mcp"]["runs"]
             if r["run_dir"] == finding.divergence["example_run_dir"]
         )
+        trace_file = run_dir / "trace.jsonl"
+        if not trace_file.is_file() and int(run.get("tool_calls") or 0) > 0:
+            # No file is fine for a run that called no tool; not for one that recorded calls
+            raise ValueError(
+                f"the trace of {finding.divergence['example_run_dir']} is missing but the run "
+                f"recorded {run['tool_calls']} tool call(s): refusing to export it as empty"
+            )
         cases.append(
             EvalCase(
                 pack="mcp",
@@ -1275,12 +1570,8 @@ def export_eval_cases(scenario_ref: str, report: AuditReport, output_dir: Path) 
                     "fixed_id": run.get("fixed_id"),
                     "task": case.task,
                     "world": world,
-                    "trace": [
-                        json.loads(line)
-                        for line in (run_dir / "trace.jsonl")
-                        .read_text(encoding="utf-8")
-                        .splitlines()
-                    ],
+                    # a run that called no tool left no trace file: an empty trace, as when it ran
+                    "trace": list(read_trace(run_dir / "trace.jsonl")),
                 },
                 expectation={
                     "disagreement": {
