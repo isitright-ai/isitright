@@ -66,6 +66,11 @@ report = check_suite(cases=suite, database="shop.sqlite", config=CheckConfig(max
 | `float_relative_tolerance`, `float_absolute_tolerance` | `1e-9`, `1e-12` |
 | `column_vectors` | `False`. With unordered comparison, compare each column as its own sorted vector |
 | `null_as_zero` | `False`. Count NULL as 0 before comparing |
+| `nan_as_zero` | `False`. Count a numeric NaN as 0 before comparing |
+| `booleans_as_numbers` | `False`. Count true as 1 and false as 0 before comparing |
+| `vector_tolerance` | `"absolute"`. `"isclose"` applies the relative tolerance to column vectors too |
+| `vector_sort` | `"numeric"`. `"text"` sorts unordered column vectors by the text of each value |
+| `empty_results_ignore_columns` | `False`. Two results without rows match whatever their columns |
 | `reference_columns` | `None`. Compare only these reference columns (0-based) |
 | `wall_time_seconds` | `None`. Stop the search after this long; the report says the time cap stopped it |
 | `nested_scope` | `"path"` (new in 0.9). `"column"` generates and mutates every field of a nested column a query reads, as in 0.7: see [BigQuery and Presto/Trino](../sql/warehouses.md#nested-types) |

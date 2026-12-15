@@ -48,7 +48,30 @@ def _constraint_error(error: Exception, engine: Literal["postgres", "duckdb"]) -
     }
 
 
-def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> QueryResult:
+_NON_FINITE_REFUSED = (
+    "non-finite numeric result is unsupported: an operation of this query returned it where the "
+    "emulated database may raise an error"
+)
+
+
+def _holds_non_finite(value: Any) -> bool:
+    """Whether a NaN or an infinity is anywhere in a nested value, keys of a mapping included."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, Decimal):
+        return not value.is_finite()
+    if isinstance(value, dict):
+        return any(_holds_non_finite(k) or _holds_non_finite(v) for k, v in value.items())
+    if isinstance(value, list | tuple):
+        return any(_holds_non_finite(item) for item in value)
+    return False
+
+
+def _result(
+    cursor: Any, limit: int, *, dialect: Dialect | None = None, refuse_non_finite: bool = False
+) -> QueryResult:
+    """The rows as canonical values. ``refuse_non_finite``: a NaN or infinity here may stand for
+    an error of the database being emulated, so it is not a result."""
     rows = cursor.fetchmany(limit + 1)
     if len(rows) > limit:
         raise RuntimeError(f"query exceeded {limit} result rows")
@@ -56,14 +79,16 @@ def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> Query
 
     def canonical(value: Any, array_typed: bool = False) -> CanonicalValue:
         if isinstance(value, list | dict):
+            if refuse_non_finite and _holds_non_finite(value):
+                raise RuntimeError(_NON_FINITE_REFUSED)
             return nested_value(value, dialect)
         if value is None and array_typed and dialect is not None and not dialect.null_arrays:
             return empty_array(dialect)
         if isinstance(value, bool):
             return CanonicalValue(kind=CanonicalValueKind.BOOLEAN, value=value)
         if isinstance(value, Decimal):
-            if not value.is_finite():
-                raise RuntimeError("non-finite numeric result is unsupported")
+            if refuse_non_finite and not value.is_finite():
+                raise RuntimeError(_NON_FINITE_REFUSED)
             return CanonicalValue(kind=CanonicalValueKind.DECIMAL, value=str(value))
         if isinstance(value, datetime):
             return CanonicalValue(kind=CanonicalValueKind.DATETIME, value=value.isoformat())
@@ -75,8 +100,8 @@ def _result(cursor: Any, limit: int, *, dialect: Dialect | None = None) -> Query
             return CanonicalValue(
                 kind=CanonicalValueKind.ENGINE_SPECIFIC, value=str(value), engine_type="UUID"
             )
-        if isinstance(value, float) and not math.isfinite(value):
-            raise RuntimeError("non-finite numeric result is unsupported")
+        if refuse_non_finite and isinstance(value, float) and not math.isfinite(value):
+            raise RuntimeError(_NON_FINITE_REFUSED)
         if value is not None and not isinstance(value, (bool, int, float, str)):
             raise RuntimeError(f"unsupported result type: {type(value).__name__}")
         return canonicalize_sqlite_value(value)
@@ -123,7 +148,7 @@ def _execute_postgres(
     schema: Schema,
     state: DatabaseState,
     reference: str,
-    candidate: str,
+    candidate: str | None,
     timeout_seconds: float,
     max_rows: int,
 ) -> tuple[QueryResult, QueryResult, str]:
@@ -151,7 +176,11 @@ def _execute_postgres(
                     (str(max(1, int(timeout_seconds * 1000))),),
                 )
                 left = _result(connection.execute(reference), max_rows)
-                right = _result(connection.execute(candidate), max_rows)
+                right = (
+                    QueryResult()
+                    if candidate is None  # one query only
+                    else _result(connection.execute(candidate), max_rows)
+                )
         except psycopg.Error as error:  # the transaction is rolled back by now
             if is_postgres_statement_timeout(error):  # skip the world, as SQLite does
                 raise QueryTimeoutError(

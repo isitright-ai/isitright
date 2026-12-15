@@ -182,14 +182,14 @@ def test_rows_that_differ_outside_their_float_cells_never_match_each_other() -> 
     ).matches
 
 
-def test_decimals_that_are_numerically_equal_still_match_and_nan_never_does() -> None:
+def test_decimals_that_are_numerically_equal_still_match_and_so_does_nan() -> None:
     policy = ComparisonPolicy(ordering=OrderingPolicy.UNORDERED)
     one = _value(CanonicalValueKind.DECIMAL, "1.0")
     one_more_digit = _value(CanonicalValueKind.DECIMAL, "1.00")
     assert compare_results(_result([[one]]), _result([[one_more_digit]]), policy=policy).matches
     nan = float("nan")
     rows = [[_value(CanonicalValueKind.FLOAT, nan)]]
-    assert not compare_results(_result(rows), _result(list(rows)), policy=policy).matches
+    assert compare_results(_result(rows), _result(list(rows)), policy=policy).matches
 
 
 def test_a_result_with_other_values_never_matches_even_with_the_same_number_of_rows() -> None:
@@ -202,8 +202,10 @@ def test_a_result_with_other_values_never_matches_even_with_the_same_number_of_r
 
 
 @pytest.mark.parametrize("text", ["NaN", "Infinity", "-Infinity"])
-def test_a_non_finite_decimal_never_equals_anything_not_even_itself(text: str) -> None:
+def test_a_non_finite_decimal_equals_the_same_one_only(text: str) -> None:
     policy = ComparisonPolicy(ordering=OrderingPolicy.UNORDERED)
     cell = _value(CanonicalValueKind.DECIMAL, text)
     other = _value(CanonicalValueKind.DECIMAL, text)
-    assert not compare_results(_result([[cell]]), _result([[other]]), policy=policy).matches
+    assert compare_results(_result([[cell]]), _result([[other]]), policy=policy).matches
+    one = _value(CanonicalValueKind.DECIMAL, "1")
+    assert not compare_results(_result([[cell]]), _result([[one]]), policy=policy).matches

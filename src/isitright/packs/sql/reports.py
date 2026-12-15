@@ -19,6 +19,7 @@ from isitright.core.evidence import (
 from isitright.core.paths import replay_placeholder
 from isitright.core.replay import write_artifact
 from isitright.packs.sql.models import (
+    SERIALIZED,
     CanonicalValue,
     ColumnComparisonPolicy,
     ComparisonPolicy,
@@ -176,8 +177,8 @@ def render_case(case: CaseReport) -> str:
         policy = ComparisonPolicy.model_validate(
             {k: v for k, v in case.comparison_policy.items() if k in ComparisonPolicy.model_fields}
         )
-        reference = QueryResult.model_validate(divergence["reference_result"])
-        candidate = QueryResult.model_validate(divergence["candidate_result"])
+        reference = QueryResult.model_validate(divergence["reference_result"], context=SERIALIZED)
+        candidate = QueryResult.model_validate(divergence["candidate_result"], context=SERIALIZED)
         world_word = (
             "minimized"
             if finding.minimization.get("shown", "minimized") == "minimized"

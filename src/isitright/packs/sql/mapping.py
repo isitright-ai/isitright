@@ -170,8 +170,16 @@ def encode(value: SqlValue) -> Any:
     return value
 
 
+def _may_hold_bytes(column: ColumnSchema) -> bool:
+    """Whether a ``{"$bytes": ...}`` mapping in this column stands for bytes. In a nested or JSON
+    column it is the column's own data."""
+    if column.type_tree is not None and column.type_tree.kind != "BYTES":
+        return False
+    return column.declared_type.upper() not in ("JSON", "JSONB")
+
+
 def decode(value: Any, column: ColumnSchema) -> SqlValue:
-    if isinstance(value, dict) and "$bytes" in value:
+    if isinstance(value, dict) and set(value) == {"$bytes"} and _may_hold_bytes(column):
         return base64.b64decode(value["$bytes"])
     if column.declared_type.upper() == "DECIMAL" and isinstance(value, str | int | float):
         return Decimal(str(value))

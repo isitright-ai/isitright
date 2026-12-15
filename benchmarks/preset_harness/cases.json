@@ -1,0 +1,838 @@
+{
+  "_about": "Cases for benchmarks/preset_harness/run_harness.py. source_reading is the answer the evaluator source gives, read by hand (a prediction, not a result).",
+  "nan_marker": "__nan__",
+  "evaluators": {
+    "bird": {
+      "repository": "AlibabaResearch/DAMO-ConvAI",
+      "commit": "faf754671f5b850e1b4d1ff870db37a6a2480df6",
+      "file": "bird/llm/src/evaluation.py",
+      "function": "execute_sql"
+    },
+    "spider2": {
+      "repository": "xlang-ai/Spider2",
+      "commit": "cafb867313aab4e674652054198f383cf4018943",
+      "file": "spider2-lite/evaluation_suite/evaluate.py",
+      "function": "compare_pandas_table"
+    }
+  },
+  "cases": [
+    {
+      "id": "bird-int-float",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1
+        ]
+      ],
+      "candidate": [
+        [
+          1.0
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "bird-duplicates-collapse",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          2
+        ]
+      ],
+      "candidate": [
+        [
+          1
+        ],
+        [
+          2
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "bird-order-ignored",
+      "preset": "bird",
+      "columns": [
+        "x",
+        "y"
+      ],
+      "reference": [
+        [
+          1,
+          "a"
+        ],
+        [
+          2,
+          "b"
+        ]
+      ],
+      "candidate": [
+        [
+          2,
+          "b"
+        ],
+        [
+          1,
+          "a"
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "bird-null-is-not-zero",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          null
+        ]
+      ],
+      "candidate": [
+        [
+          0
+        ]
+      ],
+      "source_reading": false,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "bird-no-tolerance",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1.0
+        ]
+      ],
+      "candidate": [
+        [
+          1.0000001
+        ]
+      ],
+      "source_reading": false,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "bird-large-integers",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          9007199254740992
+        ]
+      ],
+      "candidate": [
+        [
+          9007199254740993
+        ]
+      ],
+      "source_reading": false,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "bird-numeric-text",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "1"
+        ]
+      ],
+      "candidate": [
+        [
+          1
+        ]
+      ],
+      "source_reading": false,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "bird-both-empty",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [],
+      "candidate": [],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "bird-extra-column",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1
+        ]
+      ],
+      "candidate": [
+        [
+          1,
+          2
+        ]
+      ],
+      "source_reading": false,
+      "origin": "tests/preset_conformance_cases.json",
+      "candidate_columns": [
+        "x",
+        "y"
+      ]
+    },
+    {
+      "id": "bird-boolean-is-an-integer",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          true
+        ]
+      ],
+      "candidate": [
+        [
+          1
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "spider2-abs-tolerance-inside",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1.0
+        ]
+      ],
+      "candidate": [
+        [
+          1.005
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "spider2-abs-tolerance-outside",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1.0
+        ]
+      ],
+      "candidate": [
+        [
+          1.02
+        ]
+      ],
+      "source_reading": false,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "spider2-relative-tolerance-large-values",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1000000000000.0
+        ]
+      ],
+      "candidate": [
+        [
+          1000000000500.0
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "spider2-large-integers",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          9007199254740992
+        ]
+      ],
+      "candidate": [
+        [
+          9007199254740993
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "spider2-numeric-text",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "2012"
+        ]
+      ],
+      "candidate": [
+        [
+          2012
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "spider2-null-is-zero",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          null
+        ]
+      ],
+      "candidate": [
+        [
+          0
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "spider2-duplicates-count",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1
+        ],
+        [
+          1
+        ],
+        [
+          2
+        ]
+      ],
+      "candidate": [
+        [
+          1
+        ],
+        [
+          2
+        ]
+      ],
+      "source_reading": false,
+      "origin": "tests/preset_conformance_cases.json"
+    },
+    {
+      "id": "spider2-extra-candidate-column",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1
+        ],
+        [
+          2
+        ]
+      ],
+      "candidate": [
+        [
+          "k",
+          1
+        ],
+        [
+          "m",
+          2
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json",
+      "candidate_columns": [
+        "y",
+        "x"
+      ]
+    },
+    {
+      "id": "spider2-column-names-ignored",
+      "preset": "spider2",
+      "columns": [
+        "total"
+      ],
+      "reference": [
+        [
+          1
+        ],
+        [
+          2
+        ]
+      ],
+      "candidate": [
+        [
+          2
+        ],
+        [
+          1
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json",
+      "candidate_columns": [
+        "t"
+      ]
+    },
+    {
+      "id": "spider2-per-task-condition-cols",
+      "preset": "spider2",
+      "columns": [
+        "a",
+        "b"
+      ],
+      "reference": [
+        [
+          1,
+          7
+        ],
+        [
+          2,
+          8
+        ]
+      ],
+      "candidate": [
+        [
+          1,
+          0
+        ],
+        [
+          2,
+          0
+        ]
+      ],
+      "source_reading": true,
+      "origin": "tests/preset_conformance_cases.json",
+      "evaluator_options": {
+        "condition_cols": [
+          0
+        ],
+        "ignore_order": true
+      },
+      "isitright_options": {
+        "reference_columns": [
+          0
+        ]
+      },
+      "reading_note": "condition_cols [0]: only the first gold column is compared"
+    },
+    {
+      "id": "spider2-lexicographic-sort-boundary",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          5
+        ],
+        [
+          9.999
+        ]
+      ],
+      "candidate": [
+        [
+          5
+        ],
+        [
+          10.001
+        ]
+      ],
+      "source_reading": false,
+      "reading_note": "ignore_order sorts each vector by (is None, str(x), ...): '10.001' sorts before '5' and '5' before '9.999', so the vectors pair 5 with 10.001. A numeric sort would pair 9.999 with 10.001 (0.002 apart) and match.",
+      "origin": "review round 2"
+    },
+    {
+      "id": "spider2-lexicographic-sort-agrees",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          2
+        ],
+        [
+          10
+        ]
+      ],
+      "candidate": [
+        [
+          10
+        ],
+        [
+          2
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "the same values in another order: any consistent sort pairs them",
+      "origin": "review round 2"
+    },
+    {
+      "id": "spider2-empty-two-columns-against-one",
+      "preset": "spider2",
+      "columns": [
+        "a",
+        "b"
+      ],
+      "reference": [],
+      "candidate": [],
+      "source_reading": true,
+      "reading_note": "no rows: each gold vector is empty and matches the one empty prediction vector",
+      "origin": "review round 2",
+      "candidate_columns": [
+        "x"
+      ]
+    },
+    {
+      "id": "spider2-empty-one-column-against-two",
+      "preset": "spider2",
+      "columns": [
+        "a"
+      ],
+      "reference": [],
+      "candidate": [],
+      "source_reading": true,
+      "reading_note": "no rows: the gold vector is empty and matches an empty prediction vector",
+      "origin": "review round 2",
+      "candidate_columns": [
+        "x",
+        "y"
+      ]
+    },
+    {
+      "id": "spider2-nan-is-zero",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "__nan__"
+        ]
+      ],
+      "candidate": [
+        [
+          0
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "a NaN is written as an empty CSV field, read back as NaN, and normalize() returns 0",
+      "origin": "review round 2"
+    },
+    {
+      "id": "spider2-text-NA-is-missing",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "NA"
+        ]
+      ],
+      "candidate": [
+        [
+          0
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "pandas reads the text NA as a missing value, which normalize() turns into 0",
+      "origin": "review round 2"
+    },
+    {
+      "id": "spider2-text-true-is-one",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "true"
+        ]
+      ],
+      "candidate": [
+        [
+          1
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "pandas reads true as a boolean; a bool is an int for isinstance, and True is 1.0",
+      "origin": "review round 2"
+    },
+    {
+      "id": "spider2-leading-zeros",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "007"
+        ]
+      ],
+      "candidate": [
+        [
+          7
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "pandas reads 007 as the integer 7",
+      "origin": "review round 2"
+    },
+    {
+      "id": "spider2-mixed-numeric-column",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1
+        ],
+        [
+          2.5
+        ]
+      ],
+      "candidate": [
+        [
+          1.004
+        ],
+        [
+          2.5
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "an integer and a float in one column, within 0.01",
+      "origin": "review round 2"
+    },
+    {
+      "id": "spider2-boolean-against-integer",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          true
+        ]
+      ],
+      "candidate": [
+        [
+          1
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "True is written as the text True, read back as a boolean, and compares as 1.0",
+      "origin": "review round 2"
+    },
+    {
+      "id": "spider2-ignore-order-false",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1
+        ],
+        [
+          2
+        ]
+      ],
+      "candidate": [
+        [
+          2
+        ],
+        [
+          1
+        ]
+      ],
+      "source_reading": false,
+      "reading_note": "with ignore_order false the vectors are compared in order",
+      "origin": "review round 2",
+      "evaluator_options": {
+        "ignore_order": false,
+        "condition_cols": null
+      },
+      "isitright_options": {
+        "ordering_policy": "ordered"
+      }
+    },
+    {
+      "id": "spider2-case-matters",
+      "preset": "spider2",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "a"
+        ]
+      ],
+      "candidate": [
+        [
+          "A"
+        ]
+      ],
+      "source_reading": false,
+      "reading_note": "text compares with !=",
+      "origin": "review round 2"
+    },
+    {
+      "id": "bird-empty-different-width",
+      "preset": "bird",
+      "columns": [
+        "a",
+        "b"
+      ],
+      "reference": [],
+      "candidate": [],
+      "source_reading": true,
+      "reading_note": "two empty result sets are equal whatever their width",
+      "origin": "review round 2",
+      "candidate_columns": [
+        "x"
+      ]
+    },
+    {
+      "id": "bird-nan-is-null",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "__nan__"
+        ]
+      ],
+      "candidate": [
+        [
+          null
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "sqlite3 stores a Python NaN as NULL, so both rows are (None,)",
+      "origin": "review round 2"
+    },
+    {
+      "id": "bird-mixed-numeric",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          1
+        ],
+        [
+          2.5
+        ]
+      ],
+      "candidate": [
+        [
+          1.0
+        ],
+        [
+          2.5
+        ]
+      ],
+      "source_reading": true,
+      "reading_note": "1 == 1.0 in a set",
+      "origin": "review round 2"
+    },
+    {
+      "id": "bird-column-order",
+      "preset": "bird",
+      "columns": [
+        "a",
+        "b"
+      ],
+      "reference": [
+        [
+          1,
+          "a"
+        ]
+      ],
+      "candidate": [
+        [
+          "a",
+          1
+        ]
+      ],
+      "source_reading": false,
+      "reading_note": "the tuples (1, a) and (a, 1) are different set members",
+      "origin": "review round 2"
+    },
+    {
+      "id": "bird-text-case",
+      "preset": "bird",
+      "columns": [
+        "x"
+      ],
+      "reference": [
+        [
+          "a"
+        ]
+      ],
+      "candidate": [
+        [
+          "A"
+        ]
+      ],
+      "source_reading": false,
+      "reading_note": "strings compare exactly",
+      "origin": "review round 2"
+    }
+  ]
+}

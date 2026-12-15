@@ -24,6 +24,7 @@ Compare one query pair on perturbed worlds of a database or schema.
 | `--reference-columns 0,2` | all | Compare only these reference columns (0-based) |
 | `--column-vectors` | off | Compare columns as independent sorted vectors when unordered |
 | `--null-as-zero` | off | Count NULL as 0 when comparing |
+| `--nan-as-zero` | off | Count a numeric NaN as 0 when comparing; text is never read as NaN |
 | `--wall-time SECONDS` | none | Stop the search after this long; the report says it was stopped by the time cap |
 | `--nested-scope path\|column` | `path` | Nested columns (BigQuery, Presto, Trino): generate and mutate only the paths the queries read, or every field of a column they read (the 0.7 behavior). New in 0.9 |
 | `--confirm bigquery\|trino\|connection` | none | Re-run findings on a native host with the state inlined |

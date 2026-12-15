@@ -1,0 +1,7 @@
+{
+  "_about": "SHA-256 of the extracted evaluator files as reviewed. run_harness.py refuses to import them when a hash differs.",
+  "extracted": {
+    "bird_compare.py": "1daf6fdd0ed2564313fca8d54a79ee905807afd74bcdabf258e0adbaa5ed5459",
+    "spider2_compare.py": "d4ed9c4047bb4a3114872e1a92bdf409a0f3ab6820141b0d06d849c7daec271d"
+  }
+}

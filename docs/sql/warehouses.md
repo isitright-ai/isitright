@@ -200,10 +200,14 @@ labeled `EMULATED` and `verified: false` with its native result (`agree`), so a 
 reproducer for a world the native engine did not confirm. If neither differs, the divergence is an
 emulation artifact and no finding is reported.
 
-`verified_on` means that your engine found a disagreement on the world shown. It does not
-necessarily confirm the particular category of disagreement (an error, a different row count, or
-different values) that DuckDB showed and the headline describes. Compare the native results in the
-finding with the emulated ones before relying on how the queries differ.
+`verified_on` means that your engine showed the same **category** of disagreement on the world
+shown as DuckDB did: the candidate errors, the row counts differ, or the rows have the same count
+and different values (`fidelity.verification.found_category` and `native_category` say which). If
+your engine disagrees on that world in another way, the verification is `DIFFERENT_CATEGORY` and
+`verified_on` stays empty: the disagreement that was found is not confirmed, and both observations
+are kept (the emulated outputs and the headline are what DuckDB showed; `divergence.native_results`
+holds what your engine returned). Read both before relying on how the queries differ. The category
+is coarse: two disagreements of one category can still have different causes.
 
 The text sent has every table replaced by inline rows, typed so that an empty table and an empty
 array are well typed:
@@ -378,8 +382,31 @@ and the difference say so). Example: the reference uses `SAFE_CAST(s AS INT64)` 
 
 Spider 2.0's evaluator needs options the strict default does not have, all recorded in the report:
 `--column-policy contained` (each reference column equals some candidate column, at any position),
-`--reference-columns 0,2` (only those reference columns), `--column-vectors`, `--null-as-zero`, and
+`--reference-columns 0,2` (only those reference columns), `--column-vectors`, `--null-as-zero`, `--nan-as-zero`, and
 `--float-atol 0.01`. With unordered comparison, columns are compared as independent sorted vectors.
+
+Two benchmark-inspired presets adopt an evaluator's notion of equivalence. That notion can itself be wrong (a relative tolerance accepts large absolute errors; a text sort pairs unlike values), so without a preset every benchmark rule is off and isitright compares as described above. Each rule is a field of `CheckConfig` and of the report's `comparison_policy`, so replay and exported eval cases apply what was recorded.
+
+| Preset | Sets | Derived from |
+| --- | --- | --- |
+| `bird` | unordered rows compared as a **set** (duplicates collapse), positional columns, `numeric_policy: by_value`, exact floats, NULL equals NULL and not 0, `empty_results_ignore_columns` | `calculate_ex` in `bird-bench/mini_dev` (commit `1c49a375`, `evaluation/evaluation_ex.py`) and `execute_sql` in `AlibabaResearch/DAMO-ConvAI` (commit `faf75467`, `bird/llm/src/evaluation.py`): `set(predicted_res) == set(ground_truth_res)` on the rows `fetchall()` returns |
+| `spider2` | `column_policy: contained`, unordered, `column_vectors`, `null_as_zero`, `nan_as_zero`, `booleans_as_numbers`, `vector_sort: text`, `vector_tolerance: isclose` with `float_relative_tolerance: 1e-9` and `float_absolute_tolerance: 0.01`, `numeric_policy: by_value` | `compare_pandas_table` in `xlang-ai/Spider2` (commit `cafb8673`, `spider2-lite/evaluation_suite/evaluate.py`; the snow suite has the same function) |
+
+What each preset rule changes, and what a regular comparison does instead:
+
+| Rule | Under the preset | Regular isitright |
+| --- | --- | --- |
+| `vector_tolerance: isclose` (`spider2`) | numbers in column vectors use `math.isclose` with both tolerances, so 1000000000000 and 1000000000500 match | column vectors apply the absolute tolerance only |
+| `vector_sort: text` (`spider2`) | an unordered column is sorted by the text of each value, so `[5, 10.001]` is compared as `[10.001, 5]` and differs from `[5, 9.999]` | columns are sorted by value |
+| `nan_as_zero` (`spider2`) | a numeric NaN is 0; text is never read as NaN | NaN is not 0 |
+| `booleans_as_numbers` (`spider2`) | true is 1 and false is 0 | a boolean is not a number |
+| `empty_results_ignore_columns` (`bird`) | two results without rows match whatever their columns | the columns must agree |
+
+**Evidence.** Three things are kept apart. The *reading* is what each evaluator's source appears to do, written by hand before any run. The *observation* is what the pinned evaluator functions returned when they were run once, on 2026-12-13, on the 37 synthetic cases of `benchmarks/preset_harness/cases.json` (`benchmarks/preset_harness/results/`); it agreed with the reading on all 37. The presets of that time differed from the evaluators on seven cases, and five of the rules above were added or changed to follow them. The changed presets were then run against the same evaluator functions, once, on 2026-12-13 (commit `3864fca`, `benchmarks/preset_harness/results-3864fca49b78/`): the evaluators answered as before, and the presets agreed with them on 35 of the 37 cases, all but the two below. `tests/preset_conformance_cases.json` records the observed answers and what each preset answers.
+
+**Intentional differences.** `compare_pandas_table` reads results back from CSV, so pandas' type inference is part of what the Spider evaluator scores. The text `NA` becomes a missing value (and then 0), and the text `true` becomes a boolean (and then equals 1). isitright keeps both as text: `NA` can be a real value, for example a region code. The other effects of that round trip are approximated (text that reads as a number is compared as a number; the text sort reads a column as floats when it holds a float, a decimal or a NULL), not reproduced in full. pandas infers a column's type from the whole CSV column and converts types again across columns when the evaluator transposes the table, and isitright does neither in full. So these two are the known differences among the 37 cases, not necessarily the only ones: on other data the `spider2` preset and the evaluator can answer differently.
+
+The presets are benchmark-inspired: 37 synthetic cases do not establish conformance, and neither preset was checked against the benchmark's own score on real tasks. Where isitright cannot express a rule, the preset leaves it out: Spider's per-task `condition_cols` is `--reference-columns`, and its `ignore_order` flag is fixed to "ignore" in the preset (every gold entry shipped with the benchmark sets it). The BIRD evaluator's rule was read in two copies of the code that agree; a third version (a different dialect's connector in `mini_dev`) was not read, and only the `DAMO-ConvAI` function was run.
 
 ## Demos
 

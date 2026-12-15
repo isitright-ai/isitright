@@ -82,9 +82,16 @@ class ValidityRecord(Closed):
 class VerificationRecord(Closed):
     """What happened when an emulated finding was re-executed on the native engine."""
 
-    status: Literal["VERIFIED", "EMULATION_ARTIFACT", "NOT_VERIFIED"]
+    status: Literal["VERIFIED", "DIFFERENT_CATEGORY", "EMULATION_ARTIFACT", "NOT_VERIFIED"]
+    """``VERIFIED``: the native engine shows the same kind of disagreement as the one found.
+    ``DIFFERENT_CATEGORY``: it disagrees on the same world but in another way; the disagreement
+    found is not confirmed, and both observations are kept."""
     engine: str | None = None
     note: str = ""
+    found_category: str | None = None
+    """The kind of the disagreement found: ``error``, ``row_count`` or ``row_values``."""
+    native_category: str | None = None
+    """The kind of the disagreement the native engine showed on that world, when it showed one."""
 
 
 class FidelityRecord(Closed):
