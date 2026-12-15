@@ -20,7 +20,6 @@ from isitright import SuiteCase, check_suite
 from isitright.core.evidence import AuditReport
 from isitright.core.record import (
     NOT_RECORDED,
-    PUBLIC_FILES,
     RECORD_JSON,
     RECORD_MARKDOWN,
     RECORD_SALT,
@@ -387,9 +386,9 @@ def test_publish_copies_the_two_public_files_and_never_the_salt(
     destination = tmp_path / ".isitright"
     result = _cli("record", "publish", str(written), str(destination))
     assert result.returncode == 0, result.stderr
-    assert sorted(p.name for p in destination.iterdir()) == sorted(PUBLIC_FILES)
+    assert sorted(p.name for p in destination.iterdir()) == ["audit-record.json", "audit-record.md"]
     assert "Keep audit-record.salt" in result.stdout
-    for name in PUBLIC_FILES:
+    for name in ("audit-record.json", "audit-record.md"):
         assert (destination / name).read_bytes() == (written / name).read_bytes()
 
 
