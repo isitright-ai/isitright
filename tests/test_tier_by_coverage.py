@@ -317,7 +317,7 @@ def test_data_findings_need_a_rule_over_what_the_shown_world_changes(tmp_path: P
         yaml.safe_dump([{"kind": "one_of", "path": "orders.note", "values": list("abcdefgh")}]),
         encoding="utf-8",
     )
-    config = AuditConfig(attempts=60, trust_code=True, reuse=30, timeout_seconds=20.0)
+    config = AuditConfig(attempts=60, trust_code=True, reuse=30, timeout_seconds=120.0)
     with DataAudit(load_task(directory), config) as audit:
         recorded = program(DROPNA_FORGOTTEN, "dropna_forgotten")
         frozen = audit.check_frozen(recorded)

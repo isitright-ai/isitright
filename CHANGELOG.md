@@ -7,6 +7,10 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### Tests: parallel runs
+
+- `pytest-xdist` is in the `dev` extra, and `tests/conftest.py` keeps each test file on one worker and the files that can start a PostgreSQL server on one worker together (`uv run pytest -n 4 --dist loadgroup`). The default `uv run pytest` is unchanged and stays serial.
+
 ### N8: deterministic SQL comparison (breaking: some counterexamples are gone, some verdicts become `INCONCLUSIVE` or `UNSUPPORTED`)
 
 - **Ties under `ORDER BY` are compared by group.** With an ordered comparison, the reference's sort keys split its rows into groups of equal keys: rows must agree in order across groups and as a multiset inside a group. `ORDER BY amount_owed` against `ORDER BY amount_owed, province DESC` is no longer a counterexample on a world with two equal amounts; `ASC` against `DESC` still is. Before, rows were compared by position.

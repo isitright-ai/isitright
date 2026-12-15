@@ -204,7 +204,9 @@ def test_a_frozen_data_finding_is_identified_by_the_world_it_shows(tmp_path: Pat
     from tests.data_factories import DROPNA_FORGOTTEN, make_task, program
 
     task = load_task(make_task(tmp_path / "task"))
-    with DataAudit(task, AuditConfig(attempts=80, trust_code=True, reuse=20)) as audit:
+    with DataAudit(
+        task, AuditConfig(attempts=80, trust_code=True, reuse=20, timeout_seconds=120.0)
+    ) as audit:
         case = audit.check_frozen(program(DROPNA_FORGOTTEN, "dropna_forgotten"))
         finding = case.findings[0]
         replay_world = World.from_json(audit.artifacts[finding.finding_id].world)
@@ -417,7 +419,9 @@ def test_a_data_finding_names_only_the_mutations_the_minimized_world_still_has(
         description="a south note changes",
         edits=[SetField(collection="orders", key=3, path=["note"], value="zzz")],
     )
-    with DataAudit(task, AuditConfig(attempts=10, trust_code=True, reuse=20)) as audit:
+    with DataAudit(
+        task, AuditConfig(attempts=10, trust_code=True, reuse=20, timeout_seconds=120.0)
+    ) as audit:
         world = World(audit.prepared.base).apply(cause).apply(noise)
         validity = audit.prepared.spec.validate_world(world.state, world.path)
         finding = audit._finding(

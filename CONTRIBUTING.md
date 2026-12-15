@@ -18,7 +18,11 @@ uv build
 Tests must run offline after dependencies are installed and must not require API
 keys. The sequential tests of the agents, data and research packs have a small seeded run in
 the default suite and a full-size run behind a marker: `uv run pytest -m statistical
-tests/test_run_loop_packs.py` (several minutes). Add a regression test for every bug fix. Changes to report models require
+tests/test_run_loop_packs.py` (several minutes). The suite takes over an hour in one process. `uv run pytest -n 4 --dist loadgroup` runs it in
+parallel (`pytest-xdist`, in the `dev` extra): `tests/conftest.py` keeps each test file on one
+worker, and the files that can start a PostgreSQL server on one worker together. A test that fails
+only in a parallel run is a defect to report, not a reason to skip it: run it alone first. CI runs
+the serial command. Add a regression test for every bug fix. Changes to report models require
 running `uv run python tools/export_schemas.py` and committing the updated files in
 `schemas/`.
 
