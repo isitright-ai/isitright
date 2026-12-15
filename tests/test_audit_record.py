@@ -88,6 +88,12 @@ def _cases() -> list[SuiteCase]:
             candidate_sql=count,
         ),
         SuiteCase(
+            case_id="zz-case-id-6",
+            question="zz secret question six",
+            reference_sql="SELECT random() FROM zz_secret_orders",
+            candidate_sql=count,
+        ),
+        SuiteCase(
             case_id="zz-case-id-4",
             question="zz secret question four",
             reference_sql="SELECT random() FROM zz_secret_orders",
