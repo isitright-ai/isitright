@@ -53,8 +53,9 @@ def write_case_report(
     *,
     record: bool = True,
 ) -> list[Path]:
-    """Write requested formats plus the fixture and replay artifact, and the audit record of the
-    case (``record=False`` inside a suite, which has one record); return the paths."""
+    """Write requested formats plus the fixture and replay artifact; return the paths. The audit
+    record of the case is written too (``record=False`` inside a suite, which has one record), and
+    is not among the paths."""
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -76,7 +77,7 @@ def write_case_report(
         path.write_text(render_case(case), encoding="utf-8")
         written.append(path)
     if record:
-        written.extend(write_audit_record(case_audit(case), destination))
+        write_audit_record(case_audit(case), destination)
     return written
 
 
@@ -105,7 +106,7 @@ def write_suite_report(
         written.append(path)
     for case, folder in zip(prepared, folders, strict=True):
         written.extend(write_case_report(case, folder, report_format, record=False))
-    written.extend(write_audit_record(report, destination))
+    write_audit_record(report, destination)
     return written
 
 

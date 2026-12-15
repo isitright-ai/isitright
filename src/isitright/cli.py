@@ -546,6 +546,7 @@ def check_command(
         _print_case_summary(result, output_dir)
     for path in written:
         typer.echo(f"Wrote {path}")
+    typer.echo(record_line(output_dir))
     if warning := domain_gate_warning([result], fail_on):
         typer.echo(warning, err=True)
     if result.divergence_status is DivergenceStatus.INCONCLUSIVE and engine is not Engine.SQLITE:

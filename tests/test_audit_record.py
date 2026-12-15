@@ -465,6 +465,7 @@ def test_the_sql_check_command_writes_a_record(tmp_path: Path) -> None:
     )  # fmt: skip
     assert done.returncode in (0, 3), done.stdout + done.stderr
     _check_pack_output(out, "sql", "case_report.json", "case")
+    assert "Audit record:" in done.stdout
     assert not [m for m in SECRETS if m in (out / RECORD_MARKDOWN).read_text("utf-8")]
 
 
@@ -501,3 +502,4 @@ def test_the_research_command_writes_a_record(tmp_path: Path) -> None:
     )  # fmt: skip
     assert done.returncode in (0, 3), done.stdout + done.stderr
     _check_pack_output(out, "research", "report.json", "case")
+    assert "Audit record:" in done.stdout

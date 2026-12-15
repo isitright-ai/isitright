@@ -188,7 +188,8 @@ def write_outputs(
             encoding="utf-8",
         )
         extra.append(listing)
-    return [report_path, cases, *written, *extra, *write_audit_record(audit, out_dir)]
+    write_audit_record(audit, out_dir)
+    return [report_path, cases, *written, *extra]
 
 
 def _doc_block(doc: dict[str, Any]) -> str:
