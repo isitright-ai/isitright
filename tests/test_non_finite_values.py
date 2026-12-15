@@ -5,6 +5,7 @@ like the writing, equal to themselves when two results are compared, and replaye
 import importlib.util
 import json
 import math
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -734,7 +735,8 @@ def test_nan_as_zero_is_off_unless_asked_for(
 def test_nan_as_zero_cannot_be_combined_with_a_preset(tmp_path: Path) -> None:
     result = _cli(tmp_path, "--preset", "spider2", "--nan-as-zero")
     assert result.exit_code != 0
-    assert "--nan-as-zero" in result.output
+    # CI forces colour, which splits an option name with escape codes
+    assert "--nan-as-zero" in re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", result.output)
 
 
 @pytest.mark.parametrize("command", ["check", "suite"])

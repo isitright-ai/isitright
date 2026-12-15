@@ -595,7 +595,8 @@ def test_a_preset_cannot_be_combined_with_the_option_it_sets(tmp_path: Path) -> 
             "--output-dir", str(tmp_path / "o")]  # fmt: skip
     clash = runner.invoke(app, [*base, "--preset", "bird", "--ordering", "ordered"])
     assert clash.exit_code != 0
-    assert "--ordering" in clash.output
+    # CI forces colour, which splits an option name with escape codes
+    assert "--ordering" in ANSI_ESCAPE_RE.sub("", clash.output)
     unknown = runner.invoke(app, [*base, "--preset", "nope"])
     assert unknown.exit_code != 0
     ok = runner.invoke(app, [*base, "--preset", "bird"])
