@@ -76,6 +76,12 @@ def _cases() -> list[SuiteCase]:
             candidate_sql=count,
         ),
         SuiteCase(
+            case_id="zz-case-id-5",
+            question="zz secret question five",
+            reference_sql=count,
+            candidate_sql=count,
+        ),
+        SuiteCase(
             case_id="zz-case-id-3",
             question="zz secret question three",
             reference_sql="SELECT zz_secret_amount FROM zz_missing_table",
