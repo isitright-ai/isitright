@@ -59,6 +59,8 @@ python -m pip install "isitright[trino]"        # + Trino client, to confirm fin
 python -m pip install "isitright[all]"          # all of the above except bigquery and trino
 ```
 
+A pre-release (a development version of the next release, for example `.devN`) is not installed unless you ask for it: `python -m pip install --pre isitright`, or `isitright==<version>`. `pip install isitright` keeps installing the latest release.
+
 `isitright[all]` does **not** include `bigquery` or `trino`. Those two extras install a cloud
 client (about thirty packages for BigQuery) that you need only to confirm a finding on your own
 engine, so you install them on purpose: `pip install "isitright[bigquery]"` or
