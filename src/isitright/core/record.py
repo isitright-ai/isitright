@@ -14,10 +14,10 @@ name is never copied. What the record leaves out is listed in ``NOT_RECORDED``.
 
 Checking. The record carries a keyed digest (HMAC-SHA-256) of the audited cases. The key is a salt
 that is written next to the full report and never into the record. Whoever holds the report and the
-salt can run ``isitright record verify`` and learn that the record was made from that report; nobody
-else can confirm a guess of the eval set, even from a public benchmark, because without the salt
-the digest cannot be recomputed. A record is not signed, and it does not prove that the audit was
-run honestly.
+salt can run ``isitright record verify`` and learn that the record was made from that report with
+that secret key (the salt); nobody else can confirm a guess of the eval set, even from a public
+benchmark, because without the salt the digest cannot be recomputed. A record is not signed, and it
+does not prove that the audit was run honestly.
 """
 
 from __future__ import annotations
@@ -65,7 +65,8 @@ INFERENCE = (
 )
 COMMITMENT_OVER = "case id, task and inputs of every audited case, sorted by case id"
 
-_VERSION = r"^[0-9][0-9A-Za-z.+-]{0,31}$"
+# a release, with an optional pre-release, post-release and development part (PEP 440)
+_VERSION = r"^[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?$"
 
 
 class Pack(StrEnum):
@@ -160,7 +161,7 @@ class Commitment(Closed):
 class AuditRecord(Closed):
     record_version: Literal["1"] = RECORD_VERSION
     isitright_version: str = Field(pattern=_VERSION)
-    report_schema_version: str = Field(pattern=_VERSION)
+    report_schema_version: Literal["0.4", "0.5", "0.6", "0.8", "0.9"]
     created: date
     """The day, not the time of day."""
     pack: Pack
@@ -219,14 +220,16 @@ def _agreed_comparison(cases: list[CaseReport]) -> ComparisonSettings:
     if not cases:
         return ComparisonSettings()
     for key in ComparisonSettings.model_fields:
-        first = cases[0].comparison_policy.get(key)
-        if first is None or any(c.comparison_policy.get(key) != first for c in cases):
-            continue
+        values = [c.comparison_policy.get(key) for c in cases]
         try:
-            ComparisonSettings.model_validate({key: first})
+            # every case's value must be a permitted one before the cases are compared: Python
+            # considers True equal to 1, so equality alone would let a wrong type through
+            checked = [getattr(ComparisonSettings.model_validate({key: v}), key) for v in values]
         except ValidationError:
             continue
-        agreed[key] = first
+        if checked[0] is None or any(v != checked[0] for v in checked):
+            continue
+        agreed[key] = checked[0]
     return ComparisonSettings.model_validate(agreed)
 
 
@@ -344,24 +347,30 @@ def render_markdown(record: AuditRecord) -> str:
         f"`{record.commitment.value}`",
         "",
         "The key is a secret kept by the owner of the eval set. With the full report and the key, "
-        "`isitright record verify` confirms that this record was made from that report. Without "
-        "the key, nobody can confirm a guess of the eval set. The record is not signed, and it "
-        "gives the day it was made, not the time.",
+        "`isitright record verify` confirms that this record was made from that report with that "
+        "secret key (the salt). Without the key, nobody can confirm a guess of the eval set. The "
+        "record is not signed, and it gives the day it was made, not the time.",
         "",
     ]
     return "\n".join(lines)
 
 
 def _write_private(path: Path, data: bytes) -> None:
-    """Create the file readable by its owner only, from the start (where the platform has the
-    notion: Windows does not apply the mode)."""
-    descriptor = os.open(
-        path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600
-    )
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(data)
-    with contextlib.suppress(OSError):
-        os.chmod(path, 0o600)  # a file that existed keeps its old mode otherwise
+    """Write the file readable by its owner only, and make it so before the secret is written: a
+    file that existed keeps its old mode when it is opened, so the mode is set on the open file and
+    only then is the file emptied and written. Windows does not apply the mode."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(descriptor, 0o600)
+        else:
+            with contextlib.suppress(OSError):
+                os.chmod(path, 0o600)
+        os.ftruncate(descriptor, 0)
+        with os.fdopen(descriptor, "wb", closefd=False) as handle:
+            handle.write(data)
+    finally:
+        os.close(descriptor)
 
 
 def write_audit_record(
@@ -407,13 +416,42 @@ def read_salt(path: Path) -> bytes:
     return salt
 
 
+def _known_names() -> set[str]:
+    names: set[str] = set()
+    for model in (AuditRecord, Outcomes, Attempts, ComparisonSettings, Commitment):
+        names |= set(model.model_fields)
+    return names
+
+
+def _safe_location(location: tuple[Any, ...]) -> str:
+    """The place of an error with only the names that the model has: a field that the model does not
+    have can be named after anything, so it is called by what it is."""
+    known = _known_names()
+    parts = [str(p) if str(p) in known else "(an unrecognized field)" for p in location]
+    return ".".join(parts) or "the JSON"
+
+
+def load_report(path: Path) -> AuditReport:
+    """The full report read from a file. The error says that it is not a valid report and how many
+    problems there are, never what they are: the messages of the validation hold the inputs."""
+    try:
+        return AuditReport.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValidationError as error:
+        raise ValueError(
+            f"{path} is not a valid isitright report ({error.error_count()} problems; their "
+            "details are not shown, because they would repeat the report)"
+        ) from None
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} is not a valid isitright report (not UTF-8 text)") from None
+
+
 def load_record(path: Path) -> AuditRecord:
     """A record read from a file and checked against the model. The error names the fields that
     are wrong, never their contents."""
     try:
         return AuditRecord.model_validate_json(path.read_text(encoding="utf-8"))
     except ValidationError as error:
-        fields = sorted({".".join(str(p) for p in e["loc"]) or "the JSON" for e in error.errors()})
+        fields = sorted({_safe_location(e["loc"]) for e in error.errors()})
         raise ValueError(f"{path} is not a valid audit record (see: {', '.join(fields)})") from None
     except UnicodeDecodeError:
         raise ValueError(f"{path} is not a valid audit record (not UTF-8 text)") from None

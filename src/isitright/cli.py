@@ -25,6 +25,7 @@ from isitright.core.paths import UnsafePathError
 from isitright.core.record import (
     RECORD_SALT,
     load_record,
+    load_report,
     publish_record,
     read_salt,
     record_line,
@@ -834,7 +835,7 @@ def record_verify_command(
     the cases, which needs the salt. Exit 0 when it does, 1 when it does not."""
     try:
         parsed = load_record(record)
-        audit = AuditReport.model_validate_json(report.read_text(encoding="utf-8"))
+        audit = load_report(report)
         problems = verify_record(parsed, audit, read_salt(salt_file))
     except (OSError, ValueError) as error:
         typer.echo(f"Verify error: {error}", err=True)

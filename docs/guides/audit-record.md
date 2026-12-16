@@ -90,7 +90,7 @@ isitright record verify .isitright/audit-record.json out/suite_report.json --sal
 It recomputes the counts, the settings and the digest from the report and says what differs
 (exit code 1), or that the record describes the report (exit code 0). The digest is a keyed hash
 (HMAC-SHA-256) of every audited case's id, task and inputs. A match proves that the record was made from
-that report, with that salt. It does not prove that the audit was run honestly, that the eval set is any
+that report, with that secret key (the salt). It does not prove that the audit was run honestly, that the eval set is any
 good, or who made the record. Without the salt nobody can recompute the digest, so nobody can confirm a
 guess of your eval set, not even from a public benchmark, and nobody can use the digest to look for the
 set. With the salt and the report, an auditor you trust can.

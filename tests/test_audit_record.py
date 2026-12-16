@@ -28,6 +28,7 @@ from isitright.core.record import (
     Pack,
     build_record,
     commitment_value,
+    load_record,
     publish_record,
     read_salt,
     record_json,
@@ -892,3 +893,95 @@ def test_the_guide_states_what_a_published_record_discloses() -> None:
     assert "no explicit per-case outcomes. However, aggregate counts may reveal" in flat
     assert "Windows" in guide and "does not apply" in guide
     assert "shared settings only" in flat.lower()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not apply a file mode")
+def test_an_existing_salt_file_is_made_private_before_the_new_secret_is_written(
+    report: AuditReport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    from isitright.core import record as record_module
+
+    target = tmp_path / RECORD_SALT
+    target.write_text("old", encoding="utf-8")
+    target.chmod(0o644)
+    seen: list[int] = []
+    real_write = os.fdopen
+
+    def watching(descriptor: int, *args: Any, **kwargs: Any) -> Any:
+        seen.append(stat.S_IMODE(os.fstat(descriptor).st_mode))  # when the secret is about to go in
+        return real_write(descriptor, *args, **kwargs)
+
+    monkeypatch.setattr(record_module.os, "fdopen", watching)
+    write_audit_record(report, tmp_path)
+    assert seen == [0o600]
+
+
+@pytest.mark.parametrize(
+    "version", ["1customername", "1.2", "1.2.3-secret", "1.2.3+customer", "x.y.z"]
+)
+def test_a_version_is_a_version_and_not_any_text(report: AuditReport, version: str) -> None:
+    with pytest.raises(ValidationError):
+        build_record(report, SALT, version=version)
+
+
+@pytest.mark.parametrize("version", ["0.9.0", "0.9.0.dev0", "1.0.0rc1", "1.2.3.post4", "0.10.12a3"])
+def test_the_version_formats_of_the_project_are_accepted(report: AuditReport, version: str) -> None:
+    assert build_record(report, SALT, version=version).isitright_version == version
+
+
+def test_the_report_schema_versions_are_those_the_report_has() -> None:
+    from typing import get_args
+
+    from isitright.core.evidence import AuditReport as Report
+
+    assert set(get_args(AuditRecord.model_fields["report_schema_version"].annotation)) == set(
+        get_args(Report.model_fields["schema_version"].annotation)
+    )
+
+
+def test_a_comparison_setting_that_is_wrong_in_any_case_is_not_shared(report: AuditReport) -> None:
+    changed = report.model_copy(deep=True)
+    changed.cases[0].comparison_policy["rows_as_set"] = True
+    changed.cases[1].comparison_policy["rows_as_set"] = 1  # equal to True in Python, but not a bool
+    for case in changed.cases[2:]:
+        case.comparison_policy["rows_as_set"] = True
+    assert "rows_as_set" not in build_record(changed, SALT).comparison.listed()
+
+
+def test_an_error_names_only_the_fields_the_model_has(report: AuditReport, tmp_path: Path) -> None:
+    write_audit_record(report, tmp_path)
+    data = json.loads((tmp_path / RECORD_JSON).read_text("utf-8"))
+    data["comparison"]["confidential_customer_name"] = "x"
+    data["confidential_top_level"] = "x"
+    data["outcomes"]["confidential_outcome"] = 3
+    (tmp_path / RECORD_JSON).write_text(json.dumps(data), "utf-8")
+    with pytest.raises(ValueError, match="not a valid audit record") as error:
+        load_record(tmp_path / RECORD_JSON)
+    assert "confidential" not in str(error.value)
+    assert "unrecognized" in str(error.value)
+    with pytest.raises(ValueError) as published:
+        publish_record(tmp_path, tmp_path / "out")
+    assert "confidential" not in str(published.value)
+
+
+def test_verify_does_not_print_the_inputs_of_a_report_that_is_not_valid(
+    report: AuditReport, tmp_path: Path
+) -> None:
+    write_audit_record(report, tmp_path)
+    broken = tmp_path / "report.json"
+    broken.write_text(
+        json.dumps({"cases": [{"case_id": "zz-private-id"}], "schema_version": "zz"}), "utf-8"
+    )
+    done = subprocess.run(
+        [
+            sys.executable, "-c", "from isitright.cli import app; app()", "record", "verify",
+            str(tmp_path / RECORD_JSON), str(broken), "--salt-file", str(tmp_path / RECORD_SALT),
+        ],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert done.returncode == 2
+    output = done.stdout + done.stderr
+    assert "zz" not in output and "not a valid isitright report" in output
