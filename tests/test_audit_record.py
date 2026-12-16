@@ -927,7 +927,7 @@ def test_a_version_is_a_version_and_not_any_text(report: AuditReport, version: s
         build_record(report, SALT, version=version)
 
 
-@pytest.mark.parametrize("version", ["0.9.0", "0.9.0.dev0", "1.0.0rc1", "1.2.3.post4", "0.10.12a3"])
+@pytest.mark.parametrize("version", ["0.8.1", "0.9.1.dev2", "1.0.0rc1", "1.2.3.post4", "0.10.12a3"])
 def test_the_version_formats_of_the_project_are_accepted(report: AuditReport, version: str) -> None:
     assert build_record(report, SALT, version=version).isitright_version == version
 
