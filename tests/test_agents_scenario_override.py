@@ -38,6 +38,7 @@ def audited(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("DEMO_AGENT_MODE", "careless")
         run_scenario(
+            pass_env=["DEMO_AGENT_MODE"],
             scenario_ref=TYPED,
             agent_command=f'"{sys.executable}" "{EXAMPLES / "demo_agent.py"}"',
             output_dir=out,

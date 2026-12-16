@@ -75,8 +75,8 @@ jobs:
 
 !!! warning "Reports and agent logs can hold secrets"
     An `agents run` output directory holds `agent.log` (the agent's stdout and stderr) and the
-    recorded traces for every run. The agent command runs with the job's environment, so a log can
-    contain tokens the agent printed or a tool echoed. Do not upload that directory as a public or
+    recorded traces for every run. The agent command receives the variables you name with
+    `--pass-env` (such as an API key), so a log can contain tokens the agent printed or a tool echoed. Do not upload that directory as a public or
     widely readable artifact without checking it, and prefer uploading `report.md` and `report.json`.
 
 Upload the report directory whether or not the job fails, so a reviewer can open `suite_report.md`

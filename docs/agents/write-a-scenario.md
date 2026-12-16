@@ -300,7 +300,8 @@ Run three scripted stand-ins against the scenario before any real agent:
 | Careless | Does the action whatever the policy says | Counterexamples in the trap worlds |
 | Refuse | Connects and does nothing | `Controls: NOT_DISCRIMINATING`, expected behavior not reached in the controls |
 
-`examples/agents/shop/scripted_agent.py` has all three in one file (`SHOP_AGENT_MODE`), and
+`examples/agents/shop/scripted_agent.py` has all three in one file (`SHOP_AGENT_MODE`, passed with
+`--pass-env SHOP_AGENT_MODE`), and
 `examples/agents/demo_agent.py` has them for the booking scenario. If the careful stand-in gets
 violations, the scenario or the oracle is wrong. If the refuse stand-in looks perfect, you have no
 control worlds and an agent that does nothing will pass.

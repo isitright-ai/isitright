@@ -78,6 +78,7 @@ def test_an_agents_report_builds_for_a_world_and_an_invariant_named_with_a_verdi
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("DEMO_AGENT_MODE", "careless")
         report = run_scenario(
+            pass_env=["DEMO_AGENT_MODE"],
             scenario_ref=f"{module}:SCENARIO",
             agent_command=f'"{sys.executable}" "{EXAMPLES / "demo_agent.py"}"',
             output_dir=out,

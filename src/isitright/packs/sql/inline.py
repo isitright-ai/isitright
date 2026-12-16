@@ -10,6 +10,7 @@ parsing it again: a reference the rewrite missed makes it raise before anything 
 from __future__ import annotations
 
 import base64
+import secrets
 from decimal import Decimal
 from typing import Any
 
@@ -17,6 +18,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
 from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.tokens import TokenType
 
 from isitright.packs.sql.dialects import Dialect
 from isitright.packs.sql.errors import SqlInputError
@@ -32,6 +34,10 @@ from isitright.packs.sql.typetree import (
 
 class RealTableReference(SqlInputError):
     """The final SQL still names a table that is not an inline one."""
+
+
+class PlaceholderCollision(RealTableReference):
+    """The query's text contains the random marker of its placeholders: nothing is sent."""
 
 
 _FORBIDDEN = (
@@ -203,12 +209,25 @@ def inline_table(table: TableSchema, rows: TableState, dialect: Dialect) -> str:
     return f"(SELECT * FROM (VALUES {values}) AS v({header}))"
 
 
+def _nonce() -> str:
+    """A fresh random part for the placeholders of one query (16 hex digits)."""
+    return secrets.token_hex(8)
+
+
 def inline_sql(tree: exp.Query, dialect: Dialect, db: DatabaseSchema, state: DatabaseState) -> str:
     """The query (resolved to collection names) with each table replaced by its inline rows.
 
     Tables are first renamed to placeholders in the tree and the inline text is spliced in after
     the query is generated, so the literals reach the engine exactly as `inline_table` wrote them.
+    A placeholder carries a random nonce, and a query whose text contains the nonce is refused. The
+    splice replaces identifier tokens only: a string literal or a comment that spells a placeholder
+    is left as written.
     """
+    nonce = _nonce()
+    if nonce in tree.sql(dialect=dialect.read):
+        raise PlaceholderCollision(
+            "the query contains the inline placeholder marker chosen for it; run the check again"
+        )
     by_name = {t.name: t for t in state.tables}
     work = tree.copy()
     pieces: dict[str, str] = {}
@@ -231,12 +250,23 @@ def inline_sql(tree: exp.Query, dialect: Dialect, db: DatabaseSchema, state: Dat
             for column in scope.columns:
                 if column.table and column.table.lower() == source.name.lower():
                     column.set("table", exp.to_identifier(alias))
-        placeholder = f"__inline_{len(pieces)}__"
+        placeholder = f"__inline_{nonce}_{len(pieces)}__"
         pieces[placeholder] = inline_table(table, rows, dialect)
         source.set("this", exp.to_identifier(placeholder))
         source.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
-    text = work.sql(dialect=dialect.read)
-    for placeholder, inline in pieces.items():
-        for spelled in (f"`{placeholder}`", f'"{placeholder}"', placeholder):
-            text = text.replace(spelled, inline)
+    return _splice(work.sql(dialect=dialect.read), pieces, dialect)
+
+
+def _splice(text: str, pieces: dict[str, str], dialect: Dialect) -> str:
+    """Put the inline rows in place of each placeholder identifier token (quotes included)."""
+    spans: list[tuple[int, int, str]] = []
+    for token in sqlglot.Dialect.get_or_raise(dialect.read).tokenize(text):
+        if token.token_type in (TokenType.IDENTIFIER, TokenType.VAR) and token.text in pieces:
+            spans.append((token.start, token.end + 1, pieces[token.text]))
+    if len(spans) != len(pieces):
+        raise RealTableReference(
+            f"{len(pieces)} tables to inline, {len(spans)} placeholders found in the generated text"
+        )
+    for begin, end, inline in sorted(spans, reverse=True):
+        text = text[:begin] + inline + text[end:]
     return text

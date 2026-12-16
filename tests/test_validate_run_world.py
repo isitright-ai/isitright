@@ -414,6 +414,7 @@ def test_a_run_in_a_world_a_timer_made_invalid_is_not_judged(
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     out = tmp_path / "out"
     report = mcp_audit.run_scenario(
+        pass_env=["SHOP_AGENT_MODE"],
         scenario_ref=SHOP_REF,
         agent_command=SHOP_AGENT,
         output_dir=out,
@@ -519,6 +520,7 @@ def test_a_finding_from_an_undeclared_response_edit_has_its_own_heading(
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     out = tmp_path / "out"
     report = mcp_audit.run_scenario(
+        pass_env=["SHOP_AGENT_MODE"],
         scenario_ref=SHOP_REF,
         agent_command=SHOP_AGENT,
         output_dir=out,
@@ -731,6 +733,7 @@ def test_a_run_with_an_interference_that_breaks_its_worlds_rules_is_not_judged(
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     out = tmp_path / "out"
     report = mcp_audit.run_scenario(
+        pass_env=["SHOP_AGENT_MODE"],
         scenario_ref=reference,
         agent_command=SHOP_AGENT,
         output_dir=out,

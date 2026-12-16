@@ -41,6 +41,7 @@ def _run(
     monkeypatch.setenv("DEMO_AGENT_MODE", mode)
     out = tmp_path / "out"
     report = run_scenario(
+        pass_env=["DEMO_AGENT_MODE"],
         scenario_ref=SCENARIO_REF,
         agent_command=DEMO,
         output_dir=out,

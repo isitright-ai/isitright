@@ -30,7 +30,8 @@ These are design rules the tool holds itself to. They explain behaviors that can
    [proposed hints](concepts/hints.md#provenance), are optional and labeled.
 7. **[Safe by default](#safety).** Perturbed worlds live in disposable instances, in-process engines
    or isitright-hosted fakes, and isitright never writes to your databases or services. A live agent
-   under test is not contained: it runs with your environment variables, network and file access.
+   under test is not contained: it gets only a short list of your environment variables plus the
+   ones you pass with `--pass-env`, and runs with your network and file access.
 8. **[Observed failures are not reliability claims](concepts/live-agents.md#observed-failure-versus-rate-claim).**
    A rate claim needs repeated runs and a test.
 9. **Fixtures that encode semantics need a person's approval.** Agents may draft; people approve.

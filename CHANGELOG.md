@@ -7,6 +7,27 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N11: hardening (breaking: an agent command no longer inherits your environment)
+
+- **Breaking.** `agents run` and `research check --agent-command` start the agent with a scrubbed
+  environment: a short list of variables a process needs to start (`PATH`, `HOME`, the locale,
+  the temporary and Windows system folders, `PYTHONPATH`; the list is in "Run your agent"), the
+  thread limits, the four `ISITRIGHT_*` run variables, and the names given with the new
+  `--pass-env NAME` (repeatable). A model API key, proxy settings and every other variable must be
+  passed by name. A name that is not set is refused with exit code 2 before any run. In Python,
+  `run_scenario(pass_env=...)` and `command_subject(pass_env=...)`. The working directory, files
+  and network are unchanged: this is not a sandbox. `research check --pass-env` is refused with a
+  subject other than `--agent-command`.
+- The research pack loads `--agent file.py:attr` and `--support-judge file.py:attr` from the file's
+  path under a name of its own. A file named like an installed module (`json.py`) is no longer
+  shadowed by it, two files with one name in two folders are two modules, and `sys.path` is the same
+  after loading as before (the folder is importable only while the file runs).
+- Warehouse confirmation text: each table placeholder carries a random nonce, a query that contains
+  the nonce is refused (the finding stays unverified), and only identifier tokens are replaced. A
+  string literal or a comment that spelled `__inline_0__` was rewritten before.
+- CI: every GitHub Action is pinned to a commit (the version in a comment), and a new
+  `dependency-audit` job runs `pip-audit` on the exported lock file.
+
 ### Tests: parallel runs
 
 - `pytest-xdist` is in the `dev` extra, and `tests/conftest.py` keeps each test file on one worker and the files that can start a PostgreSQL server on one worker together (`uv run pytest -n 4 --dist loadgroup`). The default `uv run pytest` is unchanged and stays serial.

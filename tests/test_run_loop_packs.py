@@ -569,6 +569,7 @@ def shop_artifacts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
             os.environ["SHOP_AGENT_MODE"] = mode
             out = root / label
             mcp_audit.run_scenario(
+                pass_env=["SHOP_AGENT_MODE"],
                 scenario_ref=SHOP_REF,
                 agent_command=f'"{sys.executable}" "{SHOP / "scripted_agent.py"}"',
                 output_dir=out,
@@ -616,6 +617,8 @@ def _fake_agent(
         task_file: Path,
         world_id: str,
         timeout: float,
+        *,
+        pass_env: tuple[str, ...] = (),
     ) -> tuple[str, int]:
         calls.append(world_id)
         if world_id == "baseline":

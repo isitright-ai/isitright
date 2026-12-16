@@ -11,8 +11,9 @@ isitright agents run --trust-code --scenario my_scenario.py:SCENARIO \
 ## The contract
 
 For every run, isitright creates a run directory (`runs/<world>/<trial>/`) and starts the command in
-the directory isitright was launched from, with your environment variables. The run directory is
-named by `ISITRIGHT_RUN_DIR` and `{run_dir}`. Your command must:
+the directory isitright was launched from, with a scrubbed environment (see
+[Environment](#environment)): pass what it needs, such as its model API key, with `--pass-env`. The
+run directory is named by `ISITRIGHT_RUN_DIR` and `{run_dir}`. Your command must:
 
 1. **Read the task** from the file named by `ISITRIGHT_TASK_FILE` (or `{task_file}`).
 2. **Connect to the world's MCP server** using the config named by `ISITRIGHT_MCP_CONFIG` (or
@@ -96,13 +97,29 @@ It is never scored as a pass or a failure of the agent.
 
 ## Environment
 
+- **The agent gets a scrubbed environment (new in 0.9).** Of your variables it receives only these,
+  when they are set: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `LC_ALL`,
+  `LC_CTYPE`, `TERM`, `TZ`, `TMPDIR`; on Windows also `SYSTEMROOT`, `SYSTEMDRIVE`, `WINDIR`,
+  `COMSPEC`, `PATHEXT`, `TEMP`, `TMP`, `USERPROFILE`, `USERNAME`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`,
+  `LOCALAPPDATA`, `PROGRAMDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `PROGRAMW6432`,
+  `COMMONPROGRAMFILES`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`; and `PYTHONPATH`
+  (the MCP server your agent starts is this Python running isitright, and must import the same
+  isitright as the audit). isitright adds `ISITRIGHT_MCP_CONFIG`, `ISITRIGHT_TASK_FILE`,
+  `ISITRIGHT_RUN_DIR` and `ISITRIGHT_WORLD`. Every other variable is dropped, **a model API key
+  included**: name each one the agent needs with `--pass-env`, for example
+  `--pass-env OPENAI_API_KEY` (repeatable). Proxy and certificate variables (`HTTPS_PROXY`,
+  `SSL_CERT_FILE`, ...) are not on the list either, because a proxy address can hold a password.
+  A name that is not set stops `agents run` with exit code 2 before any run. The same rule holds for
+  `research check --agent-command`.
 - Agents start with one thread each for OpenBLAS, OpenMP and MKL (`OPENBLAS_NUM_THREADS`,
   `OMP_NUM_THREADS`, `MKL_NUM_THREADS`) unless your environment sets them. Several agent processes
   with a server that imports numpy could not start on a small machine otherwise.
-- The agent command runs with **your permissions and network**. isitright does not sandbox it. Do not
+- Only the environment is scrubbed. The agent command runs with **your permissions, files and
+  network**. isitright does not sandbox it. Do not
   point a live agent at tools that can reach real systems; the [scenario](write-a-scenario.md)'s server is the only thing
   it should be able to change.
-- Credentials are read from your environment by your agent. isitright never writes them to reports.
+- Credentials reach your agent only through `--pass-env`. isitright never writes them to reports,
+  but `agent.log` holds what the agent prints.
 
 ## Conversations with a user
 

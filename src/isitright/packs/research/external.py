@@ -12,12 +12,15 @@ serving process writes ``trace.jsonl``. A run without a ``report.json`` is a sub
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import importlib.util
 import json
 import sys
 import tempfile
 import time
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from isitright.core.mutations import World
@@ -31,6 +34,31 @@ class ExternalError(ValueError):
     """The agent cannot be started or loaded: missing consent, a bad reference or command."""
 
 
+def _import(where: str, label: str) -> ModuleType:
+    """A module by name, or a ``.py`` file by its path under a name no other file can have.
+
+    The file's folder is on ``sys.path`` only while the file runs, so it can import a module next to
+    it; afterwards ``sys.path`` is as it was. Loading by path means a file named like an installed
+    module (``json.py``) is the file, and two files with one name in two folders are two modules.
+    """
+    if not where.endswith(".py"):
+        return importlib.import_module(where)
+    path = Path(where).resolve()
+    digest = hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:12]
+    spec = importlib.util.spec_from_file_location(f"_isitright_{label}_{path.stem}_{digest}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot import {path}")
+    module = importlib.util.module_from_spec(spec)
+    folder = str(path.parent)
+    sys.path.insert(0, folder)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(folder)
+    sys.modules[spec.name] = module
+    return module
+
+
 def load_agent(reference: str, task: ResearchTask) -> Agent:
     """``module:attr`` or ``path/to/file.py:attr``: an object with ``run(tools, task, seed)``, or a
     callable taking the task and returning one. Trusted code: the caller has the consent."""
@@ -38,14 +66,9 @@ def load_agent(reference: str, task: ResearchTask) -> Agent:
         raise ExternalError("an agent reference looks like module:attr or file.py:attr")
     where, _, attr = reference.rpartition(":")
     try:
-        if where.endswith(".py"):
-            path = Path(where).resolve()
-            sys.path.insert(0, str(path.parent))
-            module = importlib.import_module(path.stem)
-        else:
-            module = importlib.import_module(where)
+        module = _import(where, "agent")
         target: Any = getattr(module, attr)
-    except (ImportError, AttributeError) as error:
+    except (ImportError, AttributeError, OSError, SyntaxError) as error:
         raise ExternalError(f"cannot load agent {reference!r}: {error}") from error
     agent = target if hasattr(target, "run") else target(task)
     if not hasattr(agent, "run") or not hasattr(agent, "label"):
@@ -71,14 +94,9 @@ def load_support_judge(reference: str) -> Any:
         )
     where, _, attr = reference.rpartition(":")
     try:
-        if where.endswith(".py"):
-            path = Path(where).resolve()
-            sys.path.insert(0, str(path.parent))
-            module = importlib.import_module(path.stem)
-        else:
-            module = importlib.import_module(where)
+        module = _import(where, "judge")
         target: Any = getattr(module, attr)
-    except (ImportError, AttributeError) as error:
+    except (ImportError, AttributeError, OSError, SyntaxError) as error:
         raise ExternalError(f"cannot load support judge {reference!r}: {error}") from error
     if isinstance(target, type) or (callable(target) and not hasattr(target, "judge")):
         try:
@@ -103,9 +121,23 @@ def command_subject(
     timeout: float,
     name: str = "agent-command",
     work_dir: Path | None = None,
+    pass_env: tuple[str, ...] | list[str] = (),
 ) -> Subject:
-    """A subject that runs ``argv`` against the stdio server of each world."""
-    from isitright.packs.mcp.runner import harness_identity, read_transcript, run_agent
+    """A subject that runs ``argv`` against the stdio server of each world.
+
+    The command gets the scrubbed environment of the MCP pack's runner plus ``pass_env``."""
+    from isitright.packs.mcp.runner import (
+        AgentsInputError,
+        agent_environment,
+        harness_identity,
+        read_transcript,
+        run_agent,
+    )
+
+    try:
+        agent_environment(pass_env)  # an unset name is refused before anything runs
+    except AgentsInputError as error:
+        raise ExternalError(str(error)) from error
 
     root = work_dir or Path(tempfile.mkdtemp(prefix="isitright-research-"))
     counter = {"n": 0}
@@ -151,7 +183,13 @@ def command_subject(
         )
         started = time.monotonic()
         status, code = run_agent(
-            argv, run_dir, config, run_dir / "task.txt", world.fingerprint(), timeout
+            argv,
+            run_dir,
+            config,
+            run_dir / "task.txt",
+            world.fingerprint(),
+            timeout,
+            pass_env=pass_env,
         )
         trace = _read_trace(run_dir / "trace.jsonl")
         report = Report(answer=None)

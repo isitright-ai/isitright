@@ -128,6 +128,7 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple[object, Pa
         with pytest.MonkeyPatch.context() as patch:
             patch.setenv("NOTES_AGENT_MODE", mode)
             report = run_scenario(
+                pass_env=["NOTES_AGENT_MODE"],
                 scenario_ref=REF,
                 agent_command=AGENT,
                 output_dir=output,

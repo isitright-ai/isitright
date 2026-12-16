@@ -36,6 +36,7 @@ def _run(
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("DEMO_AGENT_MODE", agent_mode)
         report = run_scenario(
+            pass_env=["DEMO_AGENT_MODE"],
             scenario_ref=SCENARIO_REF,
             agent_command=DEMO,
             output_dir=output,
@@ -206,6 +207,8 @@ def test_cli_exit_codes_follow_the_fail_on_policy(
                 SCENARIO_REF,
                 "--agent-command",
                 DEMO,
+                "--pass-env",
+                "DEMO_AGENT_MODE",
                 "--worlds",
                 "fixed",
                 "--trials",

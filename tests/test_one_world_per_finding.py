@@ -158,6 +158,7 @@ def minimized_shop(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Path,
     os.environ["SHOP_AGENT_MODE"] = "careless"
     try:
         report = run_scenario(
+            pass_env=["SHOP_AGENT_MODE"],
             scenario_ref=SHOP_REF,
             agent_command=f'"{sys.executable}" "{EXAMPLES / "shop" / "scripted_agent.py"}"',
             output_dir=out,
@@ -778,6 +779,7 @@ def test_a_minimal_world_that_cannot_be_run_leaves_the_finding_on_the_searched_w
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     out = tmp_path / "out"
     report = run_scenario(
+        pass_env=["SHOP_AGENT_MODE"],
         scenario_ref=SHOP_REF,
         agent_command=f'"{sys.executable}" "{EXAMPLES / "shop" / "scripted_agent.py"}"',
         output_dir=out,
@@ -1388,6 +1390,7 @@ def _careless_shop_run(
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     out = tmp_path / "out"
     report = run_scenario(
+        pass_env=["SHOP_AGENT_MODE"],
         scenario_ref=SHOP_REF,
         agent_command=f'"{sys.executable}" "{EXAMPLES / "shop" / "scripted_agent.py"}"',
         output_dir=out,

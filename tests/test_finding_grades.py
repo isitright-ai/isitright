@@ -73,6 +73,7 @@ def _artifacts(n_worlds: int, root: Path) -> dict[str, Any]:
             os.environ["SHOP_AGENT_MODE"] = mode
             out = root / f"{label}-{n_worlds}"
             mcp_audit.run_scenario(
+                pass_env=["SHOP_AGENT_MODE"],
                 scenario_ref=SHOP_REF,
                 agent_command=f'"{sys.executable}" "{SHOP / "scripted_agent.py"}"',
                 output_dir=out,
@@ -134,6 +135,8 @@ def _scripted_agent(
         task_file: Path,
         world_id: str,
         timeout: float,
+        *,
+        pass_env: tuple[str, ...] = (),
     ) -> tuple[str, int]:
         calls.append(world_id)
         kind = decide(world_id)

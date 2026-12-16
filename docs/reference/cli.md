@@ -97,6 +97,7 @@ Run an agent on the [baseline](../concepts/live-agents.md#baseline-first) and on
 | `--trials N` | `4` | Runs per world; also the baseline count |
 | `--baseline-trials N` | | Baseline runs when they should differ |
 | `--timeout SECONDS` | `300.0` | Per agent run |
+| `--pass-env NAME` | | A variable the agent receives, such as its model API key; repeatable. The agent gets no other variable beyond the [allowlist](../agents/run-your-agent.md#environment). A name that is not set: exit code 2 (new in 0.9) |
 | `--max-worlds N` | `50` | Safety rail after ranking |
 | `--world ID` | | Run only this world, repeatable |
 | `--attempts N` | `20000` | Candidate worlds the generation may visit |
@@ -186,7 +187,7 @@ Audit a research agent on mutated corpora (see [Research agents](../research/ind
 
 ```bash
 isitright research check CORPUS --task task.json --output DIR \
-  (--stand-in NAME | --agent module:attr | --agent-command "..." | --recorded-run run.json) \
+  (--stand-in NAME | --agent module:attr | --agent-command "..." [--pass-env NAME] | --recorded-run run.json) \
   [--trust-code] [--hints hints.json] [--attempts 500] [--depth 2] \
   [--retriever bm25|hashed-dense|hybrid] [--support-judge quote-contains-answer|module:attr] [--seed N] [--runs K] [--max-runs N] \
   [--seconds S] [--max-money USD] [--timeout S] [--screen] [--no-minimize] \
@@ -196,7 +197,9 @@ isitright research check CORPUS --task task.json --output DIR \
 
 `CORPUS` is a JSONL file or a directory. Choose exactly one subject. `--agent` and
 `--agent-command` need `--trust-code`. An agent command receives `{mcp_config}`, `{task_file}` and
-`{run_dir}` and writes `report.json` into `{run_dir}`. `--max-money` is refused for an agent that
+`{run_dir}` and writes `report.json` into `{run_dir}`. It gets a scrubbed environment, as for
+`agents run`, plus the variables named with `--pass-env` (repeatable; new in 0.9; refused with any
+other subject). `--max-money` is refused for an agent that
 reports no cost. The output directory holds `report.json`, `findings-cases.md`, and per finding
 `N.replay.json` and `N.eval-case.json`.
 

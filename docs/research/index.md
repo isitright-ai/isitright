@@ -303,7 +303,9 @@ isitright research check corpus --task task.json --output out --agent-command ".
 `--support-judge quote-contains-answer` runs the rule above; no code of yours runs. Any other value is
 `module:attr` or `file.py:attr`, trusted code like `--agent` (it needs `--trust-code`): an object with
 `judge(claim, quote, document_text, answer, kind)` and a `label`, a class of that shape, or a function
-of no arguments that returns one. The judge reads the citations of the baseline run (the original
+of no arguments that returns one. A `file.py` reference (for `--agent` too) is loaded from that path,
+so a file named like an installed module is still your file; its folder is importable only while
+the file runs, and `sys.path` is unchanged afterwards (new in 0.9). The judge reads the citations of the baseline run (the original
 corpus), not of every mutated world. The result is written to the case under
 `extensions.research.support` (judge label, whether it is validated, counts, one row per citation),
 an assumption names the judge, and a line is printed. A judge that raises or returns something that is
@@ -338,7 +340,10 @@ a query without results. The `denominators` entry of the result names each one.
 The tools run no model and make no call. A stand-in audit of the constructed corpus takes seconds.
 A real agent costs what it costs: a research run is many searches over a growing context, so set
 `--max-runs`, `--seconds` and (for an agent that reports its cost) `--max-money` before a paid
-sweep. Never put credentials in a command line; use the environment.
+sweep. Never put credentials in a command line. An `--agent-command` gets a scrubbed environment
+and receives a key only when you name it with `--pass-env` (see
+[Run your agent](../agents/run-your-agent.md#environment) for the list of variables it keeps); an
+agent given as code (`--agent`) runs inside the audit process, with its whole environment.
 `--trust-code` is required for any agent that runs code or a command, and agents are not
 sandboxed.
 

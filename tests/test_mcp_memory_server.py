@@ -67,6 +67,7 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
         with pytest.MonkeyPatch.context() as patch:
             patch.setenv("MEMORY_AGENT_MODE", mode)
             out[mode] = run_scenario(
+                pass_env=["MEMORY_AGENT_MODE"],
                 scenario_ref=REF,
                 agent_command=AGENT,
                 output_dir=tmp_path_factory.mktemp(mode) / "out",
