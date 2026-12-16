@@ -109,7 +109,9 @@ It is never scored as a pass or a failure of the agent.
   included**: name each one the agent needs with `--pass-env`, for example
   `--pass-env OPENAI_API_KEY` (repeatable). Proxy and certificate variables (`HTTPS_PROXY`,
   `SSL_CERT_FILE`, ...) are not on the list either, because a proxy address can hold a password.
-  A name that is not set stops `agents run` with exit code 2 before any run. The same rule holds for
+  The Windows names are inherited on Windows only. A name that is not set, or one of the four
+  `ISITRIGHT_*` run variables, stops `agents run` with exit code 2 before any run; on Windows a name
+  is matched without regard to case and passed once, in upper case. The same rules hold for
   `research check --agent-command`.
 - Agents start with one thread each for OpenBLAS, OpenMP and MKL (`OPENBLAS_NUM_THREADS`,
   `OMP_NUM_THREADS`, `MKL_NUM_THREADS`) unless your environment sets them. Several agent processes
@@ -118,8 +120,11 @@ It is never scored as a pass or a failure of the agent.
   network**. isitright does not sandbox it. Do not
   point a live agent at tools that can reach real systems; the [scenario](write-a-scenario.md)'s server is the only thing
   it should be able to change.
-- Credentials reach your agent only through `--pass-env`. isitright never writes them to reports,
-  but `agent.log` holds what the agent prints.
+- Credential environment variables are inherited only when explicitly passed with `--pass-env`.
+  Agents can still access credentials available through files, credential stores or other services
+  accessible to your account (an SDK that reads its configuration under your home folder, for
+  example). isitright never writes credentials to reports, but `agent.log` holds what the agent
+  prints.
 
 ## Conversations with a user
 

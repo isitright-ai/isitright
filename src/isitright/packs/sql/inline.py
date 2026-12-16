@@ -214,17 +214,25 @@ def _nonce() -> str:
     return secrets.token_hex(8)
 
 
-def inline_sql(tree: exp.Query, dialect: Dialect, db: DatabaseSchema, state: DatabaseState) -> str:
+def inline_sql(
+    tree: exp.Query,
+    dialect: Dialect,
+    db: DatabaseSchema,
+    state: DatabaseState,
+    *,
+    source_sql: str | None = None,
+) -> str:
     """The query (resolved to collection names) with each table replaced by its inline rows.
 
     Tables are first renamed to placeholders in the tree and the inline text is spliced in after
     the query is generated, so the literals reach the engine exactly as `inline_table` wrote them.
-    A placeholder carries a random nonce, and a query whose text contains the nonce is refused. The
-    splice replaces identifier tokens only: a string literal or a comment that spells a placeholder
-    is left as written.
+    A placeholder carries a random nonce, and a query is refused when the nonce occurs in its
+    source text ``source_sql`` (the query as the user wrote it, comments included) or in the text
+    generated from the tree. The splice replaces identifier tokens only: a string literal or a
+    comment that spells a placeholder is left as written.
     """
     nonce = _nonce()
-    if nonce in tree.sql(dialect=dialect.read):
+    if nonce in (source_sql or "") or nonce in tree.sql(dialect=dialect.read):
         raise PlaceholderCollision(
             "the query contains the inline placeholder marker chosen for it; run the check again"
         )
@@ -258,14 +266,21 @@ def inline_sql(tree: exp.Query, dialect: Dialect, db: DatabaseSchema, state: Dat
 
 
 def _splice(text: str, pieces: dict[str, str], dialect: Dialect) -> str:
-    """Put the inline rows in place of each placeholder identifier token (quotes included)."""
+    """Put the inline rows in place of each placeholder identifier token (quotes included).
+
+    Each placeholder must occur exactly once as an identifier; otherwise nothing is sent.
+    """
     spans: list[tuple[int, int, str]] = []
+    found = dict.fromkeys(pieces, 0)
     for token in sqlglot.Dialect.get_or_raise(dialect.read).tokenize(text):
         if token.token_type in (TokenType.IDENTIFIER, TokenType.VAR) and token.text in pieces:
             spans.append((token.start, token.end + 1, pieces[token.text]))
-    if len(spans) != len(pieces):
+            found[token.text] += 1
+    wrong = {name: count for name, count in found.items() if count != 1}
+    if wrong:
+        listed = ", ".join(f"{name} {count} times" for name, count in sorted(wrong.items()))
         raise RealTableReference(
-            f"{len(pieces)} tables to inline, {len(spans)} placeholders found in the generated text"
+            f"each table placeholder must occur once in the generated text; found {listed}"
         )
     for begin, end, inline in sorted(spans, reverse=True):
         text = text[:begin] + inline + text[end:]

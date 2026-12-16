@@ -30,11 +30,26 @@ def test_every_action_is_pinned_to_a_full_commit_with_its_version_named() -> Non
         assert re.search(r"#\s*v\d+(\.\d+)*\s*$", rest), f"{name}: {action} names no version"
 
 
-def test_ci_audits_the_locked_dependencies_on_ready_pull_requests() -> None:
-    text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-    job = text.split("\n  dependency-audit:\n", 1)
-    assert len(job) == 2, "ci.yml has no dependency-audit job"
-    body = job[1]
-    assert "if: github.event_name == 'push' || !github.event.pull_request.draft" in body
-    assert "uv export --locked" in body
-    assert "pip-audit" in body and "--require-hashes" in body and "--strict" in body
+def test_ci_audits_every_locked_package_on_ready_pull_requests() -> None:
+    import yaml
+
+    jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    job = jobs["dependency-audit"]
+    assert (
+        job["if"]
+        == jobs["test"]["if"]
+        == ("github.event_name == 'push' || !github.event.pull_request.draft")
+    )
+    assert "continue-on-error" not in job
+    assert all("continue-on-error" not in step for step in job["steps"])
+    uses = [step["uses"].split("@")[0] for step in job["steps"] if "uses" in step]
+    assert uses == ["actions/checkout", "astral-sh/setup-uv"]
+    runs = "\n".join(step.get("run", "") for step in job["steps"])
+    # the lock itself, without markers: not uv export, whose markers make pip-audit skip packages
+    assert "tools/lock_requirements.py uv.lock audit-requirements" in runs
+    assert "uv export" not in runs
+    audit = next(line for line in runs.splitlines() if "pip-audit" in line)
+    for flag in ("--from pip-audit==2.10.1", "--strict", "--disable-pip", "--require-hashes"):
+        assert flag in audit
+    assert "for file in audit-requirements/requirements-*.txt" in runs
+    assert "|| status=1" in audit and 'exit "$status"' in runs  # every file is audited

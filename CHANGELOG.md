@@ -13,20 +13,27 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   environment: a short list of variables a process needs to start (`PATH`, `HOME`, the locale,
   the temporary and Windows system folders, `PYTHONPATH`; the list is in "Run your agent"), the
   thread limits, the four `ISITRIGHT_*` run variables, and the names given with the new
-  `--pass-env NAME` (repeatable). A model API key, proxy settings and every other variable must be
-  passed by name. A name that is not set is refused with exit code 2 before any run. In Python,
+  `--pass-env NAME` (repeatable). A credential environment variable (a model API key), proxy
+  settings and every other variable must be passed by name; credentials in files or credential
+  stores stay reachable. The Windows names are inherited on Windows only. A name that is not set,
+  or a run variable, is refused with exit code 2 before any run. In Python,
   `run_scenario(pass_env=...)` and `command_subject(pass_env=...)`. The working directory, files
   and network are unchanged: this is not a sandbox. `research check --pass-env` is refused with a
   subject other than `--agent-command`.
 - The research pack loads `--agent file.py:attr` and `--support-judge file.py:attr` from the file's
   path under a name of its own. A file named like an installed module (`json.py`) is no longer
   shadowed by it, two files with one name in two folders are two modules, and `sys.path` is the same
-  after loading as before (the folder is importable only while the file runs).
+  after loading as before (the folder is importable only while the file runs). The helpers a file
+  imports from its folder are taken out of `sys.modules` after the load, so two folders with their
+  own `helper.py` each get theirs; the module is registered while it runs, so a `@dataclass` in it
+  works.
 - Warehouse confirmation text: each table placeholder carries a random nonce, a query that contains
-  the nonce is refused (the finding stays unverified), and only identifier tokens are replaced. A
-  string literal or a comment that spelled `__inline_0__` was rewritten before.
+  the nonce, in the text as written or as generated, is refused (the finding stays unverified), and
+  each placeholder must be found exactly once as an identifier. A string literal or a comment that
+  spelled `__inline_0__` was rewritten before.
 - CI: every GitHub Action is pinned to a commit (the version in a comment), and a new
-  `dependency-audit` job runs `pip-audit` on the exported lock file.
+  `dependency-audit` job runs `pip-audit` on every package of `uv.lock`, read without environment
+  markers (`tools/lock_requirements.py`), so packages of other platforms are audited too.
 
 ### Tests: parallel runs
 

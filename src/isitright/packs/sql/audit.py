@@ -830,8 +830,11 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 native_policy = policy.model_copy(update={"collation_unknown": True})
                 try:
                     texts = [
-                        inline_sql(s.expression, self.dialect, p.model.db, data)
-                        for s in (reference_statement, candidate_statement)
+                        inline_sql(s.expression, self.dialect, p.model.db, data, source_sql=text)
+                        for s, text in (
+                            (reference_statement, case.reference_sql),
+                            (candidate_statement, case.candidate_sql),
+                        )
                     ]
                     left = host.run_inline(
                         texts[0],
@@ -863,6 +866,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                                     self.dialect,
                                     p.model.db,
                                     data,
+                                    source_sql=case.reference_sql,
                                 ),
                                 self.dialect,
                                 timeout_seconds=config.timeout_seconds,

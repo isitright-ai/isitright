@@ -22,9 +22,12 @@ from typer.testing import CliRunner
 from isitright.cli import app
 from isitright.packs.mcp.runner import (
     AGENT_ENVIRONMENT,
+    COMMON_ENVIRONMENT,
     THREAD_LIMITS,
+    WINDOWS_ENVIRONMENT,
     AgentsInputError,
     agent_environment,
+    allowlist,
     run_agent,
 )
 
@@ -39,7 +42,10 @@ DUMP = """\
 import json, os
 names = sorted(os.environ)
 passed = {name: os.environ.get(name) for name in ("ISITRIGHT_TEST_PASSED",)}
-with open(os.path.join(os.environ["ISITRIGHT_RUN_DIR"], "env.json"), "w") as handle:
+target = os.environ.get("ISITRIGHT_TEST_DUMP") or os.path.join(
+    os.environ["ISITRIGHT_RUN_DIR"], "env.json"
+)
+with open(target, "w") as handle:
     json.dump({"names": names, "passed": passed}, handle)
 """
 
@@ -106,16 +112,22 @@ def planted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ISITRIGHT_SEED", "inherited isitright variables are not copied either")
 
 
-def test_the_allowlist_is_the_documented_one() -> None:
-    """Widening the list is a change to review, not a side effect."""
-    assert set(AGENT_ENVIRONMENT) == {
+def test_the_allowlist_is_the_documented_one_on_each_platform() -> None:
+    """Widening the list is a change to review, not a side effect. The Windows names belong to
+    Windows only."""
+    assert set(COMMON_ENVIRONMENT) == {
         "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE",
-        "TERM", "TZ", "TMPDIR", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT",
-        "TEMP", "TMP", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA",
-        "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432",
-        "COMMONPROGRAMFILES", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
-        "PYTHONPATH",
+        "TERM", "TZ", "TMPDIR", "PYTHONPATH",
     }  # fmt: skip
+    assert set(WINDOWS_ENVIRONMENT) == {
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
+        "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+        "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
+        "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
+    }  # fmt: skip
+    assert set(allowlist("linux")) == set(allowlist("darwin")) == set(COMMON_ENVIRONMENT)
+    assert set(allowlist("win32")) == set(COMMON_ENVIRONMENT) | set(WINDOWS_ENVIRONMENT)
+    assert allowlist(sys.platform) == AGENT_ENVIRONMENT
 
 
 @pytest.mark.usefixtures("planted")
@@ -218,3 +230,85 @@ def test_research_pass_env_applies_only_to_an_agent_command(tmp_path: Path) -> N
     assert result.exit_code == 2, result.output
     assert "--pass-env applies to --agent-command only" in result.output
     assert not (tmp_path / "o").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Windows names are inherited on Windows")
+@pytest.mark.usefixtures("planted")
+def test_windows_names_are_not_inherited_elsewhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("APPDATA", "/somewhere/appdata")
+    monkeypatch.setenv("SYSTEMROOT", "/somewhere/windows")
+    names = set(_run(tmp_path)["names"])  # type: ignore[call-overload]
+    assert "APPDATA" not in names and "SYSTEMROOT" not in names
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="names are case-insensitive on Windows only")
+def test_on_windows_a_passed_name_is_written_once_in_upper_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ISITRIGHT_TEST_PASSED", "passed-value")
+    environment = agent_environment(("isitright_test_passed", "ISITRIGHT_TEST_PASSED"))
+    keys = [k for k in environment if k.upper() == "ISITRIGHT_TEST_PASSED"]
+    assert keys == ["ISITRIGHT_TEST_PASSED"]
+    assert environment["ISITRIGHT_TEST_PASSED"] == "passed-value"
+
+
+@pytest.mark.parametrize("name", ["ISITRIGHT_RUN_DIR", "ISITRIGHT_WORLD"])
+def test_a_run_variable_cannot_be_passed(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    monkeypatch.setenv(name, "from the caller")
+    with pytest.raises(AgentsInputError, match=f"variables isitright sets for each run: {name}"):
+        agent_environment((name,))
+
+
+@pytest.mark.usefixtures("planted")
+def test_agents_run_passes_only_the_allowlist_and_the_named_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the command line: --pass-env reaches the agent, a planted secret does not."""
+    dump = tmp_path / "seen.json"
+    monkeypatch.setenv("ISITRIGHT_TEST_DUMP", str(dump))
+    result = CliRunner().invoke(
+        app,
+        [
+            "agents", "run", "--scenario", "examples/agents/booking_scenario.py:SCENARIO",
+            "--agent-command", f'"{sys.executable}" "{_dump_agent(tmp_path)}"',
+            "--output-dir", str(tmp_path / "out"), "--trust-code", "--worlds", "fixed",
+            "--world", "original", "--trials", "1", "--timeout", "60",
+            "--pass-env", "ISITRIGHT_TEST_PASSED", "--pass-env", "ISITRIGHT_TEST_DUMP",
+        ],
+    )  # fmt: skip
+    assert result.exit_code in (0, 1), result.output  # the dump agent is no MCP agent
+    data = json.loads(dump.read_text(encoding="utf-8"))
+    names = {_norm(n) for n in data["names"]}
+    allowed = _allowed("ISITRIGHT_TEST_PASSED", "ISITRIGHT_TEST_DUMP")
+    assert names <= allowed, sorted(names - allowed)
+    assert "SOME_PROVIDER_API_KEY" not in names and "ISITRIGHT_TEST_SECRET" not in names
+    assert data["passed"] == {"ISITRIGHT_TEST_PASSED": "passed-value"}
+
+
+@pytest.mark.usefixtures("planted")
+def test_research_check_passes_only_the_allowlist_and_the_named_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from .research_fixtures import ROOT
+
+    dump = tmp_path / "seen.json"
+    monkeypatch.setenv("ISITRIGHT_TEST_DUMP", str(dump))
+    result = CliRunner().invoke(
+        app,
+        [
+            "research", "check", str(ROOT / "corpus"), "--task", str(ROOT / "task.json"),
+            "--output", str(tmp_path / "o"), "--trust-code", "--depth", "1", "--attempts", "1",
+            "--no-minimize", "--timeout", "60",
+            "--agent-command", f'"{sys.executable}" "{_dump_agent(tmp_path)}"',
+            "--pass-env", "ISITRIGHT_TEST_PASSED", "--pass-env", "ISITRIGHT_TEST_DUMP",
+        ],
+    )  # fmt: skip
+    assert dump.is_file(), result.output
+    data = json.loads(dump.read_text(encoding="utf-8"))
+    names = {_norm(n) for n in data["names"]}
+    allowed = _allowed("ISITRIGHT_TEST_PASSED", "ISITRIGHT_TEST_DUMP")
+    assert names <= allowed, sorted(names - allowed)
+    assert "SOME_PROVIDER_API_KEY" not in names
+    assert data["passed"] == {"ISITRIGHT_TEST_PASSED": "passed-value"}

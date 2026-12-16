@@ -39,8 +39,10 @@ These parts are not covered by the controls above.
 - **`isitright agents run`** (and `research check --agent-command`) starts your agent command as
   your user, in the directory isitright was launched from, with your network and file access. From
   0.9 its environment is scrubbed: it receives a short list of variables a process needs to start
-  (listed in the agent guide, "Run your agent") and the ones you name with `--pass-env`; nothing
-  else, a model API key included, is inherited. It is not a sandbox. A tool result that the agent
+  (listed in the agent guide, "Run your agent") and the ones you name with `--pass-env`; no other
+  variable, a model API key included, is inherited. Credentials the agent can reach through files,
+  credential stores or other services available to your account are not affected. It is not a
+  sandbox. A tool result that the agent
   reads can come from a perturbed world, so text injected into it can steer an agent that holds real
   credentials. Pass only the keys it needs, and run the agent in a container or a separate account. `agent.log` in each run directory holds the agent's output and can
   contain secrets; do not publish it unchecked.

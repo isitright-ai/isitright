@@ -64,14 +64,24 @@ jobs:
 
 
   dependency-audit:
-    # Known vulnerabilities in every locked package (all extras and groups), by pip-audit. A finding
-    # fails the job; an exception is added here with the advisory id and the reason.
+    # Known vulnerabilities in every package of uv.lock, by pip-audit. The lock is read directly
+    # (tools/lock_requirements.py), without environment markers, so packages for other platforms
+    # and Python versions (pywin32 on this Linux runner) are audited too. A finding fails the job;
+    # an exception is added here with the advisory id and the reason.
     if: github.event_name == 'push' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-      - name: Export the lock file with hashes
-        run: uv export --locked --all-extras --all-groups --no-emit-project --format requirements-txt -o requirements-audit.txt
-      - name: Audit the exported requirements
-        run: uvx --from pip-audit==2.10.1 pip-audit --strict --disable-pip --require-hashes --progress-spinner off -r requirements-audit.txt
+      - name: Write every locked package as hashed requirements, without markers
+        run: uv run --no-project --python 3.12 python tools/lock_requirements.py uv.lock audit-requirements
+      - name: Audit each requirements file
+        shell: bash
+        run: |
+          status=0
+          for file in audit-requirements/requirements-*.txt; do
+            echo "::group::$file"
+            uvx --from pip-audit==2.10.1 pip-audit --strict --disable-pip --require-hashes --progress-spinner off -r "$file" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

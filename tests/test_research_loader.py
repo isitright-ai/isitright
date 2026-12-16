@@ -81,3 +81,103 @@ def test_a_file_that_fails_to_load_leaves_sys_path_unchanged(tmp_path: Path) -> 
     with pytest.raises(ExternalError, match=r"cannot load agent .*broken on purpose"):
         load_agent(f"{path}:agent", task())
     assert sys.path == before
+
+
+DATACLASS_AGENT = """\
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Agent:
+    label: str = "dataclass-agent"
+    seen: list[str] = field(default_factory=list)
+
+    def run(self, tools, task, seed):
+        raise NotImplementedError
+
+
+agent = Agent()
+"""
+
+DATACLASS_JUDGE = """\
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Judge:
+    label: str = "dataclass-judge"
+
+    def judge(self, claim, quote, document_text, answer, kind):
+        raise NotImplementedError
+"""
+
+
+def test_an_agent_and_a_judge_written_as_dataclasses_load(tmp_path: Path) -> None:
+    """A dataclass looks its module up in sys.modules while the class is built."""
+    (tmp_path / "dc_agent.py").write_text(DATACLASS_AGENT, encoding="utf-8")
+    (tmp_path / "dc_judge.py").write_text(DATACLASS_JUDGE, encoding="utf-8")
+    assert load_agent(f"{tmp_path / 'dc_agent.py'}:agent", task()).label == "dataclass-agent"
+    assert load_support_judge(f"{tmp_path / 'dc_judge.py'}:Judge").label == "dataclass-judge"
+
+
+def test_a_failed_load_leaves_no_module_behind(tmp_path: Path) -> None:
+    from isitright.packs.research.external import ExternalError
+
+    (tmp_path / "helper_of_broken.py").write_text("VALUE = 1\n", encoding="utf-8")
+    path = tmp_path / "broken_after_import.py"
+    path.write_text(
+        "import helper_of_broken\nraise ImportError('broken on purpose')\n", encoding="utf-8"
+    )
+    before = set(sys.modules)
+    with pytest.raises(ExternalError, match="broken on purpose"):
+        load_agent(f"{path}:agent", task())
+    assert set(sys.modules) - before == set()
+
+
+HELPER_USER = """\
+from helper import LABEL
+
+
+class Judge:
+    label = LABEL
+
+    def judge(self, claim, quote, document_text, answer, kind):
+        raise NotImplementedError
+
+
+judge = Judge()
+"""
+
+
+def test_each_folder_imports_its_own_helper(tmp_path: Path) -> None:
+    """Two folders, a json.py and a helper.py in each, the helpers different: each judge gets
+    the helper next to it, and neither helper is left in sys.modules."""
+    for name in ("a", "b"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "json.py").write_text(HELPER_USER, encoding="utf-8")
+        (folder / "helper.py").write_text(f"LABEL = {name!r}\n", encoding="utf-8")
+    assert load_support_judge(f"{tmp_path / 'a' / 'json.py'}:judge").label == "a"
+    assert load_support_judge(f"{tmp_path / 'b' / 'json.py'}:judge").label == "b"
+    assert load_support_judge(f"{tmp_path / 'a' / 'json.py'}:judge").label == "a"
+    assert "helper" not in sys.modules
+
+
+def test_a_helper_imported_inside_a_function_later_fails_loudly(tmp_path: Path) -> None:
+    (tmp_path / "late_helper.py").write_text("LABEL = 'late'\n", encoding="utf-8")
+    (tmp_path / "late.py").write_text(
+        "class Judge:\n"
+        "    label = 'late-judge'\n"
+        "    def judge(self, *args):\n"
+        "        import late_helper\n"
+        "        return late_helper.LABEL\n"
+        "judge = Judge()\n",
+        encoding="utf-8",
+    )
+    judge = load_support_judge(f"{tmp_path / 'late.py'}:judge")
+    with pytest.raises(ModuleNotFoundError, match="late_helper"):
+        judge.judge()

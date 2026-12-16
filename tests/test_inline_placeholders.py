@@ -81,9 +81,61 @@ def test_the_splice_replaces_an_identifier_and_never_a_literal_with_the_same_tex
 
 
 def test_the_splice_refuses_text_in_which_a_placeholder_is_missing() -> None:
-    with pytest.raises(inline.RealTableReference, match="2 tables to inline, 1 placeholders"):
+    with pytest.raises(inline.RealTableReference, match="__inline_ab_1__ 0 times"):
         inline._splice(
             "SELECT * FROM __inline_ab_0__",
             {"__inline_ab_0__": "(SELECT 1)", "__inline_ab_1__": "(SELECT 2)"},
             get_dialect("presto"),
         )
+
+
+def test_the_splice_refuses_one_placeholder_twice_and_another_not_at_all() -> None:
+    """The total count (two) matches the number of tables; each placeholder must still be once."""
+    with pytest.raises(inline.RealTableReference, match="__inline_ab_0__ 2 times") as caught:
+        inline._splice(
+            "SELECT * FROM __inline_ab_0__ AS a JOIN __inline_ab_0__ AS b ON a.x = b.x",
+            {"__inline_ab_0__": "(SELECT 1 AS x)", "__inline_ab_1__": "(SELECT 2 AS x)"},
+            get_dialect("presto"),
+        )
+    assert "__inline_ab_1__ 0 times" in str(caught.value)
+
+
+def test_the_nonce_in_a_comment_the_generator_drops_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BigQuery drops comments when the query is generated again: the text as written is checked."""
+    monkeypatch.setattr(inline, "_nonce", lambda: "0123456789abcdef")
+    sql = "SELECT id FROM items /* 0123456789abcdef */ WHERE note = 'x'"
+    dialect = get_dialect("bigquery")
+    db = parse_warehouse_schema(DDL["bigquery"], dialect)
+    tree = resolve_tables(parse_query(sql, dialect), db)
+    assert "0123456789abcdef" not in tree.sql(dialect=dialect.read)  # the comment is gone
+    columns = tuple(c.name for c in db.tables[0].columns)
+    state = DatabaseState((TableState(db.tables[0].name, columns, ((1, "a"),)),))
+    with pytest.raises(inline.PlaceholderCollision, match="placeholder marker"):
+        inline_sql(tree, dialect, db, state, source_sql=sql)
+
+
+def test_a_collision_at_confirmation_leaves_the_finding_unverified_and_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from isitright.core.evidence import DivergenceStatus
+    from isitright.packs.sql import check
+
+    from .test_warehouse_hosts import BQ_CROSS, BQ_DDL, BQ_LEFT, FakeClient, _host
+
+    monkeypatch.setattr(inline, "_nonce", lambda: "0123456789abcdef")
+    client = FakeClient()
+    report = check(
+        reference_sql=f"{BQ_LEFT} /* 0123456789abcdef */",
+        candidate_sql=BQ_CROSS,
+        dialect="bigquery",
+        ddl=BQ_DDL,
+        confirm=_host(client),
+    )
+    assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+    verification = report.findings[0].fidelity.verification
+    assert verification is not None and verification.status == "NOT_VERIFIED"
+    assert "refused" in verification.note and "placeholder marker" in verification.note
+    assert report.findings[0].fidelity.verified_on is None
+    assert client.calls == []  # no dry run, no query: nothing reached the warehouse

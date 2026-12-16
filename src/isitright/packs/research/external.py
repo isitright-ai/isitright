@@ -34,28 +34,69 @@ class ExternalError(ValueError):
     """The agent cannot be started or loaded: missing consent, a bad reference or command."""
 
 
+def _siblings(folder: Path, own: str) -> set[str]:
+    """Names a file in ``folder`` can import from its folder: modules and packages next to it."""
+    names = set()
+    for entry in folder.iterdir():
+        if entry.suffix == ".py" and entry.is_file():
+            names.add(entry.stem)
+        elif entry.is_dir() and (entry / "__init__.py").is_file():
+            names.add(entry.name)
+    names.discard(own)
+    return {name for name in names if name.isidentifier()}
+
+
+def _top(name: str) -> str:
+    return name.split(".", 1)[0]
+
+
+def _inside(module: ModuleType, folder: Path) -> bool:
+    location = getattr(module, "__file__", None)
+    return isinstance(location, str) and Path(location).resolve().is_relative_to(folder)
+
+
 def _import(where: str, label: str) -> ModuleType:
     """A module by name, or a ``.py`` file by its path under a name no other file can have.
 
-    The file's folder is on ``sys.path`` only while the file runs, so it can import a module next to
-    it; afterwards ``sys.path`` is as it was. Loading by path means a file named like an installed
-    module (``json.py``) is the file, and two files with one name in two folders are two modules.
+    Loading by path means a file named like an installed module (``json.py``) is the file, and two
+    files with one name in two folders are two modules. The module is registered under its name
+    while it runs (a dataclass needs that) and removed again if it fails. The file's folder is on
+    ``sys.path`` only while the file runs, so it can import a module next to it; the modules it
+    imported from its folder are taken out of ``sys.modules`` afterwards, so a file loaded later
+    from another folder imports its own ``helper.py``, not this one's. A sibling module must
+    therefore be imported when the file is loaded, not later inside a function. A sibling name
+    already imported from elsewhere before the load (a standard module) is not touched.
     """
     if not where.endswith(".py"):
         return importlib.import_module(where)
     path = Path(where).resolve()
+    folder = path.parent
     digest = hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:12]
     spec = importlib.util.spec_from_file_location(f"_isitright_{label}_{path.stem}_{digest}", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot import {path}")
     module = importlib.util.module_from_spec(spec)
-    folder = str(path.parent)
-    sys.path.insert(0, folder)
+    siblings = _siblings(folder, path.stem)
+    ours = {k: v for k, v in sys.modules.items() if _top(k) in siblings and _inside(v, folder)}
+    for name in ours:  # imported from this folder by other means: run this load on fresh copies
+        del sys.modules[name]
+    elsewhere = {k for k in sys.modules if _top(k) in siblings}
+    previous = sys.modules.get(spec.name)
+    sys.modules[spec.name] = module
+    sys.path.insert(0, str(folder))
     try:
         spec.loader.exec_module(module)
+    except BaseException:
+        if previous is None:
+            sys.modules.pop(spec.name, None)
+        else:
+            sys.modules[spec.name] = previous
+        raise
     finally:
-        sys.path.remove(folder)
-    sys.modules[spec.name] = module
+        sys.path.remove(str(folder))
+        for name in [k for k in sys.modules if _top(k) in siblings and k not in elsewhere]:
+            del sys.modules[name]
+        sys.modules.update(ours)
     return module
 
 

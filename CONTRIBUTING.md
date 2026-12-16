@@ -45,8 +45,9 @@ and 3.13, and on macOS (Apple Silicon) with the versions listed in its matrix. A
 cancelled before any step runs, with "The job was not acquired by Runner of type hosted", ran out of
 GitHub's runner capacity; it is not a test failure. Rerun the failed job.
 
-A second CI job, `dependency-audit`, exports `uv.lock` with hashes and checks every locked package
-with `pip-audit` against known vulnerabilities. A finding fails the job; an exception goes into
+A second CI job, `dependency-audit`, writes every package of `uv.lock` with its hashes and without
+environment markers (`tools/lock_requirements.py`, so a Windows-only package is audited on Linux
+too) and checks them with `pip-audit` against known vulnerabilities. A finding fails the job; an exception goes into
 `ci.yml` with the advisory id and the reason. Every action in `.github/workflows` is pinned to a
 commit, with the version tag in a comment (a test checks this): to update one, read the tag's commit
 (`gh api repos/OWNER/ACTION/git/ref/tags/vX.Y.Z`, dereferencing an annotated tag) and change both.
