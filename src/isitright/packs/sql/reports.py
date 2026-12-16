@@ -17,6 +17,7 @@ from isitright.core.evidence import (
     totals_of,
 )
 from isitright.core.paths import replay_placeholder
+from isitright.core.record import write_audit_record
 from isitright.core.replay import write_artifact
 from isitright.packs.sql.models import (
     SERIALIZED,
@@ -35,13 +36,15 @@ class ReportFormat(StrEnum):
 
 
 def case_audit(case: CaseReport) -> AuditReport:
+    # the engine the case ran on, as a suite states it, so that a check and a suite say the same
+    engine = case.extensions.get("sql", {}).get("execution_engine")
     return AuditReport(
         pack="sql",
         kind="case",
         cases=[case],
         totals=totals_of([case]),
         elapsed_seconds=case.elapsed_seconds,
-        metadata={},
+        metadata={"engine": engine} if isinstance(engine, str) else {},
     )
 
 
@@ -49,8 +52,12 @@ def write_case_report(
     result: CaseReport,
     output_dir: str | Path,
     report_format: ReportFormat = ReportFormat.BOTH,
+    *,
+    record: bool = True,
 ) -> list[Path]:
-    """Write requested formats plus the fixture and replay artifact; return the paths."""
+    """Write requested formats plus the fixture and replay artifact; return the paths. The audit
+    record of the case is written too (``record=False`` inside a suite, which has one record), and
+    is not among the paths."""
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -71,6 +78,8 @@ def write_case_report(
         path = destination / "case_report.md"
         path.write_text(render_case(case), encoding="utf-8")
         written.append(path)
+    if record:
+        write_audit_record(case_audit(case), destination)
     return written
 
 
@@ -98,7 +107,8 @@ def write_suite_report(
         path.write_text(render_suite(report), encoding="utf-8")
         written.append(path)
     for case, folder in zip(prepared, folders, strict=True):
-        written.extend(write_case_report(case, folder, report_format))
+        written.extend(write_case_report(case, folder, report_format, record=False))
+    write_audit_record(report, destination)
     return written
 
 

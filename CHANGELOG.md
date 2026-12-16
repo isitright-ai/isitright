@@ -7,6 +7,10 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### Audit record
+
+- **`audit-record.json`, `audit-record.md` and `audit-record.salt`** are written next to the report of every audit, for every pack: counts of the outcomes (no counterexample found, counterexample found, observed failure, no verdict, not supported), the version, the shared comparison settings and a keyed digest (HMAC-SHA-256) of the audited cases. The record holds no text of the report, so it can be committed to the repository of an eval set; the salt and the full report stay private. `isitright record publish` copies the record, `isitright record verify` checks it against the report and the salt. New schema `schemas/audit-record-1.schema.json`.
+
 ### Tests: parallel runs
 
 - `pytest-xdist` is in the `dev` extra, and `tests/conftest.py` keeps each test file on one worker and the files that can start a PostgreSQL server on one worker together (`uv run pytest -n 4 --dist loadgroup`). The default `uv run pytest` is unchanged and stays serial.

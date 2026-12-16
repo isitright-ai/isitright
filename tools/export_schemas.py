@@ -7,9 +7,13 @@ import json
 from pathlib import Path
 
 from isitright.core.evidence import AuditReport
+from isitright.core.record import AuditRecord
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMAS = {ROOT / "schemas" / "report-0.9.schema.json": AuditReport.model_json_schema()}
+SCHEMAS = {
+    ROOT / "schemas" / "report-0.9.schema.json": AuditReport.model_json_schema(),
+    ROOT / "schemas" / "audit-record-1.schema.json": AuditRecord.model_json_schema(),
+}
 
 
 def serialized(value: object) -> str:

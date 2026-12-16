@@ -21,3 +21,5 @@ release-readiness*
 .codex-*
 .hypothesis/
 /site/
+# the secret that checks an audit record
+audit-record.salt

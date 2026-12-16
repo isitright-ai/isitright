@@ -22,6 +22,15 @@ from isitright.core.evidence import (
     policy_triggered,
 )
 from isitright.core.paths import UnsafePathError
+from isitright.core.record import (
+    RECORD_SALT,
+    load_record,
+    load_report,
+    publish_record,
+    read_salt,
+    record_line,
+    verify_record,
+)
 from isitright.packs.data.cli import data_app
 from isitright.packs.research.cli import research_app
 from isitright.packs.sql import (
@@ -88,6 +97,10 @@ hints_app = typer.Typer(help="Propose hints with a model, then confirm them (lab
 agents_app.add_typer(hints_app, name="hints")
 app.add_typer(data_app, name="data")
 app.add_typer(research_app, name="research")
+record_app = typer.Typer(
+    help="Publish an audit record (counts only, safe to commit); check it against the full report."
+)
+app.add_typer(record_app, name="record")
 
 
 class Engine(StrEnum):
@@ -534,6 +547,7 @@ def check_command(
         _print_case_summary(result, output_dir)
     for path in written:
         typer.echo(f"Wrote {path}")
+    typer.echo(record_line(output_dir, "case_report.json"))
     if warning := domain_gate_warning([result], fail_on):
         typer.echo(warning, err=True)
     if result.divergence_status is DivergenceStatus.INCONCLUSIVE and engine is not Engine.SQLITE:
@@ -773,6 +787,70 @@ def suite_command(
         raise typer.Exit(EXIT_POLICY_TRIGGERED)
 
 
+@record_app.command("publish")
+def record_publish_command(
+    source: Annotated[
+        Path,
+        typer.Argument(
+            exists=True,
+            file_okay=False,
+            help="The output directory of an audit: it holds audit-record.json and .md.",
+        ),
+    ],
+    destination: Annotated[
+        Path, typer.Argument(help="Where to put the record, for example in an eval repository.")
+    ] = Path(".isitright"),
+) -> None:
+    """Put the audit record (counts only) of an audit into a folder you can commit. The record
+    is checked against its model and written again, and its page is generated from it: nothing is
+    copied as it is. The salt that checks it stays in the output directory with the full report."""
+    try:
+        copied = publish_record(source, destination)
+    except (OSError, ValueError) as error:
+        typer.echo(f"Publish error: {error}", err=True)
+        raise typer.Exit(EXIT_INVALID_INPUT) from error
+    for path in copied:
+        typer.echo(f"Wrote {path}")
+    typer.echo(
+        f"Keep {RECORD_SALT} and the full report private; they are what proves the record. "
+        "Add *.salt to .gitignore."
+    )
+
+
+@record_app.command("verify")
+def record_verify_command(
+    record: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
+    report: Annotated[
+        Path,
+        typer.Argument(
+            exists=True, dir_okay=False, readable=True, help="The full report (a report.json)."
+        ),
+    ],
+    salt_file: Annotated[
+        Path,
+        typer.Option("--salt-file", exists=True, dir_okay=False, help="The audit-record.salt."),
+    ],
+) -> None:
+    """Check that a record describes a full report: the counts, the settings, and the digest of
+    the cases, which needs the salt. Exit 0 when it does, 1 when it does not."""
+    try:
+        parsed = load_record(record)
+        audit = load_report(report)
+        problems = verify_record(parsed, audit, read_salt(salt_file))
+    except (OSError, ValueError) as error:
+        typer.echo(f"Verify error: {error}", err=True)
+        raise typer.Exit(EXIT_INVALID_INPUT) from error
+    if problems:
+        typer.echo("The record does not describe this report:")
+        for problem in problems:
+            typer.echo(f"  {problem}")
+        raise typer.Exit(EXIT_INTERNAL_ERROR)
+    typer.echo(
+        f"The record describes this report: {parsed.cases_audited} cases, "
+        "the same outcomes and the same digest of the cases."
+    )
+
+
 @sql_app.command("replay")
 def replay_command(
     report: Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)],
@@ -952,6 +1030,7 @@ def _print_suite_output(
                     f"  {marker} {case.case_id or 'unnamed':<{width}}  {_case_summary(case)}"
                 )
     typer.echo(f"Reports: {output_dir}")
+    typer.echo(record_line(output_dir, "suite_report.json"))
     if verbose and written:
         typer.echo("")
         typer.echo("Artifacts:")
@@ -1170,6 +1249,7 @@ def agents_run_command(
         typer.echo(f"Stopped: {stopping.run_stop_reason}.")
     typer.echo(f"Runs: {progress.runs}. Elapsed: {progress.elapsed()}.")
     typer.echo(f"Report: {output_dir / 'report.json'}")
+    typer.echo(record_line(output_dir))
     if case.divergence_status is DivergenceStatus.UNSUPPORTED:
         raise typer.Exit(EXIT_INVALID_INPUT)
     if case.divergence_status is DivergenceStatus.INCONCLUSIVE:
