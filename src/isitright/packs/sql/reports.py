@@ -36,13 +36,15 @@ class ReportFormat(StrEnum):
 
 
 def case_audit(case: CaseReport) -> AuditReport:
+    # the engine the case ran on, as a suite states it, so that a check and a suite say the same
+    engine = case.extensions.get("sql", {}).get("execution_engine")
     return AuditReport(
         pack="sql",
         kind="case",
         cases=[case],
         totals=totals_of([case]),
         elapsed_seconds=case.elapsed_seconds,
-        metadata={},
+        metadata={"engine": engine} if isinstance(engine, str) else {},
     )
 
 

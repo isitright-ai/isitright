@@ -2,6 +2,7 @@
   "$defs": {
     "Attempts": {
       "additionalProperties": false,
+      "description": "How many attempts the search made on a case: the fewest and the most. This is what was\ndone, not the budget that was configured.",
       "properties": {
         "maximum": {
           "minimum": 0,
@@ -31,6 +32,7 @@
           "type": "string"
         },
         "over": {
+          "const": "case id, task and inputs of every audited case, sorted by case id",
           "default": "case id, task and inputs of every audited case, sorted by case id",
           "title": "Over",
           "type": "string"
@@ -45,6 +47,211 @@
         "value"
       ],
       "title": "Commitment",
+      "type": "object"
+    },
+    "ComparisonSettings": {
+      "additionalProperties": false,
+      "description": "The settings of a comparison that a reader needs, each with its fixed set of values. The\npolicy of a case holds more (sort keys, column names, the collation of a table): none of that\nis taken. A setting left out is unknown: not disabled, and not at its default.",
+      "properties": {
+        "booleans_as_numbers": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Booleans As Numbers"
+        },
+        "column_vectors": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column Vectors"
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "enum": [
+                "positional",
+                "by_name",
+                "names_and_positions",
+                "contained"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Columns"
+        },
+        "empty_results_ignore_columns": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Empty Results Ignore Columns"
+        },
+        "float_absolute_tolerance": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Float Absolute Tolerance"
+        },
+        "float_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "exact",
+                "isclose"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Float Mode"
+        },
+        "float_relative_tolerance": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Float Relative Tolerance"
+        },
+        "nan_as_zero": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nan As Zero"
+        },
+        "null_as_zero": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Null As Zero"
+        },
+        "numeric_policy": {
+          "anyOf": [
+            {
+              "enum": [
+                "strict",
+                "by_value"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Numeric Policy"
+        },
+        "ordering": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "ordered",
+                "unordered"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ordering"
+        },
+        "rows_as_set": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rows As Set"
+        },
+        "vector_sort": {
+          "anyOf": [
+            {
+              "enum": [
+                "numeric",
+                "text"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vector Sort"
+        },
+        "vector_tolerance": {
+          "anyOf": [
+            {
+              "enum": [
+                "absolute",
+                "isclose"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vector Tolerance"
+        }
+      },
+      "title": "ComparisonSettings",
       "type": "object"
     },
     "Outcomes": {
@@ -85,6 +292,18 @@
       ],
       "title": "Outcomes",
       "type": "object"
+    },
+    "Pack": {
+      "description": "The packs a record names. Any other report is recorded as ``other``.",
+      "enum": [
+        "sql",
+        "mcp",
+        "data",
+        "research",
+        "other"
+      ],
+      "title": "Pack",
+      "type": "string"
     }
   },
   "additionalProperties": false,
@@ -109,24 +328,7 @@
       "$ref": "#/$defs/Commitment"
     },
     "comparison": {
-      "additionalProperties": {
-        "anyOf": [
-          {
-            "type": "boolean"
-          },
-          {
-            "type": "integer"
-          },
-          {
-            "type": "number"
-          },
-          {
-            "type": "string"
-          }
-        ]
-      },
-      "title": "Comparison",
-      "type": "object"
+      "$ref": "#/$defs/ComparisonSettings"
     },
     "created": {
       "format": "date",
@@ -165,6 +367,7 @@
       "type": "string"
     },
     "note": {
+      "const": "This record holds counts only. It does not contain the cases, and it cannot be used to repeat the audit.",
       "default": "This record holds counts only. It does not contain the cases, and it cannot be used to repeat the audit.",
       "title": "Note",
       "type": "string"
@@ -173,9 +376,7 @@
       "$ref": "#/$defs/Outcomes"
     },
     "pack": {
-      "pattern": "^[a-z][a-z0-9_]{0,31}$",
-      "title": "Pack",
-      "type": "string"
+      "$ref": "#/$defs/Pack"
     },
     "record_version": {
       "const": "1",

@@ -24,7 +24,7 @@ from isitright.core.evidence import (
 from isitright.core.paths import UnsafePathError
 from isitright.core.record import (
     RECORD_SALT,
-    AuditRecord,
+    load_record,
     publish_record,
     read_salt,
     record_line,
@@ -546,7 +546,7 @@ def check_command(
         _print_case_summary(result, output_dir)
     for path in written:
         typer.echo(f"Wrote {path}")
-    typer.echo(record_line(output_dir))
+    typer.echo(record_line(output_dir, "case_report.json"))
     if warning := domain_gate_warning([result], fail_on):
         typer.echo(warning, err=True)
     if result.divergence_status is DivergenceStatus.INCONCLUSIVE and engine is not Engine.SQLITE:
@@ -800,8 +800,9 @@ def record_publish_command(
         Path, typer.Argument(help="Where to put the record, for example in an eval repository.")
     ] = Path(".isitright"),
 ) -> None:
-    """Copy the audit record (counts only) out of an audit's output directory. The salt that
-    checks it stays in the output directory with the full report and is never copied."""
+    """Put the audit record (counts only) of an audit into a folder you can commit. The record
+    is checked against its model and written again, and its page is generated from it: nothing is
+    copied as it is. The salt that checks it stays in the output directory with the full report."""
     try:
         copied = publish_record(source, destination)
     except (OSError, ValueError) as error:
@@ -832,7 +833,7 @@ def record_verify_command(
     """Check that a record describes a full report: the counts, the settings, and the digest of
     the cases, which needs the salt. Exit 0 when it does, 1 when it does not."""
     try:
-        parsed = AuditRecord.model_validate_json(record.read_text(encoding="utf-8"))
+        parsed = load_record(record)
         audit = AuditReport.model_validate_json(report.read_text(encoding="utf-8"))
         problems = verify_record(parsed, audit, read_salt(salt_file))
     except (OSError, ValueError) as error:
@@ -1028,7 +1029,7 @@ def _print_suite_output(
                     f"  {marker} {case.case_id or 'unnamed':<{width}}  {_case_summary(case)}"
                 )
     typer.echo(f"Reports: {output_dir}")
-    typer.echo(record_line(output_dir))
+    typer.echo(record_line(output_dir, "suite_report.json"))
     if verbose and written:
         typer.echo("")
         typer.echo("Artifacts:")

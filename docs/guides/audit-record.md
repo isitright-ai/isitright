@@ -40,20 +40,27 @@ rate, and the record never calls it one. Each outcome is explained in the page:
 | Not supported | The case uses something isitright cannot run yet |
 
 Besides the counts the record has the date, the isitright and report-schema versions, the pack, the
-engine (SQL), the comparison settings the cases share (for example `numeric_policy = by_value`), the
-fewest and most attempts a case took, and the digest.
+engine (SQL), the shared comparison settings, the fewest and most attempts a case took, and the
+digest. The attempts are the attempts that were made, not the budget that was configured. The
+settings are shared settings only: a setting that the cases do not all share is not listed, and a
+setting that is not listed is not "disabled", "irrelevant" or "at its default": it is unknown. When the
+engine is DuckDB, the evidence is emulated: DuckDB runs other databases as an emulation, so a
+counterexample found there is not confirmed on the real engine.
 
 ## What it does not say
 
 Not recorded: case ids, questions, queries, programs and agent code, table and column names, data
-and worlds, the outcome of any single case, findings, headlines and error messages, the random seed,
-and paths and the names of databases and files. This is a property of the model, not of a filter:
-every field is a number, a fixed word, a version, a date, a short list of settings or a digest, and
-the model refuses any other field (`schemas/audit-record-1.schema.json`). A test fills an audit with
-marker strings and fails if one reaches a record.
+and worlds, findings, headlines and error messages, the random seed, and paths and the names of
+databases and files. This is a property of the model, not of a filter: every field is a number, a
+fixed word, a version, a date, a short list of settings from a closed list, or a digest, and the
+model refuses any other field or value (`schemas/audit-record-1.schema.json`). A test fills an audit
+with marker strings and fails if one reaches a record.
 
-What a reader can still learn: how many cases there are, the share in each outcome, the version
-and the settings. The record cannot be used to repeat the audit.
+The record contains no explicit per-case outcomes. However, aggregate counts may reveal individual
+outcomes when combined with other information about the suite. For example, a suite of one case, or a
+count that someone can match against a public benchmark, says what happened to those cases. The record
+cannot be used to repeat the audit. Publish it only when the counts and the number of cases may be
+public.
 
 ## Put it in the repository of an eval set
 
@@ -61,9 +68,16 @@ and the settings. The record cannot be used to repeat the audit.
 isitright record publish out/ .isitright
 ```
 
-copies `audit-record.json` and `audit-record.md` from the audit's output directory `out/` into
-`.isitright/`, and never the salt (it refuses a destination that already holds one). Add `*.salt` and
-the output directory to `.gitignore`, then commit `.isitright/`.
+reads `audit-record.json` from the audit's output directory `out/`, checks that it is a valid record,
+and writes the validated record and a Markdown page generated from it into `.isitright/`. It never
+copies a file as it is, never writes the salt (it refuses a destination that already holds one), and
+refuses a record that has any field or value outside the model. Add `audit-record.salt` and the output
+directory to `.gitignore` (isitright's own `.gitignore` already lists the salt), then commit
+`.isitright/`.
+
+The salt is created with owner-only permissions where the system supports them. Windows does not apply
+POSIX file modes, so the owner-only setting does not apply there: keep the output directory in a folder only you
+can read.
 
 ## Check a record
 
@@ -75,12 +89,19 @@ isitright record verify .isitright/audit-record.json out/suite_report.json --sal
 
 It recomputes the counts, the settings and the digest from the report and says what differs
 (exit code 1), or that the record describes the report (exit code 0). The digest is a keyed hash
-(HMAC-SHA-256) of every audited case's id, task and inputs. Without the salt nobody can recompute it,
-so nobody can confirm a guess of your eval set, not even from a public benchmark, and nobody can
-use the digest to look for the set. With the salt and the report, an auditor you trust can.
+(HMAC-SHA-256) of every audited case's id, task and inputs. A match proves that the record was made from
+that report, with that salt. It does not prove that the audit was run honestly, that the eval set is any
+good, or who made the record. Without the salt nobody can recompute the digest, so nobody can confirm a
+guess of your eval set, not even from a public benchmark, and nobody can use the digest to look for the
+set. With the salt and the report, an auditor you trust can.
+
+Verification needs the full JSON report. With `--format markdown`, isitright writes the Markdown report
+only and the record says so on the command line: the audit is recorded, but it cannot be verified later
+unless you also keep the JSON report. isitright does not write an extra private JSON file for that case.
 
 !!! warning "What this does not protect against"
     A record is not signed. Anyone can edit the JSON file in a repository; the edit shows in the
-    version history, and `record verify` shows it to anyone who has the report and the salt. A salt
-    that leaks lets someone who also holds a guess of the set confirm it. Keep the salt as you keep
-    any secret, and use a new audit (a new salt) if it is exposed.
+    version history, and `record verify` shows it to anyone who has the report and the salt. The record
+    gives the day it was made, not the time, so it cannot order two audits made on one day. A salt that
+    leaks lets someone who also holds a guess of the set confirm it. Keep the salt as you keep any
+    secret, and use a new audit (a new salt) if it is exposed.

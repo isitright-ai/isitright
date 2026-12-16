@@ -5,16 +5,19 @@ A record holds counts only, so it can sit in the repository of an eval set ("thi
 with isitright; no counterexample was found in 91% of its cases") without publishing the set or
 giving anyone what they need to repeat the audit.
 
-What makes that safe is the shape of the model, not a list of things to remove: every field is a
-number, a fixed word, a version, a date, a setting taken from a short list, or a digest. No field
-can hold text from a report, and the model refuses any other field. What the record leaves out is
-listed in ``NOT_RECORDED``.
+What makes that safe is the shape of the model, not a list of things to remove. Every field is a
+number, a member of a fixed set of words, a version, a date, or a digest; the settings of a
+comparison are a closed model with a fixed set of values each. No field can hold text from a report,
+the model refuses any other field, and the published JSON schema says the same. ``publish_record``
+validates a record against this model and regenerates its page, so a file that merely has the right
+name is never copied. What the record leaves out is listed in ``NOT_RECORDED``.
 
 Checking. The record carries a keyed digest (HMAC-SHA-256) of the audited cases. The key is a salt
 that is written next to the full report and never into the record. Whoever holds the report and the
-salt can run ``isitright record verify`` and learn that the record describes that report; nobody
+salt can run ``isitright record verify`` and learn that the record was made from that report; nobody
 else can confirm a guess of the eval set, even from a public benchmark, because without the salt
-the digest cannot be recomputed.
+the digest cannot be recomputed. A record is not signed, and it does not prove that the audit was
+run honestly.
 """
 
 from __future__ import annotations
@@ -24,13 +27,13 @@ import hashlib
 import hmac
 import json
 import os
-import re
 import secrets
 from datetime import UTC, date, datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, field_validator
+from pydantic import ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from isitright.__about__ import __version__
 from isitright.core.evidence import AuditReport, CaseReport, Closed, DivergenceStatus
@@ -39,8 +42,6 @@ RECORD_VERSION: Literal["1"] = "1"
 RECORD_JSON = "audit-record.json"
 RECORD_MARKDOWN = "audit-record.md"
 RECORD_SALT = "audit-record.salt"
-PUBLIC_FILES = (RECORD_JSON, RECORD_MARKDOWN)
-"""What may be committed. The salt never is."""
 
 NOT_RECORDED = (
     "case ids",
@@ -48,7 +49,7 @@ NOT_RECORDED = (
     "queries, programs and agent code",
     "table and column names",
     "data and worlds",
-    "the outcome of any single case",
+    "explicit per-case outcomes",
     "findings, headlines and error messages",
     "the random seed",
     "paths and the names of databases and files",
@@ -57,29 +58,50 @@ NOTE = (
     "This record holds counts only. It does not contain the cases, and it cannot be used to repeat "
     "the audit."
 )
+INFERENCE = (
+    "The record contains no explicit per-case outcomes. However, aggregate counts may reveal "
+    "individual outcomes when combined with other information about the suite: with one case, or "
+    "when every case has the same outcome, they do."
+)
 COMMITMENT_OVER = "case id, task and inputs of every audited case, sorted by case id"
 
 _VERSION = r"^[0-9][0-9A-Za-z.+-]{0,31}$"
-_WORD = r"^[a-z][a-z0-9_]{0,31}$"
-_ENGINES = frozenset({"sqlite", "postgres", "duckdb"})
-# The settings of a comparison that a reader needs, by name. A policy holds more (sort keys,
-# column names, the collation of a table): none of that is taken.
-_COMPARISON_KEYS = (
-    "columns",
-    "ordering",
-    "float_mode",
-    "float_relative_tolerance",
-    "float_absolute_tolerance",
-    "numeric_policy",
-    "column_vectors",
-    "null_as_zero",
-    "nan_as_zero",
-    "booleans_as_numbers",
-    "rows_as_set",
-    "vector_tolerance",
-    "vector_sort",
-    "empty_results_ignore_columns",
-)
+
+
+class Pack(StrEnum):
+    """The packs a record names. Any other report is recorded as ``other``."""
+
+    SQL = "sql"
+    MCP = "mcp"
+    DATA = "data"
+    RESEARCH = "research"
+    OTHER = "other"
+
+
+class ComparisonSettings(Closed):
+    """The settings of a comparison that a reader needs, each with its fixed set of values. The
+    policy of a case holds more (sort keys, column names, the collation of a table): none of that
+    is taken. A setting left out is unknown: not disabled, and not at its default."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    columns: Literal["positional", "by_name", "names_and_positions", "contained"] | None = None
+    ordering: Literal["auto", "ordered", "unordered"] | None = None
+    float_mode: Literal["exact", "isclose"] | None = None
+    float_relative_tolerance: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    float_absolute_tolerance: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    numeric_policy: Literal["strict", "by_value"] | None = None
+    column_vectors: bool | None = None
+    null_as_zero: bool | None = None
+    nan_as_zero: bool | None = None
+    booleans_as_numbers: bool | None = None
+    rows_as_set: bool | None = None
+    vector_tolerance: Literal["absolute", "isclose"] | None = None
+    vector_sort: Literal["numeric", "text"] | None = None
+    empty_results_ignore_columns: bool | None = None
+
+    def listed(self) -> dict[str, Any]:
+        return self.model_dump(exclude_none=True)
 
 
 class Outcomes(Closed):
@@ -109,13 +131,22 @@ _OUTCOME_OF = {
 
 
 class Attempts(Closed):
+    """How many attempts the search made on a case: the fewest and the most. This is what was
+    done, not the budget that was configured."""
+
     minimum: int = Field(ge=0)
     maximum: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.minimum > self.maximum:
+            raise ValueError("the fewest attempts exceed the most")
+        return self
 
 
 class Commitment(Closed):
     method: Literal["HMAC-SHA-256"] = "HMAC-SHA-256"
-    over: str = COMMITMENT_OVER
+    over: Annotated[str, Field(json_schema_extra={"const": COMMITMENT_OVER})] = COMMITMENT_OVER
     value: str = Field(pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("over")
@@ -131,7 +162,8 @@ class AuditRecord(Closed):
     isitright_version: str = Field(pattern=_VERSION)
     report_schema_version: str = Field(pattern=_VERSION)
     created: date
-    pack: str = Field(pattern=_WORD)
+    """The day, not the time of day."""
+    pack: Pack
     kind: Literal["case", "suite", "scenario"]
     cases_audited: int = Field(ge=0)
     outcomes: Outcomes
@@ -140,9 +172,11 @@ class AuditRecord(Closed):
     Not a share of cases that are correct: see ``Outcomes``."""
     attempts_per_case: Attempts | None = None
     engine: Literal["sqlite", "postgres", "duckdb"] | None = None
-    comparison: dict[str, bool | int | float | str] = Field(default_factory=dict)
+    """DuckDB runs other databases as a labeled emulation: its findings are emulated evidence."""
+    comparison: ComparisonSettings = Field(default_factory=ComparisonSettings)
+    """The settings every case states and agrees on. Not all settings."""
     commitment: Commitment
-    note: str = NOTE
+    note: Annotated[str, Field(json_schema_extra={"const": NOTE})] = NOTE
 
     @field_validator("note")
     @classmethod
@@ -150,6 +184,21 @@ class AuditRecord(Closed):
         if value != NOTE:
             raise ValueError("the note is fixed text")
         return value
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.outcomes.total() != self.cases_audited:
+            raise ValueError("the outcomes do not add up to the cases audited")
+        expected = (
+            round(100 * self.outcomes.no_counterexample_found / self.cases_audited, 1)
+            if self.cases_audited
+            else None
+        )
+        if self.share_without_counterexample_percent != expected:
+            raise ValueError("the percentage does not agree with the counts")
+        if self.cases_audited == 0 and self.attempts_per_case is not None:
+            raise ValueError("an audit of no cases has no attempts")
+        return self
 
 
 def commitment_value(report: AuditReport, salt: bytes) -> str:
@@ -163,21 +212,22 @@ def commitment_value(report: AuditReport, salt: bytes) -> str:
     return hmac.new(salt, message.encode("ascii"), hashlib.sha256).hexdigest()
 
 
-def _agreed_comparison(cases: list[CaseReport]) -> dict[str, bool | int | float | str]:
-    """The comparison settings that every case states and agrees on, from the whitelist."""
-    agreed: dict[str, bool | int | float | str] = {}
+def _agreed_comparison(cases: list[CaseReport]) -> ComparisonSettings:
+    """The comparison settings that every case states, agrees on and states in a permitted value.
+    A value that is not one of the permitted ones (any other text, a wrong type) is left out."""
+    agreed: dict[str, Any] = {}
     if not cases:
-        return agreed
-    for key in _COMPARISON_KEYS:
-        values = [c.comparison_policy.get(key) for c in cases]
-        first = values[0]
-        if first is None or any(v != first for v in values):
+        return ComparisonSettings()
+    for key in ComparisonSettings.model_fields:
+        first = cases[0].comparison_policy.get(key)
+        if first is None or any(c.comparison_policy.get(key) != first for c in cases):
             continue
-        if isinstance(first, bool | int | float):
-            agreed[key] = first
-        elif isinstance(first, str) and len(first) <= 32 and first.replace("_", "").isalnum():
-            agreed[key] = first  # an enum word such as "positional"
-    return agreed
+        try:
+            ComparisonSettings.model_validate({key: first})
+        except ValidationError:
+            continue
+        agreed[key] = first
+    return ComparisonSettings.model_validate(agreed)
 
 
 def build_record(
@@ -190,12 +240,12 @@ def build_record(
     total = len(report.cases)
     attempts = [case.search.attempts for case in report.cases]
     engine = report.metadata.get("engine")
-    pack = report.pack.lower() if re.fullmatch(_WORD, report.pack.lower()) else "other"
+    known = {pack.value for pack in Pack}
     return AuditRecord(
         isitright_version=version or __version__,
         report_schema_version=report.schema_version,
         created=created or datetime.now(UTC).date(),
-        pack=pack,
+        pack=Pack(report.pack) if report.pack in known else Pack.OTHER,
         kind=report.kind,
         cases_audited=total,
         outcomes=outcomes,
@@ -205,10 +255,15 @@ def build_record(
         attempts_per_case=(
             Attempts(minimum=min(attempts), maximum=max(attempts)) if attempts else None
         ),
-        engine=engine if engine in _ENGINES else None,
+        engine=engine if engine in ("sqlite", "postgres", "duckdb") else None,
         comparison=_agreed_comparison(report.cases),
         commitment=Commitment(value=commitment_value(report, salt)),
     )
+
+
+def record_json(record: AuditRecord) -> str:
+    data = record.model_dump(mode="json", exclude_none=True)
+    return json.dumps(data, indent=2, sort_keys=True) + "\n"
 
 
 def render_markdown(record: AuditRecord) -> str:
@@ -220,7 +275,7 @@ def render_markdown(record: AuditRecord) -> str:
         "# isitright audit record",
         "",
         f"On {record.created.isoformat()}, isitright {record.isitright_version} audited {total} "
-        f"case{'' if total == 1 else 's'} of an eval set ({record.pack}, {record.kind}). "
+        f"case{'' if total == 1 else 's'} of an eval set ({record.pack.value}, {record.kind}). "
         "The cases are not published.",
         "",
     ]
@@ -251,16 +306,37 @@ def render_markdown(record: AuditRecord) -> str:
     ]
     if record.attempts_per_case is not None:
         a = record.attempts_per_case
-        lines += [f"Search per case: {a.minimum} to {a.maximum} attempts.", ""]
-    if record.engine is not None:
+        lines += [
+            f"Attempts made per case: {a.minimum} to {a.maximum}. This is what the search did, "
+            "not necessarily the budget that was configured.",
+            "",
+        ]
+    if record.engine == "duckdb":
+        lines += [
+            "Engine: duckdb. DuckDB runs other databases as an emulation, so counterexamples "
+            "found there are emulated evidence, not confirmed on the real engine.",
+            "",
+        ]
+    elif record.engine is not None:
         lines += [f"Engine: {record.engine}.", ""]
-    if record.comparison:
-        settings = ", ".join(f"{k} = {v}" for k, v in sorted(record.comparison.items()))
-        lines += [f"Comparison: {settings}.", ""]
+    settings = record.comparison.listed()
+    if settings:
+        listed = ", ".join(
+            f"{key} = {str(value).lower() if isinstance(value, bool) else value}"
+            for key, value in sorted(settings.items())
+        )
+        lines += [
+            "Shared comparison settings only (a setting is listed when every case states it with "
+            "the same value; a setting that is not listed is unknown, not disabled and not at "
+            f"its default): {listed}.",
+            "",
+        ]
     lines += [
         "## What this record is",
         "",
         NOTE + " Not recorded: " + "; ".join(NOT_RECORDED) + ".",
+        "",
+        INFERENCE,
         "",
         "The record carries a keyed digest of the audited cases "
         f"(`{record.commitment.method}`, over the {COMMITMENT_OVER}):",
@@ -268,11 +344,24 @@ def render_markdown(record: AuditRecord) -> str:
         f"`{record.commitment.value}`",
         "",
         "The key is a secret kept by the owner of the eval set. With the full report and the key, "
-        "`isitright record verify` confirms that this record describes that report. Without the "
-        "key, nobody can confirm a guess of the eval set.",
+        "`isitright record verify` confirms that this record was made from that report. Without "
+        "the key, nobody can confirm a guess of the eval set. The record is not signed, and it "
+        "gives the day it was made, not the time.",
         "",
     ]
     return "\n".join(lines)
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """Create the file readable by its owner only, from the start (where the platform has the
+    notion: Windows does not apply the mode)."""
+    descriptor = os.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600
+    )
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o600)  # a file that existed keeps its old mode otherwise
 
 
 def write_audit_record(
@@ -286,23 +375,25 @@ def write_audit_record(
     salt = secrets.token_bytes(32)
     record = build_record(normalized, salt, created=created)
     paths = [directory / RECORD_JSON, directory / RECORD_MARKDOWN, directory / RECORD_SALT]
-    paths[0].write_text(
-        json.dumps(record.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    paths[0].write_text(record_json(record), encoding="utf-8")
     paths[1].write_text(render_markdown(record), encoding="utf-8")
-    paths[2].write_text(salt.hex() + "\n", encoding="ascii")
-    with contextlib.suppress(OSError):
-        os.chmod(paths[2], 0o600)  # where the platform has the notion
+    _write_private(paths[2], (salt.hex() + "\n").encode("ascii"))
     return paths
 
 
-def record_line(directory: Path) -> str:
-    """The line a command prints so that nobody has to know the record exists."""
-    return (
+def record_line(directory: Path, report: str = "report.json") -> str:
+    """The line a command prints so that nobody has to know the record exists. ``report`` is the
+    full JSON report beside it: without that file the record cannot be verified later."""
+    line = (
         f"Audit record: {directory / RECORD_MARKDOWN} (counts only; keep {RECORD_SALT} and the "
         "full report private)"
     )
+    if not (directory / report).is_file():
+        line += (
+            f". {report} was not written, so this record cannot be verified later: `record "
+            "verify` needs the full JSON report"
+        )
+    return line
 
 
 def read_salt(path: Path) -> bytes:
@@ -316,9 +407,21 @@ def read_salt(path: Path) -> bytes:
     return salt
 
 
+def load_record(path: Path) -> AuditRecord:
+    """A record read from a file and checked against the model. The error names the fields that
+    are wrong, never their contents."""
+    try:
+        return AuditRecord.model_validate_json(path.read_text(encoding="utf-8"))
+    except ValidationError as error:
+        fields = sorted({".".join(str(p) for p in e["loc"]) or "the JSON" for e in error.errors()})
+        raise ValueError(f"{path} is not a valid audit record (see: {', '.join(fields)})") from None
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} is not a valid audit record (not UTF-8 text)") from None
+
+
 def verify_record(record: AuditRecord, report: AuditReport, salt: bytes) -> list[str]:
     """What differs between the record and the numbers recomputed from the report and the salt:
-    an empty list means it describes that report. A value of the digest is never printed."""
+    an empty list means it was made from that report. A value of the digest is never printed."""
     expected = build_record(report, salt, created=record.created, version=record.isitright_version)
     problems: list[str] = []
     for name in AuditRecord.model_fields:
@@ -339,23 +442,23 @@ def verify_record(record: AuditRecord, report: AuditReport, salt: bytes) -> list
 
 def _plain(value: Any) -> str:
     if hasattr(value, "model_dump"):
-        return json.dumps(value.model_dump(mode="json"), sort_keys=True)
+        return json.dumps(value.model_dump(mode="json", exclude_none=True), sort_keys=True)
     return str(value)
 
 
 def publish_record(source: Path, destination: Path) -> list[Path]:
-    """Copy the two publishable files into ``destination`` (for example ``.isitright``). The salt
-    stays where it is, and a salt found in ``destination`` is an error: it would be committed."""
-    for name in PUBLIC_FILES:
-        if not (source / name).is_file():
-            raise FileNotFoundError(f"{source / name} does not exist")
+    """Put a record into ``destination`` (for example ``.isitright``): the JSON of ``source`` is
+    loaded and checked against the model, written again from the validated record, and the page is
+    generated from it. Nothing is copied from the source as it is. The salt stays where it is, and
+    a salt found in ``destination`` is an error: it would be committed."""
+    if not (source / RECORD_JSON).is_file():
+        raise FileNotFoundError(f"{source / RECORD_JSON} does not exist")
+    record = load_record(source / RECORD_JSON)
     destination.mkdir(parents=True, exist_ok=True)
     stray = list(destination.glob("*.salt"))
     if stray:
         raise ValueError(f"{stray[0]} is a salt: take it out of {destination} before publishing")
-    copied = []
-    for name in PUBLIC_FILES:
-        target = destination / name
-        target.write_bytes((source / name).read_bytes())
-        copied.append(target)
-    return copied
+    written = [destination / RECORD_JSON, destination / RECORD_MARKDOWN]
+    written[0].write_text(record_json(record), encoding="utf-8")
+    written[1].write_text(render_markdown(record), encoding="utf-8")
+    return written

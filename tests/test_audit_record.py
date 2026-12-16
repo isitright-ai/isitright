@@ -17,17 +17,21 @@ import pytest
 from pydantic import ValidationError
 
 from isitright import SuiteCase, check_suite
-from isitright.core.evidence import AuditReport
+from isitright.core.evidence import AuditReport, DivergenceStatus
 from isitright.core.record import (
     NOT_RECORDED,
     RECORD_JSON,
     RECORD_MARKDOWN,
     RECORD_SALT,
     AuditRecord,
+    ComparisonSettings,
+    Pack,
     build_record,
     commitment_value,
     publish_record,
     read_salt,
+    record_json,
+    record_line,
     render_markdown,
     verify_record,
     write_audit_record,
@@ -232,24 +236,25 @@ def test_a_record_refuses_a_field_it_does_not_know(report: AuditReport) -> None:
 
 def test_the_comparison_settings_are_named_and_only_those(report: AuditReport) -> None:
     record = build_record(report, SALT)
-    assert set(record.comparison) <= {
+    assert set(record.comparison.listed()) <= {
         "columns", "ordering", "float_mode", "float_relative_tolerance",
         "float_absolute_tolerance", "numeric_policy", "column_vectors", "null_as_zero",
         "nan_as_zero", "booleans_as_numbers", "rows_as_set", "vector_tolerance", "vector_sort",
         "empty_results_ignore_columns",
     }  # fmt: skip
-    assert record.comparison["columns"] == "positional"
-    assert "order_keys" not in record.comparison and "collation_unknown" not in record.comparison
+    assert record.comparison.columns == "positional"
+    listed = record.comparison.listed()
+    assert "order_keys" not in listed and "collation_unknown" not in listed
 
 
 def test_settings_the_cases_disagree_on_are_left_out(report: AuditReport) -> None:
     changed = report.model_copy(deep=True)
     changed.cases[0].comparison_policy["numeric_policy"] = "by_value"
-    assert "numeric_policy" in build_record(report, SALT).comparison
-    assert "numeric_policy" not in build_record(changed, SALT).comparison
+    assert "numeric_policy" in build_record(report, SALT).comparison.listed()
+    assert "numeric_policy" not in build_record(changed, SALT).comparison.listed()
 
 
-def test_an_engine_or_pack_name_that_is_not_a_known_word_is_not_copied(
+def test_an_engine_or_pack_name_with_odd_characters_is_not_copied(
     report: AuditReport,
 ) -> None:
     odd = report.model_copy(deep=True)
@@ -279,6 +284,12 @@ def test_the_page_says_what_each_outcome_means_in_plain_words(report: AuditRepor
     for kept_out in NOT_RECORDED:
         assert kept_out in page
     assert not re.search(r"\bpass(es|ed)?\b", page, re.I)
+    assert "Attempts made per case:" in page
+    assert "not necessarily the budget that was configured" in page
+    assert "Shared comparison settings only" in page
+    assert "not disabled and not at its default" in page
+    assert "no explicit per-case outcomes. However, aggregate counts may reveal" in page
+    assert "not signed" in page and "not the time" in page
 
 
 # --- the digest -----------------------------------------------------------------------------------
@@ -503,3 +514,381 @@ def test_the_research_command_writes_a_record(tmp_path: Path) -> None:
     assert done.returncode in (0, 3), done.stdout + done.stderr
     _check_pack_output(out, "research", "report.json", "case")
     assert "Audit record:" in done.stdout
+
+
+# --- review of the record: the model is closed ----------------------------------------------------
+
+
+def _record_data(report: AuditReport) -> dict[str, Any]:
+    return build_record(report, SALT, created=date(2026, 12, 15)).model_dump(
+        mode="json", exclude_none=True
+    )
+
+
+def test_a_pack_name_that_is_valid_but_unknown_is_recorded_as_other(report: AuditReport) -> None:
+    for name in ("privateproject", "orders", "sql2"):
+        odd = report.model_copy(update={"pack": name})
+        assert build_record(odd, SALT).pack.value == "other"
+    data = _record_data(report)
+    for name in ("private_project", "privateproject", "SQL"):
+        with pytest.raises(ValidationError):
+            AuditRecord.model_validate({**data, "pack": name})
+
+
+def test_the_packs_a_record_names_are_the_packs_there_are(report: AuditReport) -> None:
+    assert {p.value for p in Pack} == {"sql", "mcp", "data", "research", "other"}
+    assert build_record(report, SALT).pack is Pack.SQL
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("numeric_policy", "customer_name"),
+        ("columns", "orders_by_customer"),
+        ("ordering", "private"),
+        ("float_mode", "acme"),
+        ("vector_sort", "zzprivate"),
+        ("column_vectors", "yes"),
+        ("rows_as_set", 1),
+        ("float_absolute_tolerance", "0.1"),
+        ("float_relative_tolerance", -1.0),
+        ("float_absolute_tolerance", float("nan")),
+        ("float_relative_tolerance", float("inf")),
+    ],
+)
+def test_a_private_string_in_a_recognized_setting_is_not_disclosed(
+    report: AuditReport, setting: str, value: Any
+) -> None:
+    changed = report.model_copy(deep=True)
+    for case in changed.cases:
+        case.comparison_policy[setting] = value
+    record = build_record(changed, SALT)
+    assert setting not in record.comparison.listed()
+    text = record_json(record) + render_markdown(record)
+    if isinstance(value, str):
+        assert value not in text
+
+
+def test_a_permitted_value_of_a_setting_is_listed(report: AuditReport) -> None:
+    changed = report.model_copy(deep=True)
+    for case in changed.cases:
+        case.comparison_policy.update(
+            {"numeric_policy": "by_value", "float_absolute_tolerance": 0.01, "column_vectors": True}
+        )
+    listed = build_record(changed, SALT).comparison.listed()
+    assert listed["numeric_policy"] == "by_value" and listed["float_absolute_tolerance"] == 0.01
+    assert listed["column_vectors"] is True
+
+
+def test_an_arbitrary_comparison_key_or_value_in_a_loaded_record_is_rejected(
+    report: AuditReport,
+) -> None:
+    data = _record_data(report)
+    for comparison in (
+        {"customer": "acme"},
+        {"numeric_policy": "customer_name"},
+        {"columns": ["a"]},
+        {"float_absolute_tolerance": -1},
+        {"column_vectors": "true"},
+    ):
+        with pytest.raises(ValidationError):
+            AuditRecord.model_validate({**data, "comparison": comparison})
+
+
+def test_the_values_of_the_settings_are_those_of_the_sql_pack() -> None:
+    """The record is pack-neutral and lists the values itself; this keeps them from drifting."""
+    from typing import get_args
+
+    from isitright.packs.sql.models import (
+        ColumnComparisonPolicy,
+        FloatComparisonMode,
+        NumericPolicy,
+        OrderingPolicy,
+        VectorSort,
+        VectorTolerance,
+    )
+
+    def values(name: str) -> set[str]:
+        annotation = ComparisonSettings.model_fields[name].annotation
+        return {a for a in get_args(annotation) if isinstance(a, str)} or {
+            a for arg in get_args(annotation) for a in get_args(arg) if isinstance(a, str)
+        }
+
+    for name, enum in (
+        ("columns", ColumnComparisonPolicy),
+        ("ordering", OrderingPolicy),
+        ("float_mode", FloatComparisonMode),
+        ("numeric_policy", NumericPolicy),
+        ("vector_tolerance", VectorTolerance),
+        ("vector_sort", VectorSort),
+    ):
+        assert values(name) == {member.value for member in enum}, name
+
+
+def test_a_record_whose_numbers_disagree_is_rejected(report: AuditReport) -> None:
+    data = _record_data(report)
+    assert data["cases_audited"] >= 1
+    broken = [
+        {**data, "cases_audited": data["cases_audited"] + 1},
+        {
+            **data,
+            "outcomes": {**data["outcomes"], "no_verdict": data["outcomes"]["no_verdict"] + 1},
+        },
+        {**data, "share_without_counterexample_percent": 99.9},
+        {**data, "share_without_counterexample_percent": None},
+        {**data, "attempts_per_case": {"minimum": 5, "maximum": 4}},
+    ]
+    for candidate in broken:
+        with pytest.raises(ValidationError):
+            AuditRecord.model_validate(candidate)
+    empty = {
+        **data,
+        "cases_audited": 0,
+        "outcomes": dict.fromkeys(data["outcomes"], 0),
+        "share_without_counterexample_percent": None,
+    }
+    with pytest.raises(ValidationError, match="no attempts"):
+        AuditRecord.model_validate({**empty, "attempts_per_case": {"minimum": 0, "maximum": 1}})
+    with pytest.raises(ValidationError):
+        AuditRecord.model_validate({**empty, "share_without_counterexample_percent": 0.0})
+    empty.pop("attempts_per_case", None)
+    assert AuditRecord.model_validate(empty).cases_audited == 0
+
+
+def test_all_five_outcomes_are_counted(report: AuditReport) -> None:
+    template = report.cases[0]
+    statuses = [
+        DivergenceStatus.NOT_FOUND_WITHIN_BUDGET,
+        DivergenceStatus.NOT_FOUND_WITHIN_BUDGET,
+        DivergenceStatus.COUNTEREXAMPLE_FOUND,
+        DivergenceStatus.OBSERVED_FAILURE,
+        DivergenceStatus.INCONCLUSIVE,
+        DivergenceStatus.INCONCLUSIVE,
+        DivergenceStatus.INCONCLUSIVE,
+        DivergenceStatus.UNSUPPORTED,
+    ]
+    cases = [
+        template.model_copy(update={"case_id": f"s{i}", "divergence_status": status})
+        for i, status in enumerate(statuses)
+    ]
+    synthetic = report.model_copy(update={"cases": cases})
+    o = build_record(synthetic, SALT).outcomes
+    assert (
+        o.no_counterexample_found,
+        o.counterexample_found,
+        o.observed_failure,
+        o.no_verdict,
+        o.not_supported,
+    ) == (2, 1, 1, 3, 1)
+    assert build_record(synthetic, SALT).share_without_counterexample_percent == 25.0
+
+
+# --- the schema says the same ---------------------------------------------------------------------
+
+
+def _schema_errors(candidate: dict[str, Any]) -> list[str]:
+    import jsonschema
+
+    schema = json.loads((ROOT / "schemas" / "audit-record-1.schema.json").read_text("utf-8"))
+    return [e.message for e in jsonschema.Draft202012Validator(schema).iter_errors(candidate)]
+
+
+def test_the_public_schema_accepts_a_record_and_rejects_anything_else(report: AuditReport) -> None:
+    data = _record_data(report)
+    assert _schema_errors(data) == []
+    refused = {
+        "an extra field": {**data, "case_ids": ["a"]},
+        "an unknown pack": {**data, "pack": "private_project"},
+        "an unknown comparison key": {**data, "comparison": {"customer": "acme"}},
+        "a comparison value": {**data, "comparison": {"numeric_policy": "customer_name"}},
+        "a negative tolerance": {**data, "comparison": {"float_absolute_tolerance": -1}},
+        "another note": {**data, "note": "Something else entirely."},
+        "another commitment text": {
+            **data,
+            "commitment": {**data["commitment"], "over": "the customer table"},
+        },
+        "an engine": {**data, "engine": "private_host"},
+        "a malformed digest": {**data, "commitment": {**data["commitment"], "value": "abc"}},
+    }
+    for what, candidate in refused.items():
+        assert _schema_errors(candidate), what
+
+
+# --- publishing validates and regenerates ---------------------------------------------------------
+
+
+def _source_with(tmp_path: Path, report: AuditReport) -> Path:
+    source = tmp_path / "source"
+    write_audit_record(report, source, created=date(2026, 12, 15))
+    return source
+
+
+def test_publish_never_copies_the_source_page(report: AuditReport, tmp_path: Path) -> None:
+    source = _source_with(tmp_path, report)
+    (source / RECORD_MARKDOWN).write_text("# private\nzz_secret_orders and zz-case-id-1", "utf-8")
+    destination = tmp_path / ".isitright"
+    publish_record(source, destination)
+    page = (destination / RECORD_MARKDOWN).read_text("utf-8")
+    assert "zz_secret_orders" not in page and "zz-case-id" not in page
+    record = AuditRecord.model_validate_json((destination / RECORD_JSON).read_text("utf-8"))
+    assert page == render_markdown(record)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda d: d | {"case_ids": ["zz-case-id-1"]},
+        lambda d: d | {"pack": "zz_secret_orders"},
+        lambda d: d | {"comparison": {"unknown_setting": "x"}},
+        lambda d: d | {"comparison": {"numeric_policy": "zz_secret_value"}},
+        lambda d: d | {"note": "zz secret question"},
+        lambda d: d | {"engine": "zz_missing_table"},
+        lambda d: d | {"commitment": {**d["commitment"], "over": "zz secret question"}},
+    ],
+    ids=[
+        "extra field",
+        "pack",
+        "comparison key",
+        "comparison value",
+        "note",
+        "engine",
+        "commitment",
+    ],
+)
+def test_publish_refuses_a_record_that_holds_something_else(
+    report: AuditReport, tmp_path: Path, tamper: Any
+) -> None:
+    source = _source_with(tmp_path, report)
+    data = tamper(json.loads((source / RECORD_JSON).read_text("utf-8")))
+    (source / RECORD_JSON).write_text(json.dumps(data), "utf-8")
+    destination = tmp_path / ".isitright"
+    with pytest.raises(ValueError, match="is not a valid audit record") as error:
+        publish_record(source, destination)
+    assert "zz" not in str(error.value)  # the message names fields, not what they hold
+    assert not destination.exists() or not list(destination.iterdir())
+    done = _cli("record", "publish", str(source), str(destination))
+    assert done.returncode == 2 and "zz" not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("content", ["not json at all", "[]", "{}", '{"pack": "sql"'])
+def test_publish_refuses_a_source_that_is_not_json_of_a_record(
+    report: AuditReport, tmp_path: Path, content: str
+) -> None:
+    source = _source_with(tmp_path, report)
+    (source / RECORD_JSON).write_text(content, "utf-8")
+    with pytest.raises(ValueError, match="is not a valid audit record"):
+        publish_record(source, tmp_path / ".isitright")
+    assert _cli("record", "publish", str(source), str(tmp_path / "out")).returncode == 2
+
+
+def test_verify_reads_a_record_with_the_same_checks(written: Path, tmp_path: Path) -> None:
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"pack": "zz_secret_orders"}), "utf-8")
+    done = _cli(
+        "record", "verify", str(bad), str(written / "suite_report.json"),
+        "--salt-file", str(written / RECORD_SALT),
+    )  # fmt: skip
+    assert done.returncode == 2 and "zz_secret_orders" not in done.stdout + done.stderr
+
+
+# --- the engine, the engine's meaning and the report format --------------------------------------
+
+
+def test_a_single_check_records_its_engine_as_a_suite_does(report: AuditReport) -> None:
+    from isitright.packs.sql.reports import case_audit
+
+    case = report.cases[0].model_copy(deep=True)
+    case.extensions = {"sql": {"execution_engine": "duckdb"}}
+    assert case_audit(case).metadata == {"engine": "duckdb"}
+    assert build_record(case_audit(case), SALT).engine == "duckdb"
+    case.extensions = {}
+    assert case_audit(case).metadata == {}
+
+
+def test_a_duckdb_record_says_the_evidence_is_emulated(report: AuditReport) -> None:
+    emulated = report.model_copy(update={"metadata": {"engine": "duckdb"}})
+    page = render_markdown(build_record(emulated, SALT))
+    assert "emulated evidence, not confirmed on the real engine" in page
+    native = report.model_copy(update={"metadata": {"engine": "postgres"}})
+    assert (
+        "emulat" not in render_markdown(build_record(native, SALT)).lower().split("not recorded")[0]
+    )
+
+
+def _cases_file(tmp_path: Path) -> Path:
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(
+        "".join(json.dumps(c.model_dump(exclude_none=True)) + "\n" for c in _cases()),
+        encoding="utf-8",
+    )
+    return cases
+
+
+def test_a_markdown_only_suite_writes_no_json_report_and_says_it_cannot_be_verified(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path / "d.sqlite")
+    out = tmp_path / "out"
+    done = _cli(
+        "sql", "suite", "--database", str(database), "--cases", str(_cases_file(tmp_path)),
+        "--max-attempts", "10", "--format", "markdown", "--output-dir", str(out),
+    )  # fmt: skip
+    assert done.returncode in (0, 3), done.stdout + done.stderr
+    assert not (out / "suite_report.json").exists()  # no extra private JSON is written
+    assert (out / RECORD_JSON).is_file()
+    assert "suite_report.json was not written" in done.stdout
+    assert "cannot be verified later" in done.stdout
+
+
+def test_a_markdown_only_check_without_a_finding_says_the_same(tmp_path: Path) -> None:
+    database = _database(tmp_path / "d.sqlite")
+    query = tmp_path / "q.sql"
+    query.write_text("SELECT COUNT(*) FROM zz_secret_orders", encoding="utf-8")
+    out = tmp_path / "out"
+    done = _cli(
+        "sql", "check", "--database", str(database), "--reference", str(query),
+        "--candidate", str(query), "--max-attempts", "10", "--format", "markdown",
+        "--output-dir", str(out),
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (out / "case_report.json").exists()
+    assert "case_report.json was not written" in done.stdout
+
+
+def test_the_line_stays_short_when_the_json_report_is_there(written: Path) -> None:
+    line = record_line(written, "suite_report.json")
+    assert "cannot be verified" not in line and line.startswith("Audit record:")
+    assert "cannot be verified" in record_line(written, "no_such_report.json")
+
+
+# --- the secret ----------------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not apply a file mode")
+def test_the_salt_is_readable_by_its_owner_only(report: AuditReport, tmp_path: Path) -> None:
+    import os
+    import stat
+
+    write_audit_record(report, tmp_path)
+    assert stat.S_IMODE(os.stat(tmp_path / RECORD_SALT).st_mode) == 0o600
+    (tmp_path / RECORD_SALT).chmod(0o644)  # a salt from an earlier run
+    write_audit_record(report, tmp_path)
+    assert stat.S_IMODE(os.stat(tmp_path / RECORD_SALT).st_mode) == 0o600
+
+
+def test_the_salt_is_created_private_and_complete(report: AuditReport, tmp_path: Path) -> None:
+    write_audit_record(report, tmp_path)
+    assert re.fullmatch(r"[0-9a-f]{64}\n", (tmp_path / RECORD_SALT).read_text("ascii"))
+
+
+def test_isitright_ignores_a_salt_itself() -> None:
+    lines = (ROOT / ".gitignore").read_text("utf-8").splitlines()
+    assert "audit-record.salt" in [line.strip() for line in lines]
+
+
+def test_the_guide_states_what_a_published_record_discloses() -> None:
+    guide = (ROOT / "docs" / "guides" / "audit-record.md").read_text("utf-8")
+    flat = " ".join(guide.split())
+    assert "no explicit per-case outcomes. However, aggregate counts may reveal" in flat
+    assert "Windows" in guide and "does not apply" in guide
+    assert "shared settings only" in flat.lower()

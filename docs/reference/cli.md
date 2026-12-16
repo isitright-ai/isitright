@@ -214,15 +214,18 @@ Write each finding as an eval case: the minimized corpus, the question and the e
 
 ## `isitright record publish SOURCE [DESTINATION]`
 
-Copy `audit-record.json` and `audit-record.md` from an audit's output directory into `DESTINATION`
-(default `.isitright`). The salt is never copied, and a destination that holds a `.salt` file is
-refused. See [Publish an audit record](../guides/audit-record.md).
+Read and validate `audit-record.json` from an audit's output directory, then write the validated
+record into `DESTINATION` (default `.isitright`) as JSON, and generate `audit-record.md` from it. Neither
+source file is copied, so nothing that is not a field of the record can reach the destination. An
+invalid record is refused (exit code 2), the salt is never written, and a destination that holds a
+`.salt` file is refused. See [Publish an audit record](../guides/audit-record.md).
 
 ## `isitright record verify RECORD REPORT --salt-file FILE`
 
 Check that a record describes a full report: the outcome counts, the settings and the digest of the
 cases, which needs the salt. Exit code 0 when it does, 1 when it does not (the differences are
-printed, never the digest), 2 for an unreadable input.
+printed, never the digest), 2 for an unreadable or invalid input. A successful check shows that the
+record was made from that report; it does not show who made it (a record is not signed).
 
 ## Exit codes
 
