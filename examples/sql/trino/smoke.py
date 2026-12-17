@@ -4,7 +4,7 @@
 the fixtures' recorded outcomes.
 
 Usage (a Trino server on localhost:8080, for example `docker run -d -p 127.0.0.1:8080:8080
-trinodb/trino`, and `uv pip install "trino>=0.330,<1"`):
+trinodb/trino`, and `uv pip install "trino>=0.341.0,<1"`):
 
     python examples/sql/trino/smoke.py OUT.json [tests/warehouse_native_observations.json]
 

@@ -34,7 +34,7 @@ postgres = [
 ]
 duckdb = ["duckdb>=1.5,<2"]
 bigquery = ["google-cloud-bigquery>=3.25,<4"]
-trino = ["trino>=0.330,<1"]
+trino = ["trino>=0.341.0,<1"]
 mcp = ["mcp>=2.3,<3"]
 # psutil: the memory watchdog of the data host on Linux and macOS (docs/data.md)
 data = ["pandas>=2.2,<4", "psutil>=5.9,<8"]
