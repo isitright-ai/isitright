@@ -265,7 +265,7 @@ def test_having_count_threshold_is_found_with_a_group_of_exactly_that_size(thres
     for row in _rows(report, "orders"):
         groups[row["customer_id"]] = groups.get(row["customer_id"], 0) + 1
     assert threshold in groups.values()
-    assert f"threshold:orders:having={threshold}" in report.search.hints_used
+    assert f"threshold:orders:having={threshold}:by=customer_id" in report.search.hints_used
     assert report.search.family_coverage["cardinality_boundary"].executed > 0
 
 
@@ -655,19 +655,251 @@ def test_ordering_keys_resolve_in_their_own_scope() -> None:
     assert window.orderings == ()  # a constant orders nothing; it is not the first output
 
 
-def test_a_cardinality_world_over_the_limit_is_not_built_and_is_named() -> None:
+def _added(mutation: Any) -> int:
+    from isitright.core.mutations import AddEntity
+
+    return sum(isinstance(edit, AddEntity) for edit in mutation.edits)
+
+
+def test_no_cardinality_world_adds_more_than_the_limit_with_dependents_counted() -> None:
     from isitright.core.families.state import MAX_CARDINALITY_ROWS, CardinalityBoundary
     from isitright.core.hints import Hint, Hints
     from tests.test_core import spec, world
 
-    def build(count: int) -> tuple[list[int], list[str]]:
+    orders = len(world().state.entities("orders"))
+    seen_built, seen_refused = False, False
+    for extra in range(150, 520, 7):  # orders bring their payments with them
         family = CardinalityBoundary()
-        threshold = Hint(kind="threshold", name="t", args={"collection": "orders", "count": count})
-        made = [len(m.edits) for m in family.propose(spec(), world(), Hints([threshold]))]
-        return made, family.limits_hit
+        threshold = Hint(
+            kind="threshold", name="t", args={"collection": "orders", "count": orders + extra}
+        )
+        made = list(family.propose(spec(), world(), Hints([threshold])))
+        assert all(_added(m) <= MAX_CARDINALITY_ROWS for m in made), [_added(m) for m in made]
+        seen_built = seen_built or bool(made)
+        if len(made) < 2:  # a target was refused: it is named, once
+            seen_refused = True
+            assert len(family.limits_hit) == 1
+            assert "over the generation limit of 500" in family.limits_hit[0]
+    assert seen_built and seen_refused
 
-    rows = len(world().state.entities("orders"))
-    made, notes = build(rows + MAX_CARDINALITY_ROWS - 1)  # count and count + 1 both within it
-    assert len(made) == 2 and not notes
-    made, notes = build(rows + MAX_CARDINALITY_ROWS + 1)
-    assert made == [] and len(notes) == 1 and "over the generation limit of 500" in notes[0]
+
+def test_a_single_cluster_over_the_limit_is_not_copied() -> None:
+    from isitright.core.families.state import CardinalityBoundary
+    from isitright.core.hints import Hint, Hints
+    from isitright.core.mutations import AddEntity, World, apply_edits
+    from tests.test_core import spec, world
+
+    state = world().state
+    payment = dict(state.entities("payments")[0])
+    payment["order_id"] = "o1"
+    extra = [
+        AddEntity(collection="payments", entity={**payment, "id": f"x{i}"}) for i in range(600)
+    ]
+    big = World(apply_edits(state, extra))
+    family = CardinalityBoundary()
+    threshold = Hint(
+        kind="threshold", name="t", args={"collection": "orders", "count": 2, "where": "id == 'o1'"}
+    )
+    assert list(family.propose(spec(), big, Hints([threshold]))) == []
+    assert len(family.limits_hit) == 1 and "needs 60" in family.limits_hit[0]
+
+
+# --- review round 2 ---------------------------------------------------------------------------
+
+
+def test_two_decimal_literals_that_are_one_float_stay_two() -> None:
+    from decimal import Decimal
+
+    report = _check(
+        "postgres",
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, x NUMERIC(20,7));",
+        "SELECT id FROM t WHERE x <> 1000000000000.0000003 AND x >= 1000000000000.0000008",
+        "SELECT id FROM t WHERE x <> 1000000000000.0000003 AND x > 1000000000000.0000008",
+    )
+    _found(report, "row_count")  # only at the second literal
+    assert any(
+        Decimal(str(row["x"])) == Decimal("1000000000000.0000008") for row in _rows(report, "t")
+    )
+    names = [n for n in report.search.hints_used if n.startswith("literal:t.x=")]
+    assert "literal:t.x='1000000000000.0000003'" in names
+    assert "literal:t.x='1000000000000.0000008'" in names
+
+
+def test_a_decimal_38_7_keeps_every_digit() -> None:
+    from decimal import Decimal
+
+    text = "1234567890123456789012345678901.0000003"
+    assert neighbors("decimal", text, 1e-7) == [
+        text,
+        "1234567890123456789012345678901.0000002",
+        "1234567890123456789012345678901.0000004",
+    ]
+    report = _check(
+        "postgres",
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, x NUMERIC(38,7));",
+        f"SELECT id FROM t WHERE x >= {text}",
+        f"SELECT id FROM t WHERE x > {text}",
+    )
+    _found(report, "row_count")
+    assert any(Decimal(str(row["x"])) == Decimal(text) for row in _rows(report, "t"))
+
+
+def _hint_names(ddl: str, reference: str, candidate: str) -> list[str]:
+    from isitright.packs.sql.models import CheckConfig
+
+    report = _check("postgres", ddl, reference, candidate, config=CheckConfig(max_attempts=20))
+    return report.search.hints_used
+
+
+GROUPED = (
+    "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, "
+    "region_id INTEGER NOT NULL);"
+)
+
+
+def test_each_having_threshold_keeps_its_own_query_grouping() -> None:
+    names = _hint_names(
+        GROUPED,
+        "SELECT customer_id FROM orders GROUP BY customer_id HAVING COUNT(*) >= 5",
+        "SELECT region_id FROM orders GROUP BY region_id HAVING COUNT(*) >= 3",
+    )
+    thresholds = sorted(n for n in names if n.startswith("threshold:"))
+    assert thresholds == [
+        "threshold:orders:having=3:by=region_id",
+        "threshold:orders:having=5:by=customer_id",
+    ]
+    same_count = _hint_names(
+        GROUPED,
+        "SELECT customer_id FROM orders GROUP BY customer_id HAVING COUNT(*) >= 4",
+        "SELECT region_id FROM orders GROUP BY region_id HAVING COUNT(*) >= 4",
+    )
+    assert sorted(n for n in same_count if n.startswith("threshold:")) == [
+        "threshold:orders:having=4:by=customer_id",
+        "threshold:orders:having=4:by=region_id",
+    ]
+
+
+def test_nested_having_thresholds_keep_their_own_level_grouping() -> None:
+    query = (
+        "SELECT region_id FROM (SELECT customer_id, region_id FROM orders "
+        "GROUP BY customer_id, region_id HAVING COUNT(*) >= 2) AS s "
+        "GROUP BY region_id HAVING COUNT(*) >= 3"
+    )
+    names = _hint_names(GROUPED, query, query)
+    assert sorted(n for n in names if n.startswith("threshold:")) == [
+        "threshold:orders:having=2:by=customer_id,region_id",
+        "threshold:orders:having=3:by=region_id",
+    ]
+
+
+def test_scoped_columns_reach_the_harvested_hints() -> None:
+    from isitright.packs.sql.models import CheckConfig
+
+    query = (
+        "SELECT t.id FROM (SELECT t.v AS id FROM a AS t WHERE t.v > 7 ORDER BY t.v) AS s "
+        "JOIN b AS t ON s.id = t.id WHERE t.w > 9 ORDER BY t.id"
+    )
+    report = check(
+        ddl="CREATE TABLE a (id INTEGER PRIMARY KEY, v INTEGER); "
+        "CREATE TABLE b (id INTEGER PRIMARY KEY, w INTEGER);",
+        reference_sql=query,
+        candidate_sql=query,
+        config=CheckConfig(max_attempts=20),
+    )
+    names = set(report.search.hints_used)
+    assert {"ordering:a.v:asc", "ordering:b.id:asc", "column:a.v", "column:b.id"} <= names
+    assert {"literal:a.v=7", "literal:b.w=9"} <= names  # each literal bound in its own scope
+    assert "literal:a.v=9" not in names and "literal:b.w=7" not in names
+    assert "column:a.id" not in names
+
+
+def test_cardinality_building_stops_at_the_deadline_before_its_first_world() -> None:
+    from isitright.core.families.state import CardinalityBoundary
+    from isitright.core.hints import Hint, Hints
+    from isitright.core.mutations import stop_generation_when
+    from tests.test_core import spec, world
+
+    asked = 0
+
+    def spent() -> bool:
+        nonlocal asked
+        asked += 1
+        return asked > 5  # the deadline passes after five copies
+
+    threshold = Hint(kind="threshold", name="t", args={"collection": "orders", "count": 200})
+    with stop_generation_when(spent):
+        made = list(CardinalityBoundary().propose(spec(), world(), Hints([threshold])))
+    assert made == [] and asked == 6  # no world, and no copy after the deadline
+
+
+def test_proposals_collected_before_the_deadline_are_not_applied_after_it() -> None:
+    from collections.abc import Iterator
+
+    from isitright.core.families import default_mutators
+    from isitright.core.hints import Hints
+    from isitright.core.mutations import Mutation, World
+    from isitright.core.search import Evaluation, Verdict, search
+    from isitright.core.spec import WorldSpec
+    from isitright.core.stochastic import Budget
+    from tests.test_core import hints, spec, world
+
+    class Closing(Budget):
+        open = True
+
+        def can_attempt(self) -> bool:
+            return self.open and super().can_attempt()
+
+    budget = Closing(attempts=1000)
+
+    class Burst:
+        family, target, consumes = "burst", "state", frozenset[str]()
+
+        def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
+            for mutation in default_mutators()[3].propose(spec, world, hints):  # duplicate
+                yield mutation.model_copy(update={"family": self.family})
+            budget.open = False  # the deadline passes once everything is built
+
+    result = search(
+        spec(), world(), hints(), [Burst()], lambda *_: Evaluation(Verdict.AGREE), budget=budget
+    )
+    assert result.family_coverage["burst"].proposals == 0
+    assert result.families_skipped["burst"] == "not applicable"
+
+
+def test_the_search_stops_a_large_cardinality_world_when_its_budget_closes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from isitright.core.families import state as families
+    from isitright.core.hints import Hint, Hints
+    from isitright.core.search import Evaluation, Verdict, search
+    from isitright.core.stochastic import Budget
+    from tests.test_core import spec, world
+
+    copies = 0
+    clone = families.clone_cluster
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal copies
+        copies += 1
+        return clone(*args, **kwargs)
+
+    monkeypatch.setattr(families, "clone_cluster", counted)
+
+    class Closing(Budget):
+        checks = 0
+
+        def can_attempt(self) -> bool:  # the deadline passes during the first world's building
+            self.checks += 1
+            return self.checks <= 10 and super().can_attempt()
+
+    # 150 orders with their payments stay under the 500-entity limit, so building starts
+    threshold = Hint(kind="threshold", name="t", args={"collection": "orders", "count": 150})
+    search(
+        spec(),
+        world(),
+        Hints([threshold]),
+        [families.CardinalityBoundary()],
+        lambda *_: Evaluation(Verdict.AGREE),
+        budget=Closing(attempts=1000),
+    )
+    assert 0 < copies < 20  # without the signal it makes about 150 copies before yielding

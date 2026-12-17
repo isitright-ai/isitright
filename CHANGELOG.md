@@ -23,15 +23,17 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   hold at its magnitude, so `x > 0.000123` and `x > 1e17` are crossed. Whole numbers on columns
   without a declared scale keep the step of 1. Other packs keep their neighbors. A `literal` hint
   can also carry `type` (`date` or `datetime`) to step a text that spells one. A literal compared
-  with a declared `NUMERIC`/`DECIMAL` column keeps its digits as written, and its neighbors are
-  exact decimal texts. A date or timestamp at the end of its type's range keeps the neighbor that
+  with a declared `NUMERIC`/`DECIMAL` column keeps its digits as written (two literals that are
+  one float stay two hints), and its neighbors are exact decimal texts, to 38 digits and more. A date or timestamp at the end of its type's range keeps the neighbor that
   exists; one that would overflow is left out, not the family's other worlds.
 - **Counts per group and a limit on world size.** A `HAVING COUNT` threshold carries the
-  query's `GROUP BY` columns (`group_by` on the `threshold` hint): `cardinality_boundary` grows
+  `GROUP BY` columns of its own query level (`group_by` on the `threshold` hint, and
+  `:by=<columns>` in its name): `cardinality_boundary` grows
   the largest group in scope with copies of its own rows, which keep their group, and an
-  ordering no longer renumbers a grouping column. A count that needs more than 500 added rows in
-  one world is not built, and `search.notes` names the threshold. The search stops building
-  worlds when its time budget is spent.
+  ordering no longer renumbers a grouping column. A count that would add more than 500 entities
+  to one world, dependent rows included, is not built, and `search.notes` names the threshold.
+  The search stops building worlds when its time budget is spent, also in the middle of a large
+  cardinality world, and does not apply proposals collected before the budget ran out.
 - **Coverage by family.** The search counts, for each family, the worlds it made, visited, admitted
   and executed, and its errors (`search.family_coverage`, new). `search.families_skipped` now gives
   one of four reasons: `no hint`, `not applicable`, `not reached` or `error` (before: "no applicable

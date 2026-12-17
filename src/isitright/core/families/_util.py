@@ -7,7 +7,7 @@ import copy
 import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
 
 from isitright.core.constraints import Pattern, Unique
@@ -190,7 +190,9 @@ def neighbors(kind: str, value: Any, step: int | float | None = None) -> list[An
             Decimal(repr(value) if isinstance(value, float) else value),
             Decimal(repr(step) if isinstance(step, float) else step),
         )
-        below, above = exact - delta, exact + delta
+        with localcontext() as context:  # enough digits for a DECIMAL(38, s) and its step
+            context.prec = max(context.prec, _digits_needed(exact, delta))
+            below, above = exact - delta, exact + delta
         if isinstance(value, int) and delta == delta.to_integral_value():
             return [value, int(below), int(above)]
         if kind == "decimal":  # exact: a decimal field holds its value as text
@@ -218,6 +220,15 @@ def neighbors(kind: str, value: Any, step: int | float | None = None) -> list[An
     if isinstance(value, str):
         return [value]
     return [value]
+
+
+def _digits_needed(value: Decimal, step: Decimal) -> int:
+    """Significant digits to hold ``value`` plus or minus ``step`` exactly, with a carry."""
+    if not (value.is_finite() and step.is_finite()):
+        return 0
+    lowest = min(int(value.as_tuple().exponent), int(step.as_tuple().exponent))
+    highest = max(value.adjusted(), step.adjusted())
+    return highest - lowest + 3
 
 
 _OFFSET = re.compile(r"[+-]\d\d:?\d\d$")

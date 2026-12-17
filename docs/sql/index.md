@@ -24,8 +24,11 @@ and date and timestamp literals, written as strings, `DATE '...'`, `TIMESTAMP '.
 `0.000123` or at `1e17` is crossed; a declared `NUMERIC(p, s)` keeps every digit (a
 neighbor of `1000000000000` in `NUMERIC(20,7)` is `1000000000000.0000001`). A date at the
 end of the range (`9999-12-31`, `0001-01-01`) keeps the neighbor that exists. A `HAVING
-COUNT` threshold grows one group, keeping its `GROUP BY` columns. A count that would need more
-than 500 added rows in one world (`LIMIT 1000000`) is not built; `search.notes` names it.
+COUNT` threshold grows one group, keeping the `GROUP BY` columns of its own query level (its
+hint is named `threshold:<table>:having=<n>:by=<columns>`). A count that would add more than
+500 entities to one world, rows that exist only because of a copied row included (`LIMIT
+1000000`), is not built; `search.notes` names it. Two number literals stay two even when they
+are one float (`1000000000000.0000003` and `1000000000000.0000008`), up to `NUMERIC(38, s)`.
 
 ## Commands
 

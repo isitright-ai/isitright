@@ -189,7 +189,11 @@ def test_the_bundled_server_refuses_root_with_its_own_error(
         pass  # pragma: no cover
 
 
-_ROOT_PLUGIN = "import os\n\nos.geteuid = lambda: 0\n"
+# Both identities are set, so the host's own (root in a container) does not decide the result.
+_IDENTITY_PLUGINS = {
+    "root_plugin": "import os\n\nos.geteuid = lambda: 0\n",
+    "user_plugin": "import os\n\nos.geteuid = lambda: 1000\n",
+}
 
 _ROOT_TESTS = """
 import pytest
@@ -218,8 +222,7 @@ def test_ordinary():
 def _run_suite(folder: Path, as_root: bool) -> str:
     environment = {**os.environ, "PYTHONPATH": str(folder)}
     command = [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"]
-    if as_root:
-        command += ["-p", "root_plugin"]
+    command += ["-p", "root_plugin" if as_root else "user_plugin"]
     run = subprocess.run(
         [*command, str(folder / "test_root_rule.py")],
         cwd=folder,
@@ -233,7 +236,8 @@ def _run_suite(folder: Path, as_root: bool) -> str:
 
 def test_as_root_only_marked_tests_are_skipped_and_every_failure_stays(tmp_path: Path) -> None:
     shutil.copy(Path(__file__).parent / "conftest.py", tmp_path / "conftest.py")
-    (tmp_path / "root_plugin.py").write_text(_ROOT_PLUGIN, encoding="utf-8")
+    for name, text in _IDENTITY_PLUGINS.items():
+        (tmp_path / f"{name}.py").write_text(text, encoding="utf-8")
     (tmp_path / "test_root_rule.py").write_text(_ROOT_TESTS, encoding="utf-8")
     (tmp_path / "pytest.ini").write_text(
         "[pytest]\nmarkers =\n    bundled_postgres: needs the bundled server\n", encoding="utf-8"

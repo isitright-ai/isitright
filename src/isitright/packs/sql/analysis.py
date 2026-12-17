@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import sqlglot
@@ -43,12 +44,10 @@ class QueryGuidance:
     counts: tuple[tuple[str, int], ...] = ()
     """Row-count thresholds: ``("limit", n)`` from ``LIMIT n`` or ``FETCH FIRST n``, and
     ``("having", n)`` from ``HAVING COUNT(...) <op> n``."""
-    group_by: tuple[tuple[str | None, str], ...] = ()
-    """``(table, column)``: the plain ``GROUP BY`` columns of the query levels with a ``HAVING
-    COUNT``, so a count threshold can grow one group."""
-    number_texts: tuple[tuple[float, str], ...] = ()
-    """A non-integer number literal and its text as written, so a decimal column gets its exact
-    value (``1000000000000.0000001`` is not a float)."""
+    having: tuple[tuple[int, tuple[tuple[str | None, str], ...]], ...] = ()
+    """``(n, grouping columns)`` for each ``HAVING COUNT(...) <op> n``, with the plain ``GROUP BY``
+    columns ``(table, column)`` of its own query level, so its threshold grows one group of
+    those."""
 
     def references_column(self, table: str, column: str) -> bool:
         """Include unqualified references conservatively for each matching table."""
@@ -71,11 +70,17 @@ _COMPARISONS = (
 
 
 def _literal_value(literal: exp.Literal) -> Any:
-    sign = -1 if isinstance(literal.parent, exp.Neg) else 1
+    """A number as written: an ``int``, or a ``Decimal`` of its text (two literals that are one
+    float, such as ``1000000000000.0000003`` and ``1000000000000.0000008``, stay two)."""
+    negative = isinstance(literal.parent, exp.Neg)
+    sign = -1 if negative else 1
     if literal.is_int:
         return sign * int(literal.this)
     if literal.is_number:
-        return sign * float(literal.this)
+        try:  # from the text, signed: Decimal arithmetic would round to 28 digits
+            return Decimal(("-" if negative else "") + str(literal.this))
+        except InvalidOperation:
+            return sign * float(literal.this)
     if literal.is_string:
         return str(literal.this)
     return None
@@ -91,9 +96,7 @@ def _comparison_sides(node: exp.Expression) -> tuple[list[exp.Expression], list[
     return [], []
 
 
-def _bind_literals(
-    statement: SqlStatement, aliases: dict[str, str]
-) -> list[tuple[str | None, str, Any]]:
+def _bind_literals(statement: SqlStatement) -> list[tuple[str | None, str, Any]]:
     """Pair each column with the literals it is compared against, in either direction."""
     bound: list[tuple[str | None, str, Any]] = []
     for node in statement.expression.walk():
@@ -107,9 +110,7 @@ def _bind_literals(
                 if (value := _literal_value(lit)) is not None
             ]
             for column in columns:
-                qualifier = column.table or None
-                resolved = aliases.get(qualifier, qualifier) if qualifier else None
-                bound.extend((resolved, column.name, value) for value in literals)
+                bound.extend((_resolve(column, column), column.name, v) for v in literals)
     return bound
 
 
@@ -204,17 +205,24 @@ def _orderings(statement: SqlStatement) -> list[tuple[str | None, str, str]]:
     return out
 
 
-def _grouped(statement: SqlStatement) -> list[tuple[str | None, str]]:
-    """The plain ``GROUP BY`` columns of each query level that has a ``HAVING COUNT``."""
-    out: list[tuple[str | None, str]] = []
+def _having(statement: SqlStatement) -> list[tuple[int, tuple[tuple[str | None, str], ...]]]:
+    """Each ``HAVING COUNT(...) <op> n`` with the plain ``GROUP BY`` columns of its own level."""
+    out: list[tuple[int, tuple[tuple[str | None, str], ...]]] = []
     for having in statement.expression.find_all(exp.Having):
-        if not any(isinstance(n, exp.Count) for n in having.walk()):
-            continue
         select = having.find_ancestor(exp.Select)
         group = select.args.get("group") if isinstance(select, exp.Select) else None
-        for key in group.expressions if group is not None else []:
-            if isinstance(key, exp.Column) and key.name:
-                out.append((_resolve(key, key), key.name))
+        keys = tuple(
+            (_resolve(key, key), key.name)
+            for key in (group.expressions if group is not None else [])
+            if isinstance(key, exp.Column) and key.name
+        )
+        for comparison in having.find_all(*_COMPARISONS):
+            sides = (comparison.this, comparison.args.get("expression"))
+            for count, other in (sides, sides[::-1]):
+                if isinstance(count, exp.Count) and isinstance(other, exp.Literal):
+                    value = _positive_int(other)
+                    if value is not None:
+                        out.append((value, keys))
     return out
 
 
@@ -233,18 +241,12 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
     has_aggregate = False
     orderings: list[tuple[str | None, str, str]] = []
     counts: list[tuple[str, int]] = []
-    group_by: list[tuple[str | None, str]] = []
-    number_texts: dict[float, str] = {}
+    having: list[tuple[int, tuple[tuple[str | None, str], ...]]] = []
     for statement in statements:
-        aliases: dict[str, str] = {}
         for table in statement.expression.find_all(exp.Table):
-            name = table.name
-            tables.add(name)
-            aliases[table.alias_or_name] = name
+            tables.add(table.name)
         for column in statement.expression.find_all(exp.Column):
-            qualifier = column.table or None
-            resolved_qualifier = aliases.get(qualifier, qualifier) if qualifier else None
-            columns.add((resolved_qualifier, column.name))
+            columns.add((_resolve(column, column), column.name))  # in the column's own scope
         found, spent = _counts(statement)
         counts.extend(found)
         for literal in statement.expression.find_all(exp.Literal):
@@ -252,12 +254,9 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
                 continue
             if (value := _literal_value(literal)) is not None:
                 literals.append(value)
-                if isinstance(value, float):  # its exact digits, for a decimal column
-                    sign = "-" if isinstance(literal.parent, exp.Neg) else ""
-                    number_texts.setdefault(value, sign + str(literal.this))
-        bound.extend(_bind_literals(statement, aliases))
+        bound.extend(_bind_literals(statement))
         orderings.extend(_orderings(statement))
-        group_by.extend(_grouped(statement))
+        having.extend(_having(statement))
         has_distinct = has_distinct or any(
             select.args.get("distinct") is not None
             for select in statement.expression.find_all(exp.Select)
@@ -278,8 +277,7 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
         bound_literals=tuple(dict.fromkeys(bound)),
         orderings=tuple(dict.fromkeys(orderings)),
         counts=tuple(dict.fromkeys(counts)),
-        group_by=tuple(dict.fromkeys(group_by)),
-        number_texts=tuple(number_texts.items()),
+        having=tuple(dict.fromkeys(having)),
     )
 
 

@@ -33,6 +33,7 @@ from isitright.core.mutations import (
     SetParam,
     UnsetField,
     World,
+    generation_stopped,
 )
 from isitright.core.spec import WorldSpec
 from isitright.core.values import edge_values
@@ -617,13 +618,19 @@ class CardinalityBoundary:
                 for h in hints.of("ordering")
                 if h.args["collection"] == collection.name and h.args["field"] not in group_by
             ]
+            # a copy brings the entities that exist only because of its source (its cluster)
+            sizes = [
+                len(spec.schema.cluster(state, (collection.name, m[collection.key])))
+                for m in members
+            ]
             for target in (hint.args["count"], hint.args["count"] + 1):
                 needed = target - len(members)
                 if needed <= 0:
                     continue
-                if needed > MAX_CARDINALITY_ROWS:
+                added = sum(sizes[i % len(members)] for i in range(needed))
+                if added > MAX_CARDINALITY_ROWS:
                     note = (  # once per threshold, for the smaller of its two counts
-                        f"the threshold {hint.name!r} needs {needed} more entities, over the "
+                        f"the threshold {hint.name!r} needs {added} more entities, over the "
                         f"generation limit of {MAX_CARDINALITY_ROWS} per world; not generated"
                     )
                     if not any(
@@ -635,6 +642,8 @@ class CardinalityBoundary:
                 taken_state = state
                 oldest = _oldest(members, collection, orderings[0]) if orderings else None
                 for i in range(needed):
+                    if generation_stopped():  # the budget is spent: this world is not finished
+                        return
                     source = members[i % len(members)]
                     atom = (collection.name, source[collection.key])
                     # the grouping fields are kept as they are (a Unique rule may not rename them)

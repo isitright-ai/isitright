@@ -59,37 +59,42 @@ def hints_from_guidance(model: SqlModel, guidance: QueryGuidance) -> Hints:
             column = next(c for c in model.db.table(table_name).columns if c.name == column_name)
             if column.primary_key_position:
                 continue
-            args = _literal_args(column, kind, literal, dict(guidance.number_texts))
+            args = _literal_args(column, kind, literal)
             if args is not None:
                 hints.append(
                     Hint(
                         kind="literal",
-                        name=f"literal:{table_name}.{column_name}={literal!r}",
+                        name=f"literal:{table_name}.{column_name}={args['value']!r}",
                         provenance=Provenance.HARVESTED_PROGRAM,
                         args={"path": f"{table_name}.{column_name}", **args},
                     )
                 )
     hints.extend(_ordering_hints(referenced, guidance))
     tables = [t.name for t in model.db.tables if t.name in guidance.tables]
-    for source, count in guidance.counts:
-        for table_name in tables:
-            threshold: dict[str, Any] = {"collection": table_name, "count": count}
-            if source == "having":  # a count per group: the group keeps its grouping columns
-                columns = model.columns(table_name)
-                group = [
-                    c for q, c in guidance.group_by if q in (None, table_name) and c in columns
-                ]
-                if group:
-                    threshold["group_by"] = list(dict.fromkeys(group))
-            hints.append(
-                Hint(
-                    kind="threshold",
-                    name=f"threshold:{table_name}:{source}={count}",
-                    provenance=Provenance.HARVESTED_PROGRAM,
-                    args=threshold,
-                )
+    for table_name in tables:
+        for source, count in guidance.counts:
+            if source == "limit":
+                hints.append(_threshold(table_name, f"limit={count}", count))
+        columns = model.columns(table_name)
+        for count, keys in guidance.having:  # a count per group of its own level's columns
+            group = list(
+                dict.fromkeys(c for q, c in keys if q in (None, table_name) and c in columns)
             )
+            label = f"having={count}" + (f":by={','.join(group)}" if group else "")
+            hints.append(_threshold(table_name, label, count, group))
     return Hints(list({h.name: h for h in hints}.values()))
+
+
+def _threshold(table: str, label: str, count: int, group: list[str] | None = None) -> Hint:
+    args: dict[str, Any] = {"collection": table, "count": count}
+    if group:
+        args["group_by"] = group
+    return Hint(
+        kind="threshold",
+        name=f"threshold:{table}:{label}",
+        provenance=Provenance.HARVESTED_PROGRAM,
+        args=args,
+    )
 
 
 def _ordering_hints(referenced: list[tuple[str, str, str]], guidance: QueryGuidance) -> list[Hint]:
@@ -110,21 +115,18 @@ def _ordering_hints(referenced: list[tuple[str, str, str]], guidance: QueryGuida
     return out
 
 
-def _literal_args(
-    column: ColumnSchema, kind: str, literal: Any, texts: dict[float, str] | None = None
-) -> dict[str, Any] | None:
+def _literal_args(column: ColumnSchema, kind: str, literal: Any) -> dict[str, Any] | None:
     """The ``value`` (and ``step`` or ``type``) of a literal hint on a column, or None when the
     literal cannot be a value of the column."""
-    numeric = isinstance(literal, int | float) and not isinstance(literal, bool)
+    numeric = isinstance(literal, int | float | Decimal) and not isinstance(literal, bool)
     textual = isinstance(literal, str)
     if numeric and kind in _NUMERIC | {"json"}:
         if kind == "json" and not _numeric_affinity(column.declared_type):
             return None
         step = numeric_step(column, literal)
         value: Any = literal
-        if kind == "decimal" and isinstance(literal, float) and literal in (texts or {}):
-            # its digits as written, as text: how a decimal field holds a value
-            value = str(Decimal((texts or {})[literal]))
+        if isinstance(literal, Decimal):  # exact digits for a decimal field (held as text)
+            value = str(literal) if kind == "decimal" else float(literal)
         return {"value": value, **({"step": step} if step is not None else {})}
     if textual and kind in {"date", "datetime"}:
         instant = _instant_text(literal, kind)
@@ -164,7 +166,7 @@ def _instant_text(literal: str, kind: str) -> str | None:
     return None
 
 
-def numeric_step(column: ColumnSchema, literal: int | float) -> int | float | None:
+def numeric_step(column: ColumnSchema, literal: int | float | Decimal) -> int | float | None:
     """The neighbor step of a number on a column, relative to the column's scale.
 
     A declared ``NUMERIC(p, s)`` steps by ``10^-s``. Otherwise a number with ``d`` decimals steps by
@@ -175,7 +177,11 @@ def numeric_step(column: ColumnSchema, literal: int | float) -> int | float | No
     declared = column.declared_type.upper()
     if declared in {"DECIMAL", "NUMERIC"} and len(column.type_parameters) >= 2:
         return _power(-column.type_parameters[1])
-    value = Decimal(repr(literal)) if isinstance(literal, float) else Decimal(literal)
+    value = (
+        literal
+        if isinstance(literal, Decimal)
+        else Decimal(repr(literal) if isinstance(literal, float) else literal)
+    )
     if not value.is_finite():
         return None
     whole = value == value.to_integral_value()

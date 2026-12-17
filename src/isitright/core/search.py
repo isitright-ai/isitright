@@ -18,7 +18,15 @@ from typing import Any
 
 from isitright.core.constraints import Validity, ValidityStatus
 from isitright.core.hints import Hints
-from isitright.core.mutations import AddEntity, Candidate, EditError, Mutation, Mutator, World
+from isitright.core.mutations import (
+    AddEntity,
+    Candidate,
+    EditError,
+    Mutation,
+    Mutator,
+    World,
+    stop_generation_when,
+)
 from isitright.core.spec import WorldSpec
 from isitright.core.stochastic import Budget
 
@@ -212,15 +220,18 @@ def search(
             asked.add(mutator.family)
             mutations: list[Mutation] = []
             try:
-                for mutation in mutator.propose(spec, parent, hints):
-                    mutations.append(mutation)
-                    if not budget.can_attempt():
-                        break
+                with stop_generation_when(lambda: not budget.can_attempt()):
+                    for mutation in mutator.propose(spec, parent, hints):
+                        mutations.append(mutation)
+                        if not budget.can_attempt():
+                            break
             except Exception as error:  # a family that cannot read this world: counted, noted
                 account.errors += 1
                 if account.first_error is None:
                     account.first_error = str(error) or type(error).__name__
             for mutation in mutations:
+                if not budget.can_attempt():  # spent while building: the rest is not applied
+                    break
                 produced.add(mutator.family)
                 try:
                     child = parent.apply(mutation)
