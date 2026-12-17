@@ -47,6 +47,7 @@ from isitright.core.minimize import LOST_TIER, NoisyMinimization, minimize_path_
 from isitright.core.mutations import World
 from isitright.core.oracles import Judgement, Outcome, Role, controls_status
 from isitright.core.paths import contained_path, replay_placeholder
+from isitright.core.record import write_audit_record
 from isitright.core.search import Progress
 from isitright.core.sequential import PairedSprt, RateSprtConfig, SprtConfig
 from isitright.core.shown import built_from, world_json_fingerprint
@@ -1535,6 +1536,7 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
         "",
     ]
     (output_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")
+    write_audit_record(report, output_dir)
 
 
 def export_eval_cases(

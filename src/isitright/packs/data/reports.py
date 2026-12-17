@@ -20,6 +20,7 @@ from isitright.core.evidence import (
 )
 from isitright.core.mutations import World
 from isitright.core.paths import contained_path, replay_placeholder
+from isitright.core.record import write_audit_record
 from isitright.core.replay import (
     ReplayArtifact,
     ReplayResult,
@@ -89,6 +90,7 @@ def write_report(
         encoding="utf-8",
     )
     (output_dir / "report.md").write_text(markdown(report), encoding="utf-8")
+    write_audit_record(report, output_dir)
 
 
 def markdown(report: AuditReport) -> str:

@@ -23,6 +23,7 @@ from isitright.core.evidence import (
     policy_triggered,
 )
 from isitright.core.paths import UnsafePathError, contained_path
+from isitright.core.record import record_line
 
 research_app = typer.Typer(
     help="Audit research agents: documents planted, removed, superseded or retracted in a corpus."
@@ -247,6 +248,7 @@ def check_command(
         typer.echo(support_line)
     for path in written:
         typer.echo(f"Wrote {path}")
+    typer.echo(record_line(output))
     if warning := domain_gate_warning([case], fail_on):
         typer.echo(warning, err=True)
     if policy_triggered(case, fail_on):

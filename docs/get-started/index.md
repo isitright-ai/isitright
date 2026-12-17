@@ -13,6 +13,8 @@ python -m pip install "isitright[trino]"        # + Trino client, to confirm fin
 python -m pip install "isitright[all]"          # all of the above except bigquery and trino (and the optional `data-schema` and `parquet` extras are included)
 ```
 
+A pre-release (a development version of the next release, for example `.devN`) is not installed unless you ask for it: `python -m pip install --pre isitright`, or `isitright==<version>`. `pip install isitright` keeps installing the latest release.
+
 The research pack runs with the base install: stand-in agents, agents given as code and recorded
 runs need no extra. Only an agent command that talks to the corpus tools over MCP needs `[mcp]`.
 

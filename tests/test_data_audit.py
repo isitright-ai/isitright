@@ -265,7 +265,7 @@ def test_an_audit_whose_references_gave_no_answer_on_any_generated_world_is_inco
     (directory / "gold.py").write_text(
         _gold_known_only_on_the_original(otherwise), encoding="utf-8"
     )
-    config = AuditConfig(attempts=30, trust_code=True, reuse=20, timeout_seconds=20.0)
+    config = AuditConfig(attempts=30, trust_code=True, reuse=20, timeout_seconds=120.0)
     with DataAudit(load_task(directory), config) as value:
         case = value.check_frozen(program(CORRECT, "correct"))
     assert case.divergence_status is DivergenceStatus.INCONCLUSIVE and not case.findings

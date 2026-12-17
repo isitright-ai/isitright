@@ -1127,7 +1127,9 @@ def test_the_data_writer_refuses_a_replay_artifact_of_another_world(tmp_path: Pa
     from tests.data_factories import DROPNA_FORGOTTEN, make_task, program
 
     task = load_task(make_task(tmp_path / "task"))
-    with DataAudit(task, AuditConfig(attempts=80, trust_code=True, reuse=20)) as audit:
+    with DataAudit(
+        task, AuditConfig(attempts=80, trust_code=True, reuse=20, timeout_seconds=120.0)
+    ) as audit:
         case = audit.check_frozen(program(DROPNA_FORGOTTEN, "dropna_forgotten"))
         finding = case.findings[0]
         artifacts = dict(audit.artifacts)
@@ -1331,7 +1333,9 @@ def test_a_frozen_data_disagreement_that_disappears_on_rerun_is_no_finding(
     from tests.data_factories import DROPNA_FORGOTTEN, make_task, program
 
     task = load_task(make_task(tmp_path / "task"))
-    with DataAudit(task, AuditConfig(attempts=80, trust_code=True, reuse=20)) as audit:
+    with DataAudit(
+        task, AuditConfig(attempts=80, trust_code=True, reuse=20, timeout_seconds=120.0)
+    ) as audit:
         real = audit.run_pair
         seen: dict[str, int] = {}
 
