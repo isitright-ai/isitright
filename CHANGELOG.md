@@ -23,17 +23,20 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - The research pack loads `--agent file.py:attr` and `--support-judge file.py:attr` from the file's
   path under a name of its own. A file named like an installed module (`json.py`) is no longer
   shadowed by it, two files with one name in two folders are two modules, and `sys.path` is the same
-  after loading as before (the folder is importable only while the file runs). The helpers a file
-  imports from its folder are taken out of `sys.modules` after the load, so two folders with their
-  own `helper.py` each get theirs; the module is registered while it runs, so a `@dataclass` in it
-  works.
+  after loading as before (the folder is importable only while the file runs). While a file loads,
+  the modules and packages next to it (namespace packages too) win over modules of the same name
+  imported earlier from elsewhere, except standard modules and isitright itself; afterwards
+  `sys.modules` is as it was, so two folders with their own `helper.py` each get theirs. Import such
+  helpers at load time. The module is registered while it runs, so a `@dataclass` in it works.
 - Warehouse confirmation text: each table placeholder carries a random nonce, a query that contains
   the nonce, in the text as written or as generated, is refused (the finding stays unverified), and
   each placeholder must be found exactly once as an identifier. A string literal or a comment that
   spelled `__inline_0__` was rewritten before.
 - CI: every GitHub Action is pinned to a commit (the version in a comment), and a new
-  `dependency-audit` job runs `pip-audit` on every package of `uv.lock`, read without environment
-  markers (`tools/lock_requirements.py`), so packages of other platforms are audited too.
+  `dependency-audit` job runs `pip-audit` on every registry dependency in `uv.lock`, read without
+  environment markers (`tools/lock_requirements.py`), so packages of other platforms are audited
+  too. A dependency from another source (git, path, URL) fails the job unless it is named with
+  `--allow-unaudited` in the workflow.
 
 ### Tests: parallel runs
 

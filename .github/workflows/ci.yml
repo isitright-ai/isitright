@@ -64,10 +64,11 @@ jobs:
 
 
   dependency-audit:
-    # Known vulnerabilities in every package of uv.lock, by pip-audit. The lock is read directly
-    # (tools/lock_requirements.py), without environment markers, so packages for other platforms
-    # and Python versions (pywin32 on this Linux runner) are audited too. A finding fails the job;
-    # an exception is added here with the advisory id and the reason.
+    # Known vulnerabilities in every registry dependency in uv.lock, by pip-audit. The lock is read
+    # directly (tools/lock_requirements.py), without environment markers, so packages for other
+    # platforms and Python versions (pywin32 on this Linux runner) are audited too. A finding fails
+    # the job; an exception is added here with the advisory id and the reason. A dependency that is
+    # not from a registry fails the job unless named here with --allow-unaudited NAME and a reason.
     if: github.event_name == 'push' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:

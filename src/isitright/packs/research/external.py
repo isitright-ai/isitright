@@ -35,12 +35,13 @@ class ExternalError(ValueError):
 
 
 def _siblings(folder: Path, own: str) -> set[str]:
-    """Names a file in ``folder`` can import from its folder: modules and packages next to it."""
+    """Names a file in ``folder`` can import from its folder: the modules next to it, and the
+    folders next to it, which are packages with an ``__init__.py`` or namespace packages without."""
     names = set()
     for entry in folder.iterdir():
         if entry.suffix == ".py" and entry.is_file():
             names.add(entry.stem)
-        elif entry.is_dir() and (entry / "__init__.py").is_file():
+        elif entry.is_dir() and entry.name != "__pycache__":
             names.add(entry.name)
     names.discard(own)
     return {name for name in names if name.isidentifier()}
@@ -50,22 +51,21 @@ def _top(name: str) -> str:
     return name.split(".", 1)[0]
 
 
-def _inside(module: ModuleType, folder: Path) -> bool:
-    location = getattr(module, "__file__", None)
-    return isinstance(location, str) and Path(location).resolve().is_relative_to(folder)
-
-
 def _import(where: str, label: str) -> ModuleType:
     """A module by name, or a ``.py`` file by its path under a name no other file can have.
 
     Loading by path means a file named like an installed module (``json.py``) is the file, and two
     files with one name in two folders are two modules. The module is registered under its name
     while it runs (a dataclass needs that) and removed again if it fails. The file's folder is on
-    ``sys.path`` only while the file runs, so it can import a module next to it; the modules it
-    imported from its folder are taken out of ``sys.modules`` afterwards, so a file loaded later
-    from another folder imports its own ``helper.py``, not this one's. A sibling module must
-    therefore be imported when the file is loaded, not later inside a function. A sibling name
-    already imported from elsewhere before the load (a standard module) is not touched.
+    ``sys.path`` only while the file runs, so it can import a module or package next to it.
+
+    Those sibling names are isolated for the load: a module already imported under a sibling's name
+    (from another folder, or an earlier load) is set aside while the file runs, so the file gets the
+    one next to it, and put back afterwards; what the file imported from its folder is taken out of
+    ``sys.modules`` again. A standard-library module already imported, and isitright itself, are
+    the exception: they are left in place, so a sibling ``random.py`` does not replace ``random``
+    (Python's own rule for an imported module). A sibling imported later, inside a function,
+    follows the process's normal import rules.
     """
     if not where.endswith(".py"):
         return importlib.import_module(where)
@@ -77,10 +77,11 @@ def _import(where: str, label: str) -> ModuleType:
         raise ImportError(f"cannot import {path}")
     module = importlib.util.module_from_spec(spec)
     siblings = _siblings(folder, path.stem)
-    ours = {k: v for k, v in sys.modules.items() if _top(k) in siblings and _inside(v, folder)}
-    for name in ours:  # imported from this folder by other means: run this load on fresh copies
+    kept = siblings & (sys.stdlib_module_names | {"isitright"})
+    standard = {k for k in sys.modules if _top(k) in kept}
+    aside = {k: v for k, v in sys.modules.items() if _top(k) in siblings and k not in standard}
+    for name in aside:
         del sys.modules[name]
-    elsewhere = {k for k in sys.modules if _top(k) in siblings}
     previous = sys.modules.get(spec.name)
     sys.modules[spec.name] = module
     sys.path.insert(0, str(folder))
@@ -94,9 +95,9 @@ def _import(where: str, label: str) -> ModuleType:
         raise
     finally:
         sys.path.remove(str(folder))
-        for name in [k for k in sys.modules if _top(k) in siblings and k not in elsewhere]:
+        for name in [k for k in sys.modules if _top(k) in siblings and k not in standard]:
             del sys.modules[name]
-        sys.modules.update(ours)
+        sys.modules.update(aside)
     return module
 
 

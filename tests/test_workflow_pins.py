@@ -9,9 +9,9 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 USES = re.compile(r"^\s*-?\s*uses:\s*(\S+)(.*)$")
 
 
-def _uses() -> list[tuple[str, str, str]]:
+def _uses(folder: Path = WORKFLOWS) -> list[tuple[str, str, str]]:
     found = []
-    for path in sorted(WORKFLOWS.glob("*.yml")):
+    for path in sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")]):
         for line in path.read_text(encoding="utf-8").splitlines():
             match = USES.match(line)
             if match:
@@ -21,6 +21,11 @@ def _uses() -> list[tuple[str, str, str]]:
 
 def test_the_workflows_use_actions() -> None:
     assert len(_uses()) >= 10
+
+
+def test_a_workflow_written_as_yaml_is_scanned_too(tmp_path: Path) -> None:
+    (tmp_path / "extra.yaml").write_text("    steps:\n      - uses: actions/checkout@v4\n")
+    assert _uses(tmp_path) == [("extra.yaml", "actions/checkout@v4", "")]
 
 
 def test_every_action_is_pinned_to_a_full_commit_with_its_version_named() -> None:

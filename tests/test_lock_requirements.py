@@ -60,30 +60,88 @@ def test_every_registry_package_of_the_lock_is_written_with_its_hashes(tmp_path:
         (p["name"], p["version"]) for p in lock["package"] if "registry" in p.get("source", {})
     }
     assert sorted(written) == sorted(expected)
-    assert {name for name, _ in written} >= {"pywin32", "pywin32-ctypes"}  # Windows-only
+
+
+WINDOWS_ONLY_LOCK = """\
+version = 1
+requires-python = ">=3.11"
+
+[[package]]
+name = "demo"
+version = "0.1"
+source = { editable = "." }
+dependencies = [
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
+]
+
+[[package]]
+name = "pywin32"
+version = "311"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://example.invalid/pywin32-311-cp312-cp312-win_amd64.whl", hash = "sha256:aa" },
+]
+"""
+
+
+def test_a_package_needed_on_one_platform_only_is_written_without_its_marker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lock = tmp_path / "uv.lock"
+    lock.write_text(WINDOWS_ONLY_LOCK, encoding="utf-8")
+    assert _tool().main(["lock_requirements.py", str(lock), str(tmp_path / "out")]) == 0
+    text = (tmp_path / "out" / "requirements-1.txt").read_text(encoding="utf-8")
+    assert text == "pywin32==311 \\\n    --hash=sha256:aa\n"
+    assert capsys.readouterr().err == ""  # the project itself is left out without a word
 
 
 def test_a_name_locked_at_two_versions_goes_into_two_files() -> None:
-    tool = _tool()
     lock = {
         "package": [
             {"name": "numpy", "version": "1.0", "source": {"registry": "x"},
              "sdist": {"hash": "sha256:aa"}},
             {"name": "numpy", "version": "2.0", "source": {"registry": "x"},
              "wheels": [{"hash": "sha256:bb"}, {"hash": "sha256:cc"}]},
-            {"name": "demo", "version": "0.1", "source": {"editable": "."}},
+            {"name": "demo", "version": "0.1", "source": {"virtual": "."}},
         ]
     }  # fmt: skip
-    groups, skipped = tool.split(lock)
+    groups, unaudited = _tool().split(lock)
     assert groups == [
         ["numpy==1.0 \\\n    --hash=sha256:aa"],
         ["numpy==2.0 \\\n    --hash=sha256:bb \\\n    --hash=sha256:cc"],
     ]
-    assert skipped == ["demo: source {'editable': '.'} (not a registry)"]
+    assert unaudited == []
+
+
+GIT_LOCK = (
+    WINDOWS_ONLY_LOCK
+    + """
+[[package]]
+name = "from-git"
+version = "1.0"
+source = { git = "https://example.invalid/from-git.git?rev=main#abc" }
+"""
+)
+
+
+def test_a_package_that_is_not_from_a_registry_fails_unless_allowed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lock = tmp_path / "uv.lock"
+    lock.write_text(GIT_LOCK, encoding="utf-8")
+    tool = _tool()
+    assert tool.main(["lock_requirements.py", str(lock), str(tmp_path / "refused")]) == 1
+    err = capsys.readouterr().err
+    assert "cannot be audited (not from a registry): from-git" in err
+    assert "--allow-unaudited NAME" in err
+    assert not (tmp_path / "refused").exists()  # nothing written, so nothing is audited green
+    allowed = ["--allow-unaudited", "from-git"]
+    assert tool.main(["lock_requirements.py", str(lock), str(tmp_path / "ok"), *allowed]) == 0
+    assert "not audited (allowed with --allow-unaudited): from-git" in capsys.readouterr().err
+    assert (tmp_path / "ok" / "requirements-1.txt").is_file()
 
 
 def test_a_locked_package_without_a_hash_is_refused() -> None:
-    tool = _tool()
     lock = {"package": [{"name": "bare", "version": "1.0", "source": {"registry": "x"}}]}
     with pytest.raises(ValueError, match=r"bare 1\.0: the lock records no hash"):
-        tool.split(lock)
+        _tool().split(lock)

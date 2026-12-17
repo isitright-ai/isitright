@@ -46,8 +46,18 @@ def test_a_string_literal_that_spells_the_old_placeholder_is_unchanged(dialect_n
 def test_a_comment_that_spells_the_old_placeholder_is_unchanged(dialect_name: str) -> None:
     text = _inline(dialect_name, "SELECT id FROM items /* __inline_0__ */ WHERE note = 'x'")
     assert text.count("(SELECT * FROM") == 1  # the table only, not the comment
-    if "/*" in text:  # the BigQuery generator drops comments; Presto keeps them
+    if dialect_name == "presto":  # Presto keeps the comment, as written
         assert "/* __inline_0__ */" in text
+    else:  # the BigQuery generator drops comments
+        assert "/*" not in text and "__inline_0__" not in text
+
+
+@pytest.mark.parametrize("dialect_name", ["presto", "bigquery"])
+def test_the_splice_never_replaces_the_placeholder_inside_a_comment(dialect_name: str) -> None:
+    placeholder = "__inline_00ff00ff00ff00ff_0__"
+    text = f"SELECT * FROM {placeholder} AS t /* {placeholder} */"
+    spliced = inline._splice(text, {placeholder: "(SELECT 1 AS note)"}, get_dialect(dialect_name))
+    assert spliced == f"SELECT * FROM (SELECT 1 AS note) AS t /* {placeholder} */"
 
 
 @pytest.mark.parametrize("dialect_name", ["presto", "bigquery"])

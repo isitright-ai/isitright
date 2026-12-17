@@ -254,7 +254,7 @@ def test_on_windows_a_passed_name_is_written_once_in_upper_case(
     assert environment["ISITRIGHT_TEST_PASSED"] == "passed-value"
 
 
-@pytest.mark.parametrize("name", ["ISITRIGHT_RUN_DIR", "ISITRIGHT_WORLD"])
+@pytest.mark.parametrize("name", sorted(RUN_VARIABLES))
 def test_a_run_variable_cannot_be_passed(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.setenv(name, "from the caller")
     with pytest.raises(AgentsInputError, match=f"variables isitright sets for each run: {name}"):
@@ -312,3 +312,46 @@ def test_research_check_passes_only_the_allowlist_and_the_named_variables(
     assert names <= allowed, sorted(names - allowed)
     assert "SOME_PROVIDER_API_KEY" not in names
     assert data["passed"] == {"ISITRIGHT_TEST_PASSED": "passed-value"}
+
+
+@pytest.mark.parametrize("subject", ["--agent", "--recorded-run"])
+def test_research_pass_env_is_refused_with_an_agent_as_code_or_a_recorded_run(
+    tmp_path: Path, subject: str
+) -> None:
+    from .research_fixtures import ROOT
+
+    value = "my_agent.py:make" if subject == "--agent" else str(ROOT / "task.json")
+    result = CliRunner().invoke(
+        app,
+        [
+            "research", "check", str(ROOT / "corpus"), "--task", str(ROOT / "task.json"),
+            "--output", str(tmp_path / "o"), subject, value, "--trust-code", "--pass-env", "PATH",
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 2, result.output
+    assert "--pass-env applies to --agent-command only" in result.output
+    assert not (tmp_path / "o").exists()
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_research_check_refuses_an_unset_or_empty_pass_env_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    from .research_fixtures import ROOT
+
+    if value is None:
+        monkeypatch.delenv("ISITRIGHT_TEST_UNSET", raising=False)
+    else:
+        monkeypatch.setenv("ISITRIGHT_TEST_UNSET", value)
+    result = CliRunner().invoke(
+        app,
+        [
+            "research", "check", str(ROOT / "corpus"), "--task", str(ROOT / "task.json"),
+            "--output", str(tmp_path / "o"), "--trust-code",
+            "--agent-command", f'"{sys.executable}" "{_dump_agent(tmp_path)}"',
+            "--pass-env", "ISITRIGHT_TEST_UNSET",
+        ],
+    )  # fmt: skip
+    assert result.exit_code == 2, result.output
+    assert "--pass-env names variables that are not set: ISITRIGHT_TEST_UNSET" in result.output
+    assert not (tmp_path / "o").exists()

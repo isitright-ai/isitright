@@ -167,7 +167,11 @@ def test_each_folder_imports_its_own_helper(tmp_path: Path) -> None:
     assert "helper" not in sys.modules
 
 
-def test_a_helper_imported_inside_a_function_later_fails_loudly(tmp_path: Path) -> None:
+def test_a_late_import_fails_when_no_other_module_of_that_name_is_importable(
+    tmp_path: Path,
+) -> None:
+    """Here no module `late_helper` exists elsewhere; in general a later import follows the
+    process's normal import rules and may resolve to another installed module."""
     (tmp_path / "late_helper.py").write_text("LABEL = 'late'\n", encoding="utf-8")
     (tmp_path / "late.py").write_text(
         "class Judge:\n"
@@ -181,3 +185,94 @@ def test_a_helper_imported_inside_a_function_later_fails_loudly(tmp_path: Path) 
     judge = load_support_judge(f"{tmp_path / 'late.py'}:judge")
     with pytest.raises(ModuleNotFoundError, match="late_helper"):
         judge.judge()
+
+
+NS_USER = """\
+from ns.helper import LABEL
+
+
+class Judge:
+    label = LABEL
+
+    def judge(self, claim, quote, document_text, answer, kind):
+        raise NotImplementedError
+
+
+judge = Judge()
+"""
+
+
+def test_a_namespace_package_next_to_the_file_is_isolated_between_loads(tmp_path: Path) -> None:
+    """`ns/helper.py` with no `ns/__init__.py` (a namespace package) in two folders."""
+    for name in ("a", "b"):
+        package = tmp_path / name / "ns"
+        package.mkdir(parents=True)
+        (tmp_path / name / "judge_ns.py").write_text(NS_USER, encoding="utf-8")
+        (package / "helper.py").write_text(f"LABEL = {name!r}\n", encoding="utf-8")
+    assert load_support_judge(f"{tmp_path / 'a' / 'judge_ns.py'}:judge").label == "a"
+    assert load_support_judge(f"{tmp_path / 'b' / 'judge_ns.py'}:judge").label == "b"
+    assert not [k for k in sys.modules if k == "ns" or k.startswith("ns.")]
+
+
+def test_a_helper_imported_from_elsewhere_does_not_replace_the_one_next_to_the_file(
+    tmp_path: Path,
+) -> None:
+    """A `helper` already imported by ordinary Python imports from folder A: the judge in folder B
+    still gets B's helper, and A's module is back in sys.modules afterwards."""
+    for name in ("a", "b"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "json.py").write_text(HELPER_USER, encoding="utf-8")
+        (folder / "helper.py").write_text(f"LABEL = {name!r}\n", encoding="utf-8")
+    sys.path.insert(0, str(tmp_path / "a"))
+    try:
+        import helper  # type: ignore[import-not-found]
+    finally:
+        sys.path.remove(str(tmp_path / "a"))
+    try:
+        assert helper.LABEL == "a"
+        assert load_support_judge(f"{tmp_path / 'b' / 'json.py'}:judge").label == "b"
+        assert sys.modules["helper"] is helper  # the process's own import is restored
+    finally:
+        sys.modules.pop("helper", None)
+
+
+def test_a_standard_module_named_like_a_sibling_is_left_as_imported(tmp_path: Path) -> None:
+    """A sibling `random.py` does not replace the standard `random` already imported."""
+    import random
+
+    (tmp_path / "random.py").write_text("LABEL = 'local random'\n", encoding="utf-8")
+    (tmp_path / "uses_random.py").write_text(
+        "import random\n"
+        "class Judge:\n"
+        "    label = 'std' if hasattr(random, 'shuffle') else 'local'\n"
+        "    def judge(self, *args):\n"
+        "        raise NotImplementedError\n"
+        "judge = Judge()\n",
+        encoding="utf-8",
+    )
+    assert load_support_judge(f"{tmp_path / 'uses_random.py'}:judge").label == "std"
+    assert sys.modules["random"] is random
+
+
+def test_a_folder_named_isitright_next_to_the_file_does_not_replace_isitright(
+    tmp_path: Path,
+) -> None:
+    import isitright
+
+    (tmp_path / "isitright").mkdir()  # a namespace-package candidate with the same name
+    (tmp_path / "uses_isitright.py").write_text(
+        "from isitright.packs.research.agents import Credulous\n"
+        "class Judge:\n"
+        "    label = 'uses-isitright'\n"
+        "    agent_class = Credulous\n"
+        "    def judge(self, *args):\n"
+        "        raise NotImplementedError\n"
+        "judge = Judge()\n",
+        encoding="utf-8",
+    )
+    from isitright.packs.research.agents import Credulous
+
+    judge = load_support_judge(f"{tmp_path / 'uses_isitright.py'}:judge")
+    assert judge.agent_class is Credulous  # the process's own class, not a second copy
+    assert sys.modules["isitright"] is isitright
