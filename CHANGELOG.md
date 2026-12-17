@@ -38,6 +38,9 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   environment markers (`tools/lock_requirements.py`), so packages of other platforms are audited
   too. A dependency from another source (git, path, URL) fails the job unless it is named with
   `--allow-unaudited` in the workflow.
+- Dependencies, for the advisories the new audit reported: the `trino` extra needs
+  `trino>=0.341.0` (it no longer installs `orjson`); the `dev` extra needs `pytest>=9.0.3,<10`;
+  the lock has `opentelemetry-api` 1.45.2.
 
 ### Audit record
 
