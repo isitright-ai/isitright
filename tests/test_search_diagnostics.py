@@ -186,8 +186,8 @@ def test_the_bundled_server_refuses_root_with_its_own_error(
 
 
 def test_a_refusal_as_root_skips_the_test_and_other_errors_still_fail() -> None:
-    def drive(error: BaseException) -> None:
-        step = _skip_if_refused_as_root()
+    def drive(error: BaseException, as_root: bool = True) -> None:
+        step = _skip_if_refused_as_root(as_root)
         next(step)
         step.throw(error)
 
@@ -197,17 +197,26 @@ def test_a_refusal_as_root_skips_the_test_and_other_errors_still_fail() -> None:
         raise ValueError("audit failed") from PostgresAsRootError("root")
     except ValueError as chained:
         assert _refused_as_root(chained)
-        with pytest.raises(pytest.skip.Exception):
+        with pytest.raises(pytest.skip.Exception):  # created before the step: only the chain
             drive(chained)
     with pytest.raises(RuntimeError, match="another failure"):
         drive(RuntimeError("another failure"))
     assert not _refused_as_root(ValueError("plain"))
     # a refusal caught inside the audit (native verification notes it) and a later assertion
-    step = _skip_if_refused_as_root()
+    step = _skip_if_refused_as_root(as_root=True)
     next(step)
     PostgresAsRootError("the bundled PostgreSQL server must not run as root")
     with pytest.raises(pytest.skip.Exception):
         step.throw(AssertionError("expected a native verification"))
+    # not root: nothing is skipped, whatever the test raised or created
+    try:
+        drive(PostgresAsRootError("made by the test itself"), as_root=False)
+    except pytest.skip.Exception:
+        pytest.fail("a test that is not run as root was skipped")
+    except PostgresAsRootError:
+        pass  # the test's own error reaches it
+    else:
+        pytest.fail("the error was swallowed")
 
 
 def test_a_proposal_named_like_a_declared_hint_is_still_validated_as_before() -> None:

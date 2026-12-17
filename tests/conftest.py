@@ -1,6 +1,7 @@
 """How the suite is split between workers under ``pytest -n <workers> --dist loadgroup``, and the
 skip of tests that need the bundled PostgreSQL server when the suite runs as root."""
 
+import os
 from collections.abc import Generator
 
 import pytest
@@ -34,13 +35,20 @@ def _refused_as_root(error: BaseException | None) -> bool:
     return False
 
 
-def _skip_if_refused_as_root() -> Generator[None, object, object]:
-    """A test (or its setup) that fails after the server refused root during it is skipped."""
+def _running_as_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _skip_if_refused_as_root(as_root: bool | None = None) -> Generator[None, object, object]:
+    """As root, a test (or its setup) that fails after the server refused root during it is
+    skipped. Whether the process runs as root is read before the test starts, so a test that
+    creates the error itself, or pretends to be root, keeps its own failures."""
+    root = _running_as_root() if as_root is None else as_root
     before = _REFUSALS[0]
     try:
         return (yield)
     except Exception as error:
-        if _refused_as_root(error) or _REFUSALS[0] > before:
+        if root and (_refused_as_root(error) or _REFUSALS[0] > before):
             pytest.skip(ROOT_SKIP)
         raise
 
