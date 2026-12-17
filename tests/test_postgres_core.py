@@ -271,6 +271,7 @@ def test_console_inconclusive_does_not_claim_agreement(capsys: pytest.CaptureFix
     assert "query timed out" in captured.err
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_native_postgres_agrees_on_integer_division() -> None:
     result = check(
@@ -282,6 +283,7 @@ def test_native_postgres_agrees_on_integer_division() -> None:
     assert result.extensions["sql"]["translation_status"] == "NOT_REQUIRED"
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_native_postgres_finds_and_replays_nullable_aggregate() -> None:
     with _postgres_server() as (psycopg, uri):

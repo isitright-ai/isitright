@@ -70,6 +70,7 @@ def test_only_the_statement_timeout_is_a_timeout() -> None:
     assert not is_postgres_data_error(_fake("57014", timeout))
 
 
+@pytest.mark.bundled_postgres
 def test_a_cancellation_that_the_library_did_not_cause_is_not_a_timeout() -> None:
     """Real server messages: ``statement_timeout`` and ``pg_cancel_backend`` both end in 57014."""
     import psycopg
@@ -96,6 +97,7 @@ def test_a_cancellation_that_the_library_did_not_cause_is_not_a_timeout() -> Non
         assert not is_postgres_statement_timeout(cancelled.value)
 
 
+@pytest.mark.bundled_postgres
 def test_a_slow_query_raises_a_timeout_and_the_next_world_runs_on_the_same_server() -> None:
     with _postgres_server() as server, _host(server) as host:
         with pytest.raises(QueryTimeoutError, match=r"0.3-second"):
@@ -106,6 +108,7 @@ def test_a_slow_query_raises_a_timeout_and_the_next_world_runs_on_the_same_serve
         assert left.rows[0][0].value == 3 and right.rows[0][0].value == 3
 
 
+@pytest.mark.bundled_postgres
 def test_a_cancellation_by_someone_else_is_not_swallowed() -> None:
     """``pg_cancel_backend`` on the query's own backend: 57014, but not the library's timeout."""
     import psycopg

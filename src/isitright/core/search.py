@@ -18,7 +18,7 @@ from typing import Any
 
 from isitright.core.constraints import Validity, ValidityStatus
 from isitright.core.hints import Hints
-from isitright.core.mutations import AddEntity, Candidate, EditError, Mutator, World
+from isitright.core.mutations import AddEntity, Candidate, EditError, Mutation, Mutator, World
 from isitright.core.spec import WorldSpec
 from isitright.core.stochastic import Budget
 
@@ -66,8 +66,9 @@ class SkipReason(StrEnum):
     NO_HINT = "no hint"
     """It made no world, and no hint of a kind it reads was given or harvested."""
     NOT_REACHED = "not reached"
-    """It made worlds the search never visited: the budget, the share kept for composed worlds or
-    the first finding ended the search first."""
+    """It made worlds the search never visited, or the search stopped before asking it (a finding
+    on the base world, or the budget spent while worlds were being built): the budget, the share
+    kept for composed worlds or the first finding ended the search first."""
     ERROR = "error"
     """It raised on every world it was asked about and made nothing."""
 
@@ -196,6 +197,7 @@ def search(
     coverage = {m.family: FamilyAccount() for m in mutators}
     result.family_coverage = coverage
     produced: set[str] = set()
+    asked: set[str] = set()
     parents: list[Candidate] = []
 
     def proposals(parent: World, level: int) -> list[tuple[tuple[int, int, int, int], Candidate]]:
@@ -204,14 +206,20 @@ def search(
         used = {name for earlier in parent.path for name in earlier.hints}
         made = _created_atoms(parent)
         for mutator in mutators:
+            if not budget.can_attempt():  # building worlds costs time too: stop when it is spent
+                break
             account = coverage[mutator.family]
+            asked.add(mutator.family)
+            mutations: list[Mutation] = []
             try:
-                mutations = list(mutator.propose(spec, parent, hints))
+                for mutation in mutator.propose(spec, parent, hints):
+                    mutations.append(mutation)
+                    if not budget.can_attempt():
+                        break
             except Exception as error:  # a family that cannot read this world: counted, noted
                 account.errors += 1
                 if account.first_error is None:
                     account.first_error = str(error) or type(error).__name__
-                continue
             for mutation in mutations:
                 produced.add(mutator.family)
                 try:
@@ -339,20 +347,23 @@ def search(
                 break
     available = {h.kind for h in hints}
     for mutator in mutators:
+        for limit in dict.fromkeys(getattr(mutator, "limits_hit", ())):
+            result.notes.append(f"{mutator.family}: {limit}")
         if mutator.family in result.families_run:
             continue
         account = coverage[mutator.family]
-        if mutator.family not in produced:
-            # ``needs``: the kinds a family cannot propose without (one of them is enough); a family
-            # that does not say needs one of the kinds it reads, if it reads any.
-            needs = getattr(mutator, "needs", mutator.consumes)
-            reason = (
-                SkipReason.ERROR
-                if account.errors
-                else SkipReason.NO_HINT
-                if needs and not needs & available
-                else SkipReason.NOT_APPLICABLE
-            )
+        # ``needs``: the kinds a family cannot propose without (one of them is enough); a family
+        # that does not say needs one of the kinds it reads, if it reads any. A missing kind is
+        # known whether or not the search got to ask the family.
+        needs = getattr(mutator, "needs", mutator.consumes)
+        if mutator.family not in produced and account.errors:
+            reason = SkipReason.ERROR
+        elif mutator.family not in produced and needs and not needs & available:
+            reason = SkipReason.NO_HINT
+        elif mutator.family not in asked:  # the search stopped before asking it (at the baseline)
+            reason = SkipReason.NOT_REACHED
+        elif mutator.family not in produced:
+            reason = SkipReason.NOT_APPLICABLE
         elif account.attempted < account.proposals:
             reason = SkipReason.NOT_REACHED
         else:

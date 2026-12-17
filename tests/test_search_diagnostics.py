@@ -5,7 +5,11 @@ errors, and the PostgreSQL tests under root. Each behavior is tested on its own.
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,7 +21,7 @@ from isitright.core.search import Evaluation, Verdict, search
 from isitright.core.spec import WorldSpec
 from isitright.core.stochastic import Budget
 from isitright.packs.sql.postgres_server import PostgresAsRootError, _postgres_server
-from tests.conftest import ROOT_SKIP, _refused_as_root, _skip_if_refused_as_root
+from tests.conftest import ROOT_SKIP
 from tests.test_core import hints, spec, world
 
 
@@ -185,38 +189,61 @@ def test_the_bundled_server_refuses_root_with_its_own_error(
         pass  # pragma: no cover
 
 
-def test_a_refusal_as_root_skips_the_test_and_other_errors_still_fail() -> None:
-    def drive(error: BaseException, as_root: bool = True) -> None:
-        step = _skip_if_refused_as_root(as_root)
-        next(step)
-        step.throw(error)
+_ROOT_PLUGIN = "import os\n\nos.geteuid = lambda: 0\n"
 
-    with pytest.raises(pytest.skip.Exception, match=ROOT_SKIP):
-        drive(PostgresAsRootError("the bundled PostgreSQL server must not run as root"))
+_ROOT_TESTS = """
+import pytest
+
+from isitright.packs.sql.postgres_server import PostgresAsRootError
+
+
+@pytest.mark.bundled_postgres
+def test_needs_the_server():
+    assert False, "ran although it needs the bundled server"
+
+
+def test_a_caught_refusal_and_an_unrelated_failure():
     try:
-        raise ValueError("audit failed") from PostgresAsRootError("root")
-    except ValueError as chained:
-        assert _refused_as_root(chained)
-        with pytest.raises(pytest.skip.Exception):  # created before the step: only the chain
-            drive(chained)
-    with pytest.raises(RuntimeError, match="another failure"):
-        drive(RuntimeError("another failure"))
-    assert not _refused_as_root(ValueError("plain"))
-    # a refusal caught inside the audit (native verification notes it) and a later assertion
-    step = _skip_if_refused_as_root(as_root=True)
-    next(step)
-    PostgresAsRootError("the bundled PostgreSQL server must not run as root")
-    with pytest.raises(pytest.skip.Exception):
-        step.throw(AssertionError("expected a native verification"))
-    # not root: nothing is skipped, whatever the test raised or created
-    try:
-        drive(PostgresAsRootError("made by the test itself"), as_root=False)
-    except pytest.skip.Exception:
-        pytest.fail("a test that is not run as root was skipped")
+        raise PostgresAsRootError("the bundled PostgreSQL server must not run as root")
     except PostgresAsRootError:
-        pass  # the test's own error reaches it
-    else:
-        pytest.fail("the error was swallowed")
+        pass  # caught inside the code under test, as native verification does
+    assert False, "an unrelated assertion"
+
+
+def test_ordinary():
+    assert True
+"""
+
+
+def _run_suite(folder: Path, as_root: bool) -> str:
+    environment = {**os.environ, "PYTHONPATH": str(folder)}
+    command = [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"]
+    if as_root:
+        command += ["-p", "root_plugin"]
+    run = subprocess.run(
+        [*command, str(folder / "test_root_rule.py")],
+        cwd=folder,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    return run.stdout
+
+
+def test_as_root_only_marked_tests_are_skipped_and_every_failure_stays(tmp_path: Path) -> None:
+    shutil.copy(Path(__file__).parent / "conftest.py", tmp_path / "conftest.py")
+    (tmp_path / "root_plugin.py").write_text(_ROOT_PLUGIN, encoding="utf-8")
+    (tmp_path / "test_root_rule.py").write_text(_ROOT_TESTS, encoding="utf-8")
+    (tmp_path / "pytest.ini").write_text(
+        "[pytest]\nmarkers =\n    bundled_postgres: needs the bundled server\n", encoding="utf-8"
+    )
+    as_root = _run_suite(tmp_path, as_root=True)
+    assert "1 failed, 1 passed, 1 skipped" in as_root, as_root
+    assert "test_a_caught_refusal_and_an_unrelated_failure" in as_root  # the failure is reported
+    assert ROOT_SKIP in as_root
+    not_root = _run_suite(tmp_path, as_root=False)
+    assert "2 failed, 1 passed" in not_root, not_root  # the marked test runs
 
 
 def test_a_proposal_named_like_a_declared_hint_is_still_validated_as_before() -> None:
@@ -234,3 +261,23 @@ def test_a_proposal_named_like_a_declared_hint_is_still_validated_as_before() ->
     )
     result = propose_hints(Proposer(), request)
     assert [h.name for h in result.hints] == ["ordering"] and not result.rejected
+
+
+def test_in_the_data_pack_a_harvested_hint_wins_a_name_collision_and_is_reported(
+    tmp_path: Path,
+) -> None:
+    import yaml
+
+    from isitright.packs.data.audit import AuditConfig, DataAudit
+    from isitright.packs.data.task import load_task
+    from tests.data_factories import CORRECT, make_task, program
+
+    directory = make_task(tmp_path / "task")
+    declared = {"kind": "scope", "name": "scope:orders", "args": {"collection": "orders"}}
+    (directory / "hints.yaml").write_text(yaml.safe_dump([declared]), encoding="utf-8")
+    config = AuditConfig(attempts=10, trust_code=True, reuse=5, timeout_seconds=120.0)
+    with DataAudit(load_task(directory), config) as audit:
+        case = audit.check_frozen(program(CORRECT, "correct"))
+    assert [o.model_dump() for o in case.search.hint_overrides] == [
+        {"name": "scope:orders", "kind": "scope", "replaced": "declared", "by": "harvested:program"}
+    ]

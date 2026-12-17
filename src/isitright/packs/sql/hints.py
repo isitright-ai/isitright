@@ -59,7 +59,7 @@ def hints_from_guidance(model: SqlModel, guidance: QueryGuidance) -> Hints:
             column = next(c for c in model.db.table(table_name).columns if c.name == column_name)
             if column.primary_key_position:
                 continue
-            args = _literal_args(column, kind, literal)
+            args = _literal_args(column, kind, literal, dict(guidance.number_texts))
             if args is not None:
                 hints.append(
                     Hint(
@@ -73,12 +73,20 @@ def hints_from_guidance(model: SqlModel, guidance: QueryGuidance) -> Hints:
     tables = [t.name for t in model.db.tables if t.name in guidance.tables]
     for source, count in guidance.counts:
         for table_name in tables:
+            threshold: dict[str, Any] = {"collection": table_name, "count": count}
+            if source == "having":  # a count per group: the group keeps its grouping columns
+                columns = model.columns(table_name)
+                group = [
+                    c for q, c in guidance.group_by if q in (None, table_name) and c in columns
+                ]
+                if group:
+                    threshold["group_by"] = list(dict.fromkeys(group))
             hints.append(
                 Hint(
                     kind="threshold",
                     name=f"threshold:{table_name}:{source}={count}",
                     provenance=Provenance.HARVESTED_PROGRAM,
-                    args={"collection": table_name, "count": count},
+                    args=threshold,
                 )
             )
     return Hints(list({h.name: h for h in hints}.values()))
@@ -102,7 +110,9 @@ def _ordering_hints(referenced: list[tuple[str, str, str]], guidance: QueryGuida
     return out
 
 
-def _literal_args(column: ColumnSchema, kind: str, literal: Any) -> dict[str, Any] | None:
+def _literal_args(
+    column: ColumnSchema, kind: str, literal: Any, texts: dict[float, str] | None = None
+) -> dict[str, Any] | None:
     """The ``value`` (and ``step`` or ``type``) of a literal hint on a column, or None when the
     literal cannot be a value of the column."""
     numeric = isinstance(literal, int | float) and not isinstance(literal, bool)
@@ -111,7 +121,11 @@ def _literal_args(column: ColumnSchema, kind: str, literal: Any) -> dict[str, An
         if kind == "json" and not _numeric_affinity(column.declared_type):
             return None
         step = numeric_step(column, literal)
-        return {"value": literal, **({"step": step} if step is not None else {})}
+        value: Any = literal
+        if kind == "decimal" and isinstance(literal, float) and literal in (texts or {}):
+            # its digits as written, as text: how a decimal field holds a value
+            value = str(Decimal((texts or {})[literal]))
+        return {"value": value, **({"step": step} if step is not None else {})}
     if textual and kind in {"date", "datetime"}:
         instant = _instant_text(literal, kind)
         return {"value": instant} if instant is not None else None

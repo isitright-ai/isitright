@@ -178,11 +178,14 @@ def neighbors(kind: str, value: Any, step: int | float | None = None) -> list[An
     """The value, and the smallest steps either side, for boundary testing.
 
     ``step`` (a hint's, for a number) replaces the default step: 1 for a whole number, else 0.01.
-    It is applied in decimal arithmetic, so ``0.000123`` and ``1e-7`` give ``0.0001229``.
+    It is applied in decimal arithmetic, so ``0.000123`` and ``1e-7`` give ``0.0001229``; on a
+    ``decimal`` field the neighbors are exact decimal texts (how such a field holds a value). A
+    neighbor the type cannot hold (a day before ``0001-01-01``) is left out; the value stays.
     """
     if value is None or isinstance(value, bool):
         return [value]
-    if step is not None and isinstance(value, int | float | Decimal):
+    exact_text = kind == "decimal" and isinstance(value, str)
+    if step is not None and (isinstance(value, int | float | Decimal) or exact_text):
         exact, delta = (
             Decimal(repr(value) if isinstance(value, float) else value),
             Decimal(repr(step) if isinstance(step, float) else step),
@@ -190,6 +193,8 @@ def neighbors(kind: str, value: Any, step: int | float | None = None) -> list[An
         below, above = exact - delta, exact + delta
         if isinstance(value, int) and delta == delta.to_integral_value():
             return [value, int(below), int(above)]
+        if kind == "decimal":  # exact: a decimal field holds its value as text
+            return [value, str(below), str(above)]
         if isinstance(value, Decimal):
             return [value, below, above]
         return [value, float(below), float(above)]
@@ -203,7 +208,13 @@ def neighbors(kind: str, value: Any, step: int | float | None = None) -> list[An
         instant = parse_instant(value)
         day_only = kind == "date" and len(value) == 10
         span = timedelta(days=1) if day_only else timedelta(seconds=1)
-        return [value, _written_like(value, instant - span), _written_like(value, instant + span)]
+        out: list[Any] = [value]
+        for shift in (-span, span):
+            try:
+                out.append(_written_like(value, instant + shift))
+            except (OverflowError, ValueError):  # past the first or last day the type holds
+                continue
+        return out
     if isinstance(value, str):
         return [value]
     return [value]

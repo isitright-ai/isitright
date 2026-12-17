@@ -364,6 +364,7 @@ def test_sqlite_reference_that_errors_skips_the_world_and_is_not_a_finding() -> 
     assert report.search is not None and report.search.rejected.get("query_error", 0) > 0
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_postgres_candidate_errors_are_a_finding_and_reference_errors_skip_the_world() -> None:
     with _postgres_server() as server:
@@ -396,6 +397,7 @@ def test_postgres_candidate_errors_are_a_finding_and_reference_errors_skip_the_w
         assert reversed_pair.search.rejected.get("query_error", 0) > 0
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_an_emulated_candidate_error_is_verified_on_postgres() -> None:
     report = check(engine="duckdb", ddl=PG_DDL, reference_sql=PG_SAFE, candidate_sql=PG_PLAIN)
@@ -418,6 +420,7 @@ def _pg_host(server: tuple[Any, str]) -> PostgresHost:
     return PostgresHost(Schema(parse_postgres_database_schema(PG_DDL)), server)
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_a_scalar_subquery_with_several_rows_is_a_cardinality_violation_and_a_data_error() -> None:
     """The audit's query subset has no subqueries, so this runs on the host: a real 21000."""
@@ -437,6 +440,7 @@ def test_a_scalar_subquery_with_several_rows_is_a_cardinality_violation_and_a_da
         assert not is_error_result(left)
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_two_queries_that_both_error_on_a_world_skip_it() -> None:
     with _postgres_server() as server, _pg_host(server) as host:
@@ -454,6 +458,7 @@ def test_two_queries_that_both_error_on_a_world_skip_it() -> None:
     assert report.divergence_status is not DivergenceStatus.COUNTEREXAMPLE_FOUND
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_a_data_error_on_one_world_does_not_spoil_the_next_on_the_same_server() -> None:
     """The failed world's transaction is rolled back and its connection closed: the next world,

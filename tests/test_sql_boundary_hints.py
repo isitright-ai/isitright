@@ -99,6 +99,7 @@ def test_postgres_date_boundary_is_found_from_the_schema(
     assert any(name.startswith("literal:events.d=") for name in report.search.hints_used)
 
 
+@pytest.mark.bundled_postgres
 def test_a_postgres_date_boundary_found_from_the_schema_is_confirmed_natively() -> None:
     report = _check(
         "postgres",
@@ -405,7 +406,8 @@ def test_coverage_counts_every_family_and_explains_the_ones_that_did_not_run() -
     assert search.families_skipped["tie"] == "no hint"  # no ORDER BY
     assert search.families_skipped["cardinality_boundary"] == "no hint"  # no LIMIT, no HAVING
     assert search.families_skipped["dangling"] == "not applicable"  # no foreign key
-    assert search.families_skipped["missing"] == "not reached"  # the first finding came first
+    # the first finding may come before `missing` gets a world
+    assert "missing" in search.families_run or search.families_skipped["missing"] == "not reached"
     assert set(search.families_skipped.values()) <= {
         "not applicable",
         "no hint",
@@ -455,3 +457,217 @@ def test_ordering_keys_resolve_to_columns_and_row_counts_are_not_values() -> Non
     )
     assert set(counted.counts) == {("having", 4), ("limit", 3)}
     assert counted.literals == (10,)
+
+
+# --- review round 1 ---------------------------------------------------------------------------
+
+
+def test_a_search_that_stops_on_the_base_world_reached_none_of_its_families() -> None:
+    from isitright.core.families import default_mutators
+    from isitright.core.search import Evaluation, Verdict, search
+    from isitright.core.stochastic import Budget
+    from tests.test_core import hints, spec, world
+
+    result = search(
+        spec(),
+        world(),
+        hints(),
+        default_mutators(),
+        lambda *_: Evaluation(Verdict.DISAGREE),
+        budget=Budget(attempts=50),
+        include_base=True,
+    )
+    assert result.attempts == 1 and result.findings  # the base world itself disagreed
+    assert all(
+        a.proposals == a.attempted == a.executed == 0 for a in result.family_coverage.values()
+    )
+    assert result.families_skipped["tie"] == "not reached"  # its ordering hint exists
+    assert result.families_skipped["response_edit"] == "no hint"  # no trace: known regardless
+    assert "not applicable" not in result.families_skipped.values()
+
+
+@pytest.mark.parametrize("clause", ["ORDER BY id LIMIT 1000000", "HAVING COUNT(*) >= 1000000"])
+def test_a_threshold_beyond_the_generation_limit_is_named_and_not_built(clause: str) -> None:
+    import time
+
+    from isitright.packs.sql.models import CheckConfig
+
+    query = (
+        f"SELECT customer_id FROM orders GROUP BY customer_id {clause}"
+        if clause.startswith("HAVING")
+        else f"SELECT id FROM orders {clause}"
+    )
+    start = time.perf_counter()
+    report = _check("postgres", ORDERS, query, query, config=CheckConfig(max_attempts=20))
+    assert time.perf_counter() - start < 60
+    assert report.divergence_status is CLEAN
+    assert any(
+        "needs 999999 more entities, over the generation limit of 500" in note
+        for note in report.search.notes
+    ), report.search.notes
+
+
+def test_building_worlds_stops_when_the_time_budget_is_spent() -> None:
+    import time
+    from collections.abc import Iterator
+
+    from isitright.core.families import default_mutators
+    from isitright.core.hints import Hints
+    from isitright.core.mutations import Mutation, World
+    from isitright.core.search import Evaluation, Verdict, search
+    from isitright.core.spec import WorldSpec
+    from isitright.core.stochastic import Budget
+    from tests.test_core import hints, spec, world
+
+    class Slow:
+        family, target, consumes = "slow", "state", frozenset[str]()
+
+        def __init__(self) -> None:
+            self.made = 0
+
+        def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
+            for mutation in default_mutators()[3].propose(spec, world, hints):  # duplicate
+                for _ in range(200):
+                    time.sleep(0.01)
+                    self.made += 1
+                    yield mutation.model_copy(update={"family": self.family})
+
+    slow = Slow()
+    search(
+        spec(),
+        world(),
+        hints(),
+        [slow],
+        lambda *_: Evaluation(Verdict.AGREE),
+        budget=Budget(seconds=0.5),
+    )
+    assert 0 < slow.made < 100  # unbounded, it builds 200 for every entity it copies
+
+
+def test_a_having_threshold_on_an_ordered_group_column_grows_one_group() -> None:
+    ddl = "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL);"
+    report = _check(
+        "postgres",
+        ddl,
+        "SELECT customer_id FROM orders GROUP BY customer_id HAVING COUNT(*) >= 5 "
+        "ORDER BY customer_id",
+        "SELECT customer_id FROM orders GROUP BY customer_id HAVING COUNT(*) > 5 "
+        "ORDER BY customer_id",
+    )
+    _found(report, "row_count")
+    groups: dict[Any, int] = {}
+    for row in _rows(report, "orders"):
+        groups[row["customer_id"]] = groups.get(row["customer_id"], 0) + 1
+    assert 5 in groups.values()
+
+
+def test_a_having_threshold_grows_one_of_several_seeded_groups(tmp_path: Any) -> None:
+    import sqlite3
+
+    path = tmp_path / "orders.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL)")
+    connection.executemany("INSERT INTO orders VALUES (?, ?)", [(1, 10), (2, 20), (3, 30)])
+    connection.commit()
+    connection.close()
+    report = check(
+        database=path,
+        reference_sql="SELECT customer_id FROM orders GROUP BY customer_id HAVING COUNT(*) >= 5",
+        candidate_sql="SELECT customer_id FROM orders GROUP BY customer_id HAVING COUNT(*) > 5",
+    )
+    _found(report, "row_count")
+    groups: dict[Any, int] = {}
+    for row in _rows(report, "orders"):
+        groups[row["customer_id"]] = groups.get(row["customer_id"], 0) + 1
+    assert 5 in groups.values()
+
+
+@pytest.mark.parametrize(
+    ("reference", "candidate", "witness"),
+    [
+        ("x > 1000000000000", "x >= 1000000000000.0000002", "1000000000000.0000001"),
+        # as a float this literal is 1000000000000.0: only its written digits reach the witness
+        ("x >= 1000000000000.0000003", "x > 1000000000000.0000003", "1000000000000.0000003"),
+    ],
+    ids=["whole-number-literal", "decimal-literal"],
+)
+def test_a_declared_decimal_keeps_every_digit_at_a_large_magnitude(
+    reference: str, candidate: str, witness: str
+) -> None:
+    from decimal import Decimal
+
+    report = _check(
+        "postgres",
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, x NUMERIC(20,7));",
+        f"SELECT id FROM t WHERE {reference}",
+        f"SELECT id FROM t WHERE {candidate}",
+    )
+    _found(report, "row_count")
+    assert any(Decimal(str(row["x"])) == Decimal(witness) for row in _rows(report, "t"))
+    assert neighbors("decimal", "1000000000000.0000001", 1e-7) == [
+        "1000000000000.0000001",
+        "1000000000000.0000000",
+        "1000000000000.0000002",
+    ]
+
+
+def test_date_endpoints_keep_the_literal_and_the_neighbor_that_exists() -> None:
+    assert neighbors("date", "9999-12-31") == ["9999-12-31", "9999-12-30"]
+    assert neighbors("date", "0001-01-01") == ["0001-01-01", "0001-01-02"]
+    assert neighbors("datetime", "9999-12-31 23:59:59") == [
+        "9999-12-31 23:59:59",
+        "9999-12-31 23:59:58",
+    ]
+
+
+def test_an_endpoint_date_costs_no_other_boundary() -> None:
+    report = _check(
+        "postgres",
+        EVENTS,
+        "SELECT id FROM events WHERE d >= '2024-01-01' AND d < '9999-12-31'",
+        "SELECT id FROM events WHERE d > '2024-01-01' AND d < '9999-12-31'",
+    )
+    _found(report, "row_count")
+    assert any(row["d"] == "2024-01-01" for row in _rows(report, "events"))
+    sentinel = _check(
+        "postgres",
+        EVENTS,
+        "SELECT id FROM events WHERE d < '9999-12-31'",
+        "SELECT id FROM events WHERE d <= '9999-12-31'",
+    )
+    _found(sentinel, "row_count")
+    assert any(row["d"] == "9999-12-31" for row in _rows(sentinel, "events"))
+
+
+def test_ordering_keys_resolve_in_their_own_scope() -> None:
+    from isitright.packs.sql.analysis import harvest_query_guidance, validate_read_only_query
+
+    nested = harvest_query_guidance(
+        validate_read_only_query(
+            "SELECT t.id FROM (SELECT t.v AS id FROM a AS t ORDER BY t.v) AS s "
+            "JOIN b AS t ON s.id = t.id ORDER BY t.id"
+        )
+    )
+    assert set(nested.orderings) == {("a", "v", "asc"), ("b", "id", "asc")}
+    window = harvest_query_guidance(
+        validate_read_only_query("SELECT name, RANK() OVER (ORDER BY 1) AS r FROM players")
+    )
+    assert window.orderings == ()  # a constant orders nothing; it is not the first output
+
+
+def test_a_cardinality_world_over_the_limit_is_not_built_and_is_named() -> None:
+    from isitright.core.families.state import MAX_CARDINALITY_ROWS, CardinalityBoundary
+    from isitright.core.hints import Hint, Hints
+    from tests.test_core import spec, world
+
+    def build(count: int) -> tuple[list[int], list[str]]:
+        family = CardinalityBoundary()
+        threshold = Hint(kind="threshold", name="t", args={"collection": "orders", "count": count})
+        made = [len(m.edits) for m in family.propose(spec(), world(), Hints([threshold]))]
+        return made, family.limits_hit
+
+    rows = len(world().state.entities("orders"))
+    made, notes = build(rows + MAX_CARDINALITY_ROWS - 1)  # count and count + 1 both within it
+    assert len(made) == 2 and not notes
+    made, notes = build(rows + MAX_CARDINALITY_ROWS + 1)
+    assert made == [] and len(notes) == 1 and "over the generation limit of 500" in notes[0]

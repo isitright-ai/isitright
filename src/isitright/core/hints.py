@@ -104,7 +104,8 @@ def _check_scope(schema: EntitySchema, hint: Hint) -> None:
 
 def _check_threshold(schema: EntitySchema, hint: Hint) -> None:
     """A cut-off on a field (``path`` and ``value``) or on a collection size (``collection``
-    and ``count``, optionally limited by ``where``), such as a page size.
+    and ``count``, optionally limited by ``where``), such as a page size. With ``group_by`` (field
+    names) the count is the size of one group of entities that share those fields.
 
     A cut-off on a field may say where the cut-off value itself falls: ``holds`` is the side of
     the cut-off where the condition the hint names is true (``above`` or ``below``), and
@@ -115,6 +116,9 @@ def _check_threshold(schema: EntitySchema, hint: Hint) -> None:
     if "count" in hint.args:
         _need(hint, "collection", "count")
         _where(schema, hint)
+        collection = schema.collection(hint.args["collection"])
+        for name in hint.args.get("group_by", []):  # a count per group (HAVING COUNT)
+            collection.field(name)
     else:
         _need(hint, "path", "value")
         schema.resolve(hint.args["path"])

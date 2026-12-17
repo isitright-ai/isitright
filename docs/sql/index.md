@@ -21,7 +21,11 @@ and tries each literal, its neighbors and its type edges. It also reads the colu
 and date and timestamp literals, written as strings, `DATE '...'`, `TIMESTAMP '...'`, casts or
 `'...'::date` (new in 0.9). A number's neighbors are one unit of the column's declared scale
 (`NUMERIC(12,7)` steps by 0.0000001), or one digit finer than the literal, so a boundary at
-`0.000123` or at `1e17` is crossed.
+`0.000123` or at `1e17` is crossed; a declared `NUMERIC(p, s)` keeps every digit (a
+neighbor of `1000000000000` in `NUMERIC(20,7)` is `1000000000000.0000001`). A date at the
+end of the range (`9999-12-31`, `0001-01-01`) keeps the neighbor that exists. A `HAVING
+COUNT` threshold grows one group, keeping its `GROUP BY` columns. A count that would need more
+than 500 added rows in one world (`LIMIT 1000000`) is not built; `search.notes` names it.
 
 ## Commands
 
@@ -196,7 +200,8 @@ visited, those admitted and those executed, and how often the family raised. A f
 admitted world is listed in `search.families_skipped` with one reason: `no hint` (the queries gave
 nothing it reads, such as `tie` without an `ORDER BY`), `not applicable` (there was nothing for it
 to act on, such as `dangling` without a foreign key, or every world it made was refused), `not
-reached` (the search stopped first: the budget, or the first counterexample) or `error`. The
+reached` (the search stopped first: the budget, or the first counterexample, possibly on the
+starting world before any family was asked) or `error`. The
 families that act on a live agent's service (`prior_operation`, `service_parameter`,
 `response_edit`, `timing`) do not run on SQL and are not listed. The Markdown report has the same
 table under "Search coverage by family". The search stops at the first counterexample: a second

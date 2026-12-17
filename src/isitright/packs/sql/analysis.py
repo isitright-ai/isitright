@@ -43,6 +43,12 @@ class QueryGuidance:
     counts: tuple[tuple[str, int], ...] = ()
     """Row-count thresholds: ``("limit", n)`` from ``LIMIT n`` or ``FETCH FIRST n``, and
     ``("having", n)`` from ``HAVING COUNT(...) <op> n``."""
+    group_by: tuple[tuple[str | None, str], ...] = ()
+    """``(table, column)``: the plain ``GROUP BY`` columns of the query levels with a ``HAVING
+    COUNT``, so a count threshold can grow one group."""
+    number_texts: tuple[tuple[float, str], ...] = ()
+    """A non-integer number literal and its text as written, so a decimal column gets its exact
+    value (``1000000000000.0000001`` is not a float)."""
 
     def references_column(self, table: str, column: str) -> bool:
         """Include unqualified references conservatively for each matching table."""
@@ -143,16 +149,45 @@ def _counts(statement: SqlStatement) -> tuple[list[tuple[str, int]], set[int]]:
     return counts, spent
 
 
-def _orderings(
-    statement: SqlStatement, aliases: dict[str, str]
-) -> list[tuple[str | None, str, str]]:
+def _scope_aliases(select: exp.Select) -> dict[str, str]:
+    """The tables a ``SELECT`` reads directly (its ``FROM`` and ``JOIN``), by alias or name; a
+    subquery's tables belong to the subquery's own scope."""
+    sources: list[exp.Expression] = []
+    source = select.args.get("from_") or select.args.get("from")  # renamed in SQLGlot 28
+    if source is not None:
+        sources.append(source.this)
+    sources.extend(join.this for join in select.args.get("joins") or [])
+    return {s.alias_or_name: s.name for s in sources if isinstance(s, exp.Table)}
+
+
+def _resolve(column: exp.Column, node: exp.Expression) -> str | None:
+    """The table a qualified column names, read in the scope of the nearest ``SELECT`` around
+    ``node`` that knows the qualifier (an outer one, for a correlated reference)."""
+    qualifier = column.table or None
+    if qualifier is None:
+        return None
+    select = node.find_ancestor(exp.Select)
+    while select is not None:
+        aliases = _scope_aliases(select)
+        if qualifier in aliases:
+            return aliases[qualifier]
+        select = select.find_ancestor(exp.Select)
+    return qualifier
+
+
+def _orderings(statement: SqlStatement) -> list[tuple[str | None, str, str]]:
     """The columns a query orders by, with the direction; expressions over columns are left out
-    (their order is not the order of one field)."""
+    (their order is not the order of one field). A position or an output alias names an output
+    column only in a query's own ``ORDER BY``; inside a window it is an expression (a constant
+    orders nothing)."""
     out: list[tuple[str | None, str, str]] = []
     for ordered in statement.expression.find_all(exp.Ordered):
         target: exp.Expression | None = ordered.this
+        in_window = ordered.find_ancestor(exp.Window) is not None
         select = ordered.find_ancestor(exp.Select)
-        projections = list(select.expressions) if isinstance(select, exp.Select) else []
+        projections = (
+            list(select.expressions) if isinstance(select, exp.Select) and not in_window else []
+        )
         position = _positive_int(target) if isinstance(target, exp.Literal) else None
         if position is not None:
             target = projections[position - 1] if position <= len(projections) else None
@@ -164,9 +199,22 @@ def _orderings(
             target = target.this
         if not isinstance(target, exp.Column) or not target.name:
             continue
-        qualifier = target.table or None
-        resolved = aliases.get(qualifier, qualifier) if qualifier else None
-        out.append((resolved, target.name, "desc" if ordered.args.get("desc") else "asc"))
+        direction = "desc" if ordered.args.get("desc") else "asc"
+        out.append((_resolve(target, ordered), target.name, direction))
+    return out
+
+
+def _grouped(statement: SqlStatement) -> list[tuple[str | None, str]]:
+    """The plain ``GROUP BY`` columns of each query level that has a ``HAVING COUNT``."""
+    out: list[tuple[str | None, str]] = []
+    for having in statement.expression.find_all(exp.Having):
+        if not any(isinstance(n, exp.Count) for n in having.walk()):
+            continue
+        select = having.find_ancestor(exp.Select)
+        group = select.args.get("group") if isinstance(select, exp.Select) else None
+        for key in group.expressions if group is not None else []:
+            if isinstance(key, exp.Column) and key.name:
+                out.append((_resolve(key, key), key.name))
     return out
 
 
@@ -185,6 +233,8 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
     has_aggregate = False
     orderings: list[tuple[str | None, str, str]] = []
     counts: list[tuple[str, int]] = []
+    group_by: list[tuple[str | None, str]] = []
+    number_texts: dict[float, str] = {}
     for statement in statements:
         aliases: dict[str, str] = {}
         for table in statement.expression.find_all(exp.Table):
@@ -202,8 +252,12 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
                 continue
             if (value := _literal_value(literal)) is not None:
                 literals.append(value)
+                if isinstance(value, float):  # its exact digits, for a decimal column
+                    sign = "-" if isinstance(literal.parent, exp.Neg) else ""
+                    number_texts.setdefault(value, sign + str(literal.this))
         bound.extend(_bind_literals(statement, aliases))
-        orderings.extend(_orderings(statement, aliases))
+        orderings.extend(_orderings(statement))
+        group_by.extend(_grouped(statement))
         has_distinct = has_distinct or any(
             select.args.get("distinct") is not None
             for select in statement.expression.find_all(exp.Select)
@@ -224,6 +278,8 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
         bound_literals=tuple(dict.fromkeys(bound)),
         orderings=tuple(dict.fromkeys(orderings)),
         counts=tuple(dict.fromkeys(counts)),
+        group_by=tuple(dict.fromkeys(group_by)),
+        number_texts=tuple(number_texts.items()),
     )
 
 

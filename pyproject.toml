@@ -125,6 +125,7 @@ cache-keys = [{ file = "pyproject.toml" }, { file = "src/isitright/__about__.py"
 addopts = "--strict-config --strict-markers --cov=isitright --cov-report=term-missing -m 'not statistical'"
 markers = [
   "statistical: full-size seeded runs of the sequential tests through each pack (slow); run with: pytest -m statistical",
+  "bundled_postgres: starts the bundled PostgreSQL server, directly or in a child process; skipped when the tests run as root",
 ]
 testpaths = ["tests"]
 

@@ -16,7 +16,7 @@ and ZIP. A generator cannot guess that from a schema. Hints are how you tell it.
 | `ordering` | `collection`, `field`, `direction` (`asc` or `desc`) | Ties, boundaries and out-of-scope extremes on the ordering field | "my most recent order" |
 | `gate` | `collection`, `field`, `allows`, optional `action` | Adjacent enum values | "only a `pending` order may be cancelled" |
 | `scope` | `collection`, optional `where` | Which entities the right answer depends on | "act only on the customer you identified" |
-| `threshold` | `path` and `value`, or `collection` and `count` (optional `where`); on a field also `inclusive` and `holds` | Boundaries, cardinality boundaries, service parameters | "within 24 hours"; `list_orders` page size 10 |
+| `threshold` | `path` and `value`, or `collection` and `count` (optional `where`, and `group_by`: the count is the size of one group, 0.9); on a field also `inclusive` and `holds` | Boundaries, cardinality boundaries, service parameters | "within 24 hours"; `list_orders` page size 10 |
 | `json_path` | `path` such as `orders.items[*].price`, optional `same_as`, optional `values` (0.9) | Edits inside a JSON field: numbers, and (with a hint) text and lists of text | A per-item price a careless agent could refund instead of the total; `values` lists the facts a task names, so a list of strings gets them inserted ("the new fact is already there") and its text edited |
 | `column` | `collection`, `field` | Data: which fields a program or the question reads | "mean of `amount`" in the question, or a column a recorded program reads |
 | `literal` | `path`, `value`; optional `step` (a number's neighbors, 0.9) and `type` (`date` or `datetime`: step a text that spells one, 0.9) | Data and SQL: constants a program compares a field with | `df[df.status == 'open']` gives `status` and `'open'` |
@@ -29,7 +29,10 @@ and ZIP. A generator cannot guess that from a schema. Hints are how you tell it.
 
 Names are unique within one list of hints (0.9): two hints with the same name, including two
 unnamed hints of one kind (an unnamed hint is named after its kind), are refused at load time, and
-the error names both entries. Give each a name. A task replaces a shared hint of the scenario or
+the error names both entries. Give each a name. In the data pack the harvested hints are merged
+over the task's declared ones, so a harvested hint wins a name collision (it is listed in
+`search.hint_overrides`); name declared data hints apart from `scope:`, `column:` and the other
+harvested prefixes. A task replaces a shared hint of the scenario or
 suite on purpose by declaring a hint of the same name; the report lists each replacement in
 `search.hint_overrides` with the provenance of the replaced hint and of the one that replaced it.
 

@@ -573,13 +573,27 @@ class Tie:
                 )
 
 
+MAX_CARDINALITY_ROWS = 500
+"""The most entities one cardinality world adds. Building a world costs time that grows with the
+square of its size, so a larger count (``LIMIT 1000000``) is not generated, and the search says
+so."""
+
+
 class CardinalityBoundary:
-    """A collection's size at a harvested count, and one more."""
+    """A collection's size at a harvested count, and one more.
+
+    A threshold with ``group_by`` (a ``HAVING COUNT``) counts one group: the largest group in scope
+    grows by copies of its own entities, which keep its grouping fields, to the count and one more.
+    """
 
     family = "cardinality_boundary"
     target = "state"
     consumes = frozenset({"threshold", "ordering", "scope"})
     needs = frozenset({"threshold"})
+
+    def __init__(self) -> None:
+        self.limits_hit: list[str] = []
+        """Thresholds left out because their world would be over ``MAX_CARDINALITY_ROWS``."""
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -591,31 +605,54 @@ class CardinalityBoundary:
             entities = hints.scoped(spec.schema, state, scoped)
             if not entities:
                 continue
-            orderings = [h for h in hints.of("ordering") if h.args["collection"] == collection.name]
+            group_by = [str(f) for f in hint.args.get("group_by", [])]
+            members = entities
+            if group_by:
+                groups: dict[tuple[Any, ...], list[Entity]] = {}
+                for entity in entities:
+                    groups.setdefault(tuple(entity.get(f) for f in group_by), []).append(entity)
+                members = max(groups.values(), key=len)  # the first of the largest
+            orderings = [
+                h
+                for h in hints.of("ordering")
+                if h.args["collection"] == collection.name and h.args["field"] not in group_by
+            ]
             for target in (hint.args["count"], hint.args["count"] + 1):
-                needed = target - len(entities)
+                needed = target - len(members)
                 if needed <= 0:
+                    continue
+                if needed > MAX_CARDINALITY_ROWS:
+                    note = (  # once per threshold, for the smaller of its two counts
+                        f"the threshold {hint.name!r} needs {needed} more entities, over the "
+                        f"generation limit of {MAX_CARDINALITY_ROWS} per world; not generated"
+                    )
+                    if not any(
+                        n.startswith(f"the threshold {hint.name!r} ") for n in self.limits_hit
+                    ):
+                        self.limits_hit.append(note)
                     continue
                 edits: list[Edit] = []
                 taken_state = state
-                oldest = _oldest(entities, collection, orderings[0]) if orderings else None
+                oldest = _oldest(members, collection, orderings[0]) if orderings else None
                 for i in range(needed):
-                    source = entities[i % len(entities)]
+                    source = members[i % len(members)]
                     atom = (collection.name, source[collection.key])
-                    overrides: dict[str, Any] = {}
+                    # the grouping fields are kept as they are (a Unique rule may not rename them)
+                    overrides: dict[str, Any] = {f: source.get(f) for f in group_by}
                     if orderings and oldest is not None:
                         name = orderings[0].args["field"]
                         overrides[name] = _earlier(collection, name, oldest, i + 1)
                     new, _ = clone_cluster(spec, taken_state, atom, overrides)
                     taken_state = _apply_adds(taken_state, new)
                     edits.extend(new)
+                where = f" in one group of {', '.join(group_by)}" if group_by else " in scope"
                 yield _mutation(
                     self.family,
-                    f"{collection.name} reaches {target} entities in scope "
+                    f"{collection.name} reaches {target} entities{where} "
                     f"(count {hint.args['count']})",
                     edits,
                     [hint.name, *[h.name for h in orderings]],
-                    [(collection.name, entities[0][collection.key])],
+                    [(collection.name, members[0][collection.key])],
                 )
 
 
