@@ -371,3 +371,58 @@ def test_a_namespace_package_also_found_elsewhere_as_a_namespace_is_used(tmp_pat
     finally:
         sys.path.remove(str(tmp_path / "a"))
     assert judge.label == "b"
+
+
+def test_a_dotted_file_name_is_not_taken_for_a_module(tmp_path: Path) -> None:
+    """`yaml.backup.py` cannot be imported as `yaml`: the judge gets the process's PyYAML."""
+    import yaml
+
+    (tmp_path / "yaml.backup.py").write_text("raise RuntimeError('never imported')\n", "utf-8")
+    (tmp_path / "uses_yaml_dotted.py").write_text(
+        "import yaml\n"
+        "class Judge:\n"
+        "    label = 'uses-yaml'\n"
+        "    error = yaml.YAMLError\n"
+        "    def judge(self, *args):\n"
+        "        raise NotImplementedError\n"
+        "judge = Judge()\n",
+        encoding="utf-8",
+    )
+    judge = load_support_judge(f"{tmp_path / 'uses_yaml_dotted.py'}:judge")
+    assert judge.error is yaml.YAMLError
+    assert sys.modules["yaml"] is yaml
+
+
+def test_sibling_names_come_from_whole_import_suffixes(tmp_path: Path) -> None:
+    import importlib.machinery
+
+    from isitright.packs.research import external
+
+    extension = importlib.machinery.EXTENSION_SUFFIXES[0]  # e.g. .cp312-win_amd64.pyd
+    for name in ("plain.py", f"fastmod{extension}", "yaml.backup.py", "not-a-name.py"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+    (tmp_path / "fake_ns").mkdir()
+    (tmp_path / "fake_ns" / "inner.py").mkdir()  # a folder named like a module file
+    modules, namespaces = external._siblings(tmp_path, "own")
+    assert modules == {"plain", "fastmod"}
+    assert namespaces == set()
+
+
+def test_folders_whose_names_cannot_be_imported_are_not_searched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from isitright.packs.research import external
+
+    for name in (".git", "not-a-name", "valid_ns"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "module.py").write_text("", encoding="utf-8")
+    searched: list[str] = []
+    original = external._has_python
+
+    def recording(folder: Path) -> bool:
+        searched.append(folder.name)
+        return original(folder)
+
+    monkeypatch.setattr(external, "_has_python", recording)
+    assert external._siblings(tmp_path, "own") == (set(), {"valid_ns"})
+    assert searched == ["valid_ns"]

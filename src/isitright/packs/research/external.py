@@ -35,30 +35,44 @@ class ExternalError(ValueError):
     """The agent cannot be started or loaded: missing consent, a bad reference or command."""
 
 
+_IMPORT_SUFFIXES = tuple(sorted(importlib.machinery.all_suffixes(), key=len, reverse=True))
+"""File suffixes Python imports (``.py``, ``.pyc``, extension suffixes), longest first."""
+
+
+def _module_name(filename: str) -> str | None:
+    """The module a file of that name is imported as, or None: the longest import suffix is
+    removed and the rest must be one identifier (``yaml.backup.py`` is no module)."""
+    for suffix in _IMPORT_SUFFIXES:
+        if filename.endswith(suffix):
+            name = filename[: -len(suffix)]
+            return name if name.isidentifier() else None
+    return None
+
+
 def _has_python(folder: Path) -> bool:
-    return any(p.suffix in importlib.machinery.all_suffixes() for p in folder.rglob("*"))
+    return any(p.name.endswith(_IMPORT_SUFFIXES) and p.is_file() for p in folder.rglob("*"))
 
 
 def _siblings(folder: Path, own: str) -> tuple[set[str], set[str]]:
     """What a file in ``folder`` can import from its folder: the module files and regular packages
     (with an ``__init__.py``) next to it, and the namespace packages next to it (folders without an
     ``__init__.py`` that hold Python code). A folder with no Python code in it is not a package of
-    the file, so a module of that name stays the one the process has."""
+    the file, so a module of that name stays the one the process has. Only folders whose names
+    can be imported are searched for Python code."""
     modules, namespaces = set(), set()
     for entry in folder.iterdir():
-        if entry.is_file() and entry.suffix in importlib.machinery.all_suffixes():
-            modules.add(entry.name.split(".", 1)[0])
-        elif entry.is_dir() and entry.name != "__pycache__":
+        if entry.is_file():
+            name = _module_name(entry.name)
+            if name is not None:
+                modules.add(name)
+        elif entry.is_dir() and entry.name.isidentifier() and entry.name != "__pycache__":
             if (entry / "__init__.py").is_file():
                 modules.add(entry.name)
             elif _has_python(entry):
                 namespaces.add(entry.name)
     modules.discard(own)
     namespaces.discard(own)
-    return (
-        {name for name in modules if name.isidentifier()},
-        {name for name in namespaces if name.isidentifier()},
-    )
+    return modules, namespaces
 
 
 def _top(name: str) -> str:
