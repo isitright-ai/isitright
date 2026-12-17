@@ -24,10 +24,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   path under a name of its own. A file named like an installed module (`json.py`) is no longer
   shadowed by it, two files with one name in two folders are two modules, and `sys.path` is the same
   after loading as before (the folder is importable only while the file runs). While a file loads,
-  the modules and packages next to it (namespace packages too) win over modules of the same name
-  imported earlier from elsewhere, except standard modules and isitright itself; afterwards
-  `sys.modules` is as it was, so two folders with their own `helper.py` each get theirs. Import such
-  helpers at load time. The module is registered while it runs, so a `@dataclass` in it works.
+  the modules and regular packages next to it win over modules of the same name imported earlier
+  from elsewhere, except standard modules already imported and isitright itself; afterwards
+  `sys.modules` is as it was, so two folders with their own `helper.py` each get theirs. A namespace
+  package next to the file is refused when a regular package of that name elsewhere would be
+  imported instead; a folder without Python code is ignored. Import such helpers at load time. The module is registered while it runs, so a `@dataclass` in it works.
 - Warehouse confirmation text: each table placeholder carries a random nonce, a query that contains
   the nonce, in the text as written or as generated, is refused (the finding stays unverified), and
   each placeholder must be found exactly once as an identifier. A string literal or a comment that

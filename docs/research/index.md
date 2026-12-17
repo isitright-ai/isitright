@@ -308,10 +308,14 @@ so a file named like an installed module is still your file; its folder is impor
 the file runs, and `sys.path` is unchanged afterwards (new in 0.9). Import sibling helpers at module
 load time. The file's directory is temporarily available during loading. Later imports follow the
 process's normal Python import rules and may fail or resolve to another installed module. While the
-file loads, a module or package next to it (a namespace package too) wins over one of the same name
-imported earlier from elsewhere, and afterwards the process's own modules are as they were, so two
-folders with their own `helper.py` each get theirs. A standard module already imported (`random`)
-and isitright itself are never replaced by a file next to yours. The judge reads the citations of the baseline run (the original
+file loads, a module or regular package next to it wins over one of the same name imported earlier
+from elsewhere, and afterwards the process's own modules are as they were, so two folders with their
+own `helper.py` each get theirs. A folder next to the file without an `__init__.py` (a namespace
+package) is used too, unless a regular package or module of that name is importable elsewhere:
+Python would then import that one, so the load is refused; add an `__init__.py` or rename the
+folder. A folder with no Python code in it is not treated as a package. A standard module already
+imported (`random`) and isitright itself are never replaced by a file next to yours, and the
+submodules the file imports from them stay in the process. The judge reads the citations of the baseline run (the original
 corpus), not of every mutated world. The result is written to the case under
 `extensions.research.support` (judge label, whether it is validated, counts, one row per citation),
 an assumption names the judge, and a line is printed. A judge that raises or returns something that is

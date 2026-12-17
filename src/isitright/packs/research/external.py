@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.machinery
 import importlib.util
 import json
 import sys
@@ -34,21 +35,48 @@ class ExternalError(ValueError):
     """The agent cannot be started or loaded: missing consent, a bad reference or command."""
 
 
-def _siblings(folder: Path, own: str) -> set[str]:
-    """Names a file in ``folder`` can import from its folder: the modules next to it, and the
-    folders next to it, which are packages with an ``__init__.py`` or namespace packages without."""
-    names = set()
+def _has_python(folder: Path) -> bool:
+    return any(p.suffix in importlib.machinery.all_suffixes() for p in folder.rglob("*"))
+
+
+def _siblings(folder: Path, own: str) -> tuple[set[str], set[str]]:
+    """What a file in ``folder`` can import from its folder: the module files and regular packages
+    (with an ``__init__.py``) next to it, and the namespace packages next to it (folders without an
+    ``__init__.py`` that hold Python code). A folder with no Python code in it is not a package of
+    the file, so a module of that name stays the one the process has."""
+    modules, namespaces = set(), set()
     for entry in folder.iterdir():
-        if entry.suffix == ".py" and entry.is_file():
-            names.add(entry.stem)
+        if entry.is_file() and entry.suffix in importlib.machinery.all_suffixes():
+            modules.add(entry.name.split(".", 1)[0])
         elif entry.is_dir() and entry.name != "__pycache__":
-            names.add(entry.name)
-    names.discard(own)
-    return {name for name in names if name.isidentifier()}
+            if (entry / "__init__.py").is_file():
+                modules.add(entry.name)
+            elif _has_python(entry):
+                namespaces.add(entry.name)
+    modules.discard(own)
+    namespaces.discard(own)
+    return (
+        {name for name in modules if name.isidentifier()},
+        {name for name in namespaces if name.isidentifier()},
+    )
 
 
 def _top(name: str) -> str:
     return name.split(".", 1)[0]
+
+
+def _refuse_shadowed_namespaces(namespaces: set[str], folder: Path) -> None:
+    """A namespace package loses to a regular package or a module of the same name anywhere on
+    ``sys.path``, whatever the order (Python's rule): refuse rather than load the other one."""
+    elsewhere = [p for p in sys.path if Path(p or ".").resolve() != folder]
+    for name in sorted(namespaces):
+        spec = importlib.machinery.PathFinder.find_spec(name, elsewhere)
+        if spec is not None and spec.origin not in (None, "namespace"):
+            raise ImportError(
+                f"the folder {name!r} next to the file has no __init__.py, so it is a namespace "
+                f"package, and Python would import the package or module {name!r} from "
+                f"{spec.origin} instead; add an __init__.py to {folder / name} or rename it"
+            )
 
 
 def _import(where: str, label: str) -> ModuleType:
@@ -61,11 +89,12 @@ def _import(where: str, label: str) -> ModuleType:
 
     Those sibling names are isolated for the load: a module already imported under a sibling's name
     (from another folder, or an earlier load) is set aside while the file runs, so the file gets the
-    one next to it, and put back afterwards; what the file imported from its folder is taken out of
-    ``sys.modules`` again. A standard-library module already imported, and isitright itself, are
-    the exception: they are left in place, so a sibling ``random.py`` does not replace ``random``
-    (Python's own rule for an imported module). A sibling imported later, inside a function,
-    follows the process's normal import rules.
+    one next to it, and put back afterwards; what the file imported under those names is taken out
+    of ``sys.modules`` again. Two exceptions keep the process to one copy of a module: a standard
+    module already imported, and isitright itself, are never set aside, nor are the submodules the
+    file imports from them; and a folder with no Python code is not a sibling. A namespace package
+    next to the file that a regular package elsewhere would win over is refused. A sibling imported
+    later, inside a function, follows the process's normal import rules.
     """
     if not where.endswith(".py"):
         return importlib.import_module(where)
@@ -76,10 +105,14 @@ def _import(where: str, label: str) -> ModuleType:
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot import {path}")
     module = importlib.util.module_from_spec(spec)
-    siblings = _siblings(folder, path.stem)
-    kept = siblings & (sys.stdlib_module_names | {"isitright"})
-    standard = {k for k in sys.modules if _top(k) in kept}
-    aside = {k: v for k, v in sys.modules.items() if _top(k) in siblings and k not in standard}
+    modules, namespaces = _siblings(folder, path.stem)
+    imported = {_top(k) for k in sys.modules}
+    kept = (modules | namespaces) & (
+        (sys.stdlib_module_names & imported) | {"isitright"}
+    )  # one copy of these in the process, whatever is next to the file
+    isolated = (modules | namespaces) - kept
+    _refuse_shadowed_namespaces(namespaces & isolated, folder)
+    aside = {k: v for k, v in sys.modules.items() if _top(k) in isolated}
     for name in aside:
         del sys.modules[name]
     previous = sys.modules.get(spec.name)
@@ -95,7 +128,7 @@ def _import(where: str, label: str) -> ModuleType:
         raise
     finally:
         sys.path.remove(str(folder))
-        for name in [k for k in sys.modules if _top(k) in siblings and k not in standard]:
+        for name in [k for k in sys.modules if _top(k) in isolated]:
             del sys.modules[name]
         sys.modules.update(aside)
     return module

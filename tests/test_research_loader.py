@@ -260,7 +260,8 @@ def test_a_folder_named_isitright_next_to_the_file_does_not_replace_isitright(
 ) -> None:
     import isitright
 
-    (tmp_path / "isitright").mkdir()  # a namespace-package candidate with the same name
+    (tmp_path / "isitright").mkdir()  # a namespace package with the same name
+    (tmp_path / "isitright" / "notes.py").write_text("X = 1\n", encoding="utf-8")
     (tmp_path / "uses_isitright.py").write_text(
         "from isitright.packs.research.agents import Credulous\n"
         "class Judge:\n"
@@ -276,3 +277,97 @@ def test_a_folder_named_isitright_next_to_the_file_does_not_replace_isitright(
     judge = load_support_judge(f"{tmp_path / 'uses_isitright.py'}:judge")
     assert judge.agent_class is Credulous  # the process's own class, not a second copy
     assert sys.modules["isitright"] is isitright
+
+
+def test_a_namespace_package_that_a_regular_package_elsewhere_would_win_over_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Folder A (on sys.path) holds a regular package `ns_mixed`; folder B holds a namespace
+    package `ns_mixed` (no __init__.py). Python would import A's package for the file in B, so the
+    load is refused, naming the fix."""
+    from isitright.packs.research.external import ExternalError
+
+    regular = tmp_path / "a" / "ns_mixed"
+    regular.mkdir(parents=True)
+    (regular / "__init__.py").write_text("", encoding="utf-8")
+    (regular / "helper.py").write_text("LABEL = 'a'\n", encoding="utf-8")
+    namespace = tmp_path / "b" / "ns_mixed"
+    namespace.mkdir(parents=True)
+    (namespace / "helper.py").write_text("LABEL = 'b'\n", encoding="utf-8")
+    (tmp_path / "b" / "judge_mixed.py").write_text(
+        NS_USER.replace("from ns.helper", "from ns_mixed.helper"), encoding="utf-8"
+    )
+    sys.path.insert(0, str(tmp_path / "a"))
+    try:
+        with pytest.raises(ExternalError, match=r"ns_mixed.*no __init__\.py.*__init__\.py"):
+            load_support_judge(f"{tmp_path / 'b' / 'judge_mixed.py'}:judge")
+    finally:
+        sys.path.remove(str(tmp_path / "a"))
+    assert not [k for k in sys.modules if k == "ns_mixed" or k.startswith("ns_mixed.")]
+
+
+def test_an_empty_folder_named_like_an_installed_package_does_not_copy_it(tmp_path: Path) -> None:
+    """An empty folder `yaml` next to the file is no package of the file: the file gets the
+    process's PyYAML, with the same exception class."""
+    import yaml
+
+    (tmp_path / "yaml").mkdir()
+    (tmp_path / "uses_yaml.py").write_text(
+        "import yaml\n"
+        "class Judge:\n"
+        "    label = 'uses-yaml'\n"
+        "    error = yaml.YAMLError\n"
+        "    def judge(self, *args):\n"
+        "        raise NotImplementedError\n"
+        "judge = Judge()\n",
+        encoding="utf-8",
+    )
+    judge = load_support_judge(f"{tmp_path / 'uses_yaml.py'}:judge")
+    assert judge.error is yaml.YAMLError
+    assert sys.modules["yaml"] is yaml
+
+
+def test_a_standard_submodule_first_imported_during_a_load_stays_one_module(
+    tmp_path: Path,
+) -> None:
+    """`email` is imported; `email.mime.audio` is not, and the file imports it while a folder
+    `email` with Python code sits next to it. Afterwards the process has one `MIMEAudio`."""
+    import email
+
+    if "email.mime.audio" in sys.modules:
+        pytest.skip("email.mime.audio is already imported in this process")
+    assert email
+    (tmp_path / "email").mkdir()
+    (tmp_path / "email" / "notes.py").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "uses_email.py").write_text(
+        "from email.mime.audio import MIMEAudio\n"
+        "class Judge:\n"
+        "    label = 'uses-email'\n"
+        "    audio = MIMEAudio\n"
+        "    def judge(self, *args):\n"
+        "        raise NotImplementedError\n"
+        "judge = Judge()\n",
+        encoding="utf-8",
+    )
+    judge = load_support_judge(f"{tmp_path / 'uses_email.py'}:judge")
+    import email.mime.audio
+
+    assert judge.audio is email.mime.audio.MIMEAudio
+
+
+def test_a_namespace_package_also_found_elsewhere_as_a_namespace_is_used(tmp_path: Path) -> None:
+    """Two namespace portions of one name merge; the one next to the file comes first, so its
+    helper is used, and the load is not refused."""
+    for name in ("a", "b"):
+        package = tmp_path / name / "ns_twice"
+        package.mkdir(parents=True)
+        (package / "helper.py").write_text(f"LABEL = {name!r}\n", encoding="utf-8")
+    (tmp_path / "b" / "judge_twice.py").write_text(
+        NS_USER.replace("from ns.helper", "from ns_twice.helper"), encoding="utf-8"
+    )
+    sys.path.insert(0, str(tmp_path / "a"))
+    try:
+        judge = load_support_judge(f"{tmp_path / 'b' / 'judge_twice.py'}:judge")
+    finally:
+        sys.path.remove(str(tmp_path / "a"))
+    assert judge.label == "b"
