@@ -1094,6 +1094,15 @@ def agents_run_command(
         typer.Option(min=1, help="Baseline runs, when they should differ from --trials."),
     ] = None,
     timeout: Annotated[float, typer.Option(min=0.001, help="Seconds per agent run.")] = 300.0,
+    pass_env: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--pass-env",
+            help="An environment variable the agent receives, such as its model API key "
+            "(repeatable). The agent otherwise gets only PATH, HOME, the locale, temporary and "
+            "system folders and PYTHONPATH; see the docs for the list.",
+        ),
+    ] = None,
     max_worlds: Annotated[
         int,
         typer.Option(
@@ -1224,6 +1233,7 @@ def agents_run_command(
             hints_file=hints,
             progress=progress.update,
             generation_progress=generation_progress,
+            pass_env=pass_env or [],
         )
         progress.finish()
     except (AgentsInputError, ScenarioError, OSError) as error:

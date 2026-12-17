@@ -153,6 +153,7 @@ def test_agents_report_survives_a_move(tmp_path: Path, monkeypatch: pytest.Monke
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("DEMO_AGENT_MODE", "careless")
         run_scenario(
+            pass_env=["DEMO_AGENT_MODE"],
             scenario_ref=f"{examples / 'booking_scenario.py'}:SCENARIO",
             agent_command=f'"{sys.executable}" "{examples / "demo_agent.py"}"',
             output_dir=out,

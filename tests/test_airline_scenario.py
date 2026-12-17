@@ -104,6 +104,7 @@ def runs(tmp_path_factory):  # type: ignore[no-untyped-def]
             output = tmp_path_factory.mktemp(mode) / "out"
             out[mode] = (
                 run_scenario(
+                    pass_env=["AIRLINE_AGENT_MODE"],
                     scenario_ref=REF,
                     agent_command=AGENT,
                     output_dir=output,

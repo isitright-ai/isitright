@@ -277,6 +277,7 @@ def test_flaky_agent_run_counts_no_rate_claim_and_a_money_budget(
 ) -> None:
     monkeypatch.setenv("FLAKY_AGENT_COST", "0.1")
     report = run_scenario(
+        pass_env=["FLAKY_AGENT_COST"],
         scenario_ref=BOOKING_REF,
         agent_command=FLAKY,
         output_dir=tmp_path / "out",
@@ -322,6 +323,7 @@ def test_a_rate_claim_needs_enough_paired_runs_and_names_its_test(
 ) -> None:
     monkeypatch.setenv("FLAKY_AGENT_COST", "0.0")
     report = run_scenario(
+        pass_env=["FLAKY_AGENT_COST"],
         scenario_ref=BOOKING_REF,
         agent_command=f'"{sys.executable}" -c "pass"',
         output_dir=tmp_path / "out",
@@ -441,6 +443,7 @@ def test_a_careless_agent_gets_a_sequential_rate_claim_in_a_trap_world(tmp_path:
     os.environ["SHOP_AGENT_MODE"] = "careless"
     try:
         report = run_scenario(
+            pass_env=["SHOP_AGENT_MODE"],
             scenario_ref=SHOP_REF,
             agent_command=careless,
             output_dir=tmp_path / "out",
@@ -485,6 +488,7 @@ def test_noise_tolerant_minimization_drops_a_mutation_the_failure_does_not_need(
     os.environ["SHOP_AGENT_MODE"] = "careless"
     try:
         report = run_scenario(
+            pass_env=["SHOP_AGENT_MODE"],
             scenario_ref=SHOP_REF,
             agent_command=f'"{sys.executable}" "{EXAMPLES / "shop" / "scripted_agent.py"}"',
             output_dir=tmp_path / "out",
@@ -635,6 +639,7 @@ def test_a_run_budget_spent_on_the_baseline_is_reported_not_unsupported(
 ) -> None:
     monkeypatch.setenv("FLAKY_AGENT_COST", "0.0")
     report = run_scenario(
+        pass_env=["FLAKY_AGENT_COST"],
         scenario_ref=BOOKING_REF,
         agent_command=FLAKY,
         output_dir=tmp_path / "out",
@@ -667,6 +672,7 @@ def test_the_baseline_can_have_its_own_run_count(
 ) -> None:
     monkeypatch.setenv("FLAKY_AGENT_COST", "0.0")
     report = run_scenario(
+        pass_env=["FLAKY_AGENT_COST"],
         scenario_ref=BOOKING_REF,
         agent_command=FLAKY,
         output_dir=tmp_path / "out",
@@ -691,6 +697,7 @@ def test_orderings_are_compared_offline_from_a_finished_run(tmp_path: Path) -> N
     os.environ["SHOP_AGENT_MODE"] = "careless"
     try:
         report = run_scenario(
+            pass_env=["SHOP_AGENT_MODE"],
             scenario_ref=SHOP_REF,
             agent_command=careless,
             output_dir=tmp_path / "out",
@@ -728,6 +735,7 @@ def test_the_stopping_rules_are_replayed_offline_from_a_finished_run(tmp_path: P
     os.environ["SHOP_AGENT_MODE"] = "careless"
     try:
         report = run_scenario(
+            pass_env=["SHOP_AGENT_MODE"],
             scenario_ref=SHOP_REF,
             agent_command=careless,
             output_dir=tmp_path / "out",

@@ -38,8 +38,8 @@ jobs:
           - os: macos-latest
             python-version: "3.13"
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
@@ -62,3 +62,27 @@ jobs:
           uv pip install --reinstall --no-deps dist/*.whl
           .venv/bin/python -c "import isitright; print(isitright.__version__)"
 
+
+  dependency-audit:
+    # Known vulnerabilities in every registry dependency in uv.lock, by pip-audit. The lock is read
+    # directly (tools/lock_requirements.py), without environment markers, so packages for other
+    # platforms and Python versions (pywin32 on this Linux runner) are audited too. A finding fails
+    # the job; an exception is added here with the advisory id and the reason. A dependency that is
+    # not from a registry fails the job unless named here with --allow-unaudited NAME and a reason.
+    if: github.event_name == 'push' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: Write every locked package as hashed requirements, without markers
+        run: uv run --no-project --python 3.12 python tools/lock_requirements.py uv.lock audit-requirements
+      - name: Audit each requirements file
+        shell: bash
+        run: |
+          status=0
+          for file in audit-requirements/requirements-*.txt; do
+            echo "::group::$file"
+            uvx --from pip-audit==2.10.1 pip-audit --strict --disable-pip --require-hashes --progress-spinner off -r "$file" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

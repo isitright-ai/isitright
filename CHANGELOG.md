@@ -7,6 +7,41 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N11: hardening (breaking: an agent command no longer inherits your environment)
+
+- **Breaking.** `agents run` and `research check --agent-command` start the agent with a scrubbed
+  environment: a short list of variables a process needs to start (`PATH`, `HOME`, the locale,
+  the temporary and Windows system folders, `PYTHONPATH`; the list is in "Run your agent"), the
+  thread limits, the four `ISITRIGHT_*` run variables, and the names given with the new
+  `--pass-env NAME` (repeatable). A credential environment variable (a model API key), proxy
+  settings and every other variable must be passed by name; credentials in files or credential
+  stores stay reachable. The Windows names are inherited on Windows only. A name that is not set,
+  or a run variable, is refused with exit code 2 before any run. In Python,
+  `run_scenario(pass_env=...)` and `command_subject(pass_env=...)`. The working directory, files
+  and network are unchanged: this is not a sandbox. `research check --pass-env` is refused with a
+  subject other than `--agent-command`.
+- The research pack loads `--agent file.py:attr` and `--support-judge file.py:attr` from the file's
+  path under a name of its own. A file named like an installed module (`json.py`) is no longer
+  shadowed by it, two files with one name in two folders are two modules, and `sys.path` is the same
+  after loading as before (the folder is importable only while the file runs). While a file loads,
+  the modules and regular packages next to it win over modules of the same name imported earlier
+  from elsewhere, except standard modules already imported and isitright itself; afterwards
+  `sys.modules` is as it was, so two folders with their own `helper.py` each get theirs. A namespace
+  package next to the file is refused when a regular package of that name elsewhere would be
+  imported instead; a folder without Python code is ignored. Import such helpers at load time. The module is registered while it runs, so a `@dataclass` in it works.
+- Warehouse confirmation text: each table placeholder carries a random nonce, a query that contains
+  the nonce, in the text as written or as generated, is refused (the finding stays unverified), and
+  each placeholder must be found exactly once as an identifier. A string literal or a comment that
+  spelled `__inline_0__` was rewritten before.
+- CI: every GitHub Action is pinned to a commit (the version in a comment), and a new
+  `dependency-audit` job runs `pip-audit` on every registry dependency in `uv.lock`, read without
+  environment markers (`tools/lock_requirements.py`), so packages of other platforms are audited
+  too. A dependency from another source (git, path, URL) fails the job unless it is named with
+  `--allow-unaudited` in the workflow.
+- Dependencies, for the advisories the new audit reported: the `trino` extra needs
+  `trino>=0.341.0` (it no longer installs `orjson`); the `dev` extra needs `pytest>=9.0.3,<10`;
+  the lock has `opentelemetry-api` 1.45.2.
+
 ### Audit record
 
 - **`audit-record.json`, `audit-record.md` and `audit-record.salt`** are written next to the report of every audit, for every pack: counts of the outcomes (no counterexample found, counterexample found, observed failure, no verdict, not supported), the version, the shared comparison settings and a keyed digest (HMAC-SHA-256) of the audited cases. The record holds no text of the report, so it can be committed to the repository of an eval set; the salt and the full report stay private. `isitright record publish` copies the record, `isitright record verify` checks it against the report and the salt. New schema `schemas/audit-record-1.schema.json`.

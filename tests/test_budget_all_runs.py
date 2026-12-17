@@ -173,6 +173,7 @@ def test_a_real_agents_audit_runs_exactly_the_runs_it_reports_and_never_more_tha
     monkeypatch.setenv("SHOP_AGENT_MODE", "careless")
     budget = Budget(runs=limit)
     report = run_scenario(
+        pass_env=["COUNT_FILE", "SHOP_AGENT_MODE"],
         scenario_ref=SHOP_REF,
         agent_command=f'"{sys.executable}" "{wrapper}"',
         output_dir=tmp_path / "out",

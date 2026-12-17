@@ -7,6 +7,13 @@ with ``{mcp_config}``, ``{task_file}`` and ``{run_dir}`` substituted into its ar
 as ``ISITRIGHT_MCP_CONFIG``, ``ISITRIGHT_TASK_FILE`` and ``ISITRIGHT_RUN_DIR``. The agent's own MCP
 client launches the server, so the server process owns the state and writes the files read here.
 Process-tree kill on timeout is preserved from the earlier runner.
+
+The agent gets a scrubbed environment (`agent_environment`): the variables of `AGENT_ENVIRONMENT`
+that are set, the thread limits, the names given with ``--pass-env`` and the run variables above.
+Nothing else is inherited, so a credential held in a variable (a model API key) reaches the agent
+only when it is passed by name. The agent still starts in the launch directory, with the caller's
+files and network, so it can reach credentials kept in files, credential stores or services the
+account can use: this is not a sandbox.
 """
 
 from __future__ import annotations
@@ -60,6 +67,70 @@ THREAD_LIMITS = {
 processes at once, each with an MCP server that imports one (tau2 does), could not start on a small
 machine ("OpenBLAS: memory allocation failed"). Agents and servers inherit one thread each; a value
 already in the environment wins."""
+
+COMMON_ENVIRONMENT = (
+    # What a process needs to start, find its programs and its user's files, and read text.
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TERM",
+    "TZ", "TMPDIR",
+    # The MCP server the agent starts is this interpreter running isitright: it must import the
+    # same isitright as the audit.
+    "PYTHONPATH",
+)  # fmt: skip
+"""Variables an agent command inherits on every platform, when they are set."""
+
+WINDOWS_ENVIRONMENT = (
+    # The system folders, program lookup, temporary and per-user folders.
+    "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
+    "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES",
+    "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE", "OS",
+)  # fmt: skip
+"""Variables an agent command also inherits on Windows, when they are set."""
+
+
+def allowlist(platform: str = sys.platform) -> tuple[str, ...]:
+    """The variables an agent command inherits on ``platform``. No credential variable: anything
+    else, a model API key included, reaches the agent only when named with ``--pass-env``."""
+    return COMMON_ENVIRONMENT + WINDOWS_ENVIRONMENT if platform == "win32" else COMMON_ENVIRONMENT
+
+
+AGENT_ENVIRONMENT = allowlist()
+"""The allowlist of this platform."""
+
+RUN_VARIABLES = (
+    "ISITRIGHT_MCP_CONFIG",
+    "ISITRIGHT_TASK_FILE",
+    "ISITRIGHT_RUN_DIR",
+    "ISITRIGHT_WORLD",
+)
+"""Set by the runner for each run; never taken from the caller."""
+
+
+def agent_environment(pass_env: tuple[str, ...] | list[str]) -> dict[str, str]:
+    """The environment an agent command starts with, before the run variables are added.
+
+    Raises `AgentsInputError` when a name in ``pass_env`` is not set (or set to an empty value), so
+    a missing key is reported before any run rather than as a failing agent, and when it names a
+    run variable, which the runner sets itself. On Windows names are case-insensitive: each is
+    written once, in upper case.
+    """
+    windows = sys.platform == "win32"
+    names = list(dict.fromkeys(n.upper() if windows else n for n in pass_env))
+    owned = sorted(n for n in names if n in RUN_VARIABLES)
+    if owned:
+        raise AgentsInputError(
+            f"--pass-env names variables isitright sets for each run: {', '.join(owned)}"
+        )
+    missing = sorted(n for n in names if not os.environ.get(n))
+    if missing:
+        raise AgentsInputError(f"--pass-env names variables that are not set: {', '.join(missing)}")
+    if windows:  # os.environ holds upper-case names there
+        wanted = {name.upper() for name in AGENT_ENVIRONMENT}
+        inherited = {k.upper(): v for k, v in os.environ.items() if k.upper() in wanted}
+    else:
+        inherited = {k: os.environ[k] for k in AGENT_ENVIRONMENT if k in os.environ}
+    threads = {name: os.environ.get(name) or value for name, value in THREAD_LIMITS.items()}
+    return {**inherited, **threads, **{name: os.environ[name] for name in names}}
 
 
 def read_transcript(run_dir: Path, harness: tuple[str | None, str | None]) -> dict[str, Any]:
@@ -141,6 +212,8 @@ def run_agent(
     task_file: Path,
     world_id: str,
     timeout: float,
+    *,
+    pass_env: tuple[str, ...] | list[str] = (),
 ) -> tuple[RunStatus, int | None]:
     substitutions = {
         "{mcp_config}": str(mcp_config),
@@ -153,8 +226,7 @@ def run_agent(
             token = token.replace(key, value)
         resolved.append(token)
     environment = {
-        **THREAD_LIMITS,
-        **os.environ,
+        **agent_environment(pass_env),
         "ISITRIGHT_MCP_CONFIG": str(mcp_config),
         "ISITRIGHT_TASK_FILE": str(task_file),
         "ISITRIGHT_RUN_DIR": str(run_dir),

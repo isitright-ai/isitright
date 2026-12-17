@@ -90,6 +90,7 @@ from isitright.packs.mcp.oracle import (
 from isitright.packs.mcp.runner import (
     AgentRun,
     AgentsInputError,
+    agent_environment,
     collect,
     harness_identity,
     read_trace,
@@ -294,8 +295,10 @@ class _AgentCommand:
         output_dir: Path,
         timeout: float,
         harness: tuple[str | None, str | None],
+        pass_env: tuple[str, ...] = (),
     ) -> None:
         self.scenario = scenario
+        self.pass_env = pass_env
         self.argv = argv
         self.scenario_ref = scenario_ref
         self.recorded_ref = recorded_ref
@@ -322,7 +325,13 @@ class _AgentCommand:
         )
         started = time.monotonic()
         status, exit_code = run_agent(
-            self.argv, run_dir, mcp_config, run_dir / "task.txt", rw.id, self.timeout
+            self.argv,
+            run_dir,
+            mcp_config,
+            run_dir / "task.txt",
+            rw.id,
+            self.timeout,
+            pass_env=self.pass_env,
         )
         duration = time.monotonic() - started
         record_mcp_config(mcp_config, self.output_dir, scenario_ref=self.recorded_ref)
@@ -439,6 +448,7 @@ def run_scenario(
     hints_file: Path | None = None,
     progress: Callable[[str, str], None] | None = None,
     generation_progress: Callable[[int, int, int], None] | None = None,
+    pass_env: tuple[str, ...] | list[str] = (),
 ) -> AuditReport:
     """Run ``agent_command`` on the baseline, then on the generated worlds in ranked order.
 
@@ -451,9 +461,12 @@ def run_scenario(
     one character: ``.`` as expected, ``V`` invariant violated, ``N`` expected behavior not met,
     ``?`` could not be judged, ``E`` the run did not complete. ``baseline_trials`` sets the
     baseline's run count when it should differ from ``trials`` (default: the same).
+    ``pass_env`` names the variables of the caller's environment the agent receives beyond the
+    scrubbed set (`isitright.packs.mcp.runner.agent_environment`), such as its model API key.
     """
     if not trust_code:
         raise AgentsInputError("running a scenario executes its code; pass trust_code=True")
+    agent_environment(pass_env)  # an unset name is refused before anything runs
     if importlib.util.find_spec("mcp") is None:
         raise AgentsInputError("the MCP SDK is not installed; run: pip install 'isitright[mcp]'")
     k = trials if trials is not None else k
@@ -516,6 +529,7 @@ def run_scenario(
             output_dir,
             timeout_seconds,
             harness,
+            tuple(pass_env),
         ),
         _judge_launched(scenario, budget.money is not None, progress),
         budget,

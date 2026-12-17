@@ -12,12 +12,16 @@ serving process writes ``trace.jsonl``. A run without a ``report.json`` is a sub
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import importlib.machinery
+import importlib.util
 import json
 import sys
 import tempfile
 import time
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from isitright.core.mutations import World
@@ -31,6 +35,119 @@ class ExternalError(ValueError):
     """The agent cannot be started or loaded: missing consent, a bad reference or command."""
 
 
+_IMPORT_SUFFIXES = tuple(sorted(importlib.machinery.all_suffixes(), key=len, reverse=True))
+"""File suffixes Python imports (``.py``, ``.pyc``, extension suffixes), longest first."""
+
+
+def _module_name(filename: str) -> str | None:
+    """The module a file of that name is imported as, or None: the longest import suffix is
+    removed and the rest must be one identifier (``yaml.backup.py`` is no module)."""
+    for suffix in _IMPORT_SUFFIXES:
+        if filename.endswith(suffix):
+            name = filename[: -len(suffix)]
+            return name if name.isidentifier() else None
+    return None
+
+
+def _has_python(folder: Path) -> bool:
+    return any(p.name.endswith(_IMPORT_SUFFIXES) and p.is_file() for p in folder.rglob("*"))
+
+
+def _siblings(folder: Path, own: str) -> tuple[set[str], set[str]]:
+    """What a file in ``folder`` can import from its folder: the module files and regular packages
+    (with an ``__init__.py``) next to it, and the namespace packages next to it (folders without an
+    ``__init__.py`` that hold Python code). A folder with no Python code in it is not a package of
+    the file, so a module of that name stays the one the process has. Only folders whose names
+    can be imported are searched for Python code."""
+    modules, namespaces = set(), set()
+    for entry in folder.iterdir():
+        if entry.is_file():
+            name = _module_name(entry.name)
+            if name is not None:
+                modules.add(name)
+        elif entry.is_dir() and entry.name.isidentifier() and entry.name != "__pycache__":
+            if (entry / "__init__.py").is_file():
+                modules.add(entry.name)
+            elif _has_python(entry):
+                namespaces.add(entry.name)
+    modules.discard(own)
+    namespaces.discard(own)
+    return modules, namespaces
+
+
+def _top(name: str) -> str:
+    return name.split(".", 1)[0]
+
+
+def _refuse_shadowed_namespaces(namespaces: set[str], folder: Path) -> None:
+    """A namespace package loses to a regular package or a module of the same name anywhere on
+    ``sys.path``, whatever the order (Python's rule): refuse rather than load the other one."""
+    elsewhere = [p for p in sys.path if Path(p or ".").resolve() != folder]
+    for name in sorted(namespaces):
+        spec = importlib.machinery.PathFinder.find_spec(name, elsewhere)
+        if spec is not None and spec.origin not in (None, "namespace"):
+            raise ImportError(
+                f"the folder {name!r} next to the file has no __init__.py, so it is a namespace "
+                f"package, and Python would import the package or module {name!r} from "
+                f"{spec.origin} instead; add an __init__.py to {folder / name} or rename it"
+            )
+
+
+def _import(where: str, label: str) -> ModuleType:
+    """A module by name, or a ``.py`` file by its path under a name no other file can have.
+
+    Loading by path means a file named like an installed module (``json.py``) is the file, and two
+    files with one name in two folders are two modules. The module is registered under its name
+    while it runs (a dataclass needs that) and removed again if it fails. The file's folder is on
+    ``sys.path`` only while the file runs, so it can import a module or package next to it.
+
+    Those sibling names are isolated for the load: a module already imported under a sibling's name
+    (from another folder, or an earlier load) is set aside while the file runs, so the file gets the
+    one next to it, and put back afterwards; what the file imported under those names is taken out
+    of ``sys.modules`` again. Two exceptions keep the process to one copy of a module: a standard
+    module already imported, and isitright itself, are never set aside, nor are the submodules the
+    file imports from them; and a folder with no Python code is not a sibling. A namespace package
+    next to the file that a regular package elsewhere would win over is refused. A sibling imported
+    later, inside a function, follows the process's normal import rules.
+    """
+    if not where.endswith(".py"):
+        return importlib.import_module(where)
+    path = Path(where).resolve()
+    folder = path.parent
+    digest = hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:12]
+    spec = importlib.util.spec_from_file_location(f"_isitright_{label}_{path.stem}_{digest}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot import {path}")
+    module = importlib.util.module_from_spec(spec)
+    modules, namespaces = _siblings(folder, path.stem)
+    imported = {_top(k) for k in sys.modules}
+    kept = (modules | namespaces) & (
+        (sys.stdlib_module_names & imported) | {"isitright"}
+    )  # one copy of these in the process, whatever is next to the file
+    isolated = (modules | namespaces) - kept
+    _refuse_shadowed_namespaces(namespaces & isolated, folder)
+    aside = {k: v for k, v in sys.modules.items() if _top(k) in isolated}
+    for name in aside:
+        del sys.modules[name]
+    previous = sys.modules.get(spec.name)
+    sys.modules[spec.name] = module
+    sys.path.insert(0, str(folder))
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        if previous is None:
+            sys.modules.pop(spec.name, None)
+        else:
+            sys.modules[spec.name] = previous
+        raise
+    finally:
+        sys.path.remove(str(folder))
+        for name in [k for k in sys.modules if _top(k) in isolated]:
+            del sys.modules[name]
+        sys.modules.update(aside)
+    return module
+
+
 def load_agent(reference: str, task: ResearchTask) -> Agent:
     """``module:attr`` or ``path/to/file.py:attr``: an object with ``run(tools, task, seed)``, or a
     callable taking the task and returning one. Trusted code: the caller has the consent."""
@@ -38,14 +155,9 @@ def load_agent(reference: str, task: ResearchTask) -> Agent:
         raise ExternalError("an agent reference looks like module:attr or file.py:attr")
     where, _, attr = reference.rpartition(":")
     try:
-        if where.endswith(".py"):
-            path = Path(where).resolve()
-            sys.path.insert(0, str(path.parent))
-            module = importlib.import_module(path.stem)
-        else:
-            module = importlib.import_module(where)
+        module = _import(where, "agent")
         target: Any = getattr(module, attr)
-    except (ImportError, AttributeError) as error:
+    except (ImportError, AttributeError, OSError, SyntaxError) as error:
         raise ExternalError(f"cannot load agent {reference!r}: {error}") from error
     agent = target if hasattr(target, "run") else target(task)
     if not hasattr(agent, "run") or not hasattr(agent, "label"):
@@ -71,14 +183,9 @@ def load_support_judge(reference: str) -> Any:
         )
     where, _, attr = reference.rpartition(":")
     try:
-        if where.endswith(".py"):
-            path = Path(where).resolve()
-            sys.path.insert(0, str(path.parent))
-            module = importlib.import_module(path.stem)
-        else:
-            module = importlib.import_module(where)
+        module = _import(where, "judge")
         target: Any = getattr(module, attr)
-    except (ImportError, AttributeError) as error:
+    except (ImportError, AttributeError, OSError, SyntaxError) as error:
         raise ExternalError(f"cannot load support judge {reference!r}: {error}") from error
     if isinstance(target, type) or (callable(target) and not hasattr(target, "judge")):
         try:
@@ -103,9 +210,23 @@ def command_subject(
     timeout: float,
     name: str = "agent-command",
     work_dir: Path | None = None,
+    pass_env: tuple[str, ...] | list[str] = (),
 ) -> Subject:
-    """A subject that runs ``argv`` against the stdio server of each world."""
-    from isitright.packs.mcp.runner import harness_identity, read_transcript, run_agent
+    """A subject that runs ``argv`` against the stdio server of each world.
+
+    The command gets the scrubbed environment of the MCP pack's runner plus ``pass_env``."""
+    from isitright.packs.mcp.runner import (
+        AgentsInputError,
+        agent_environment,
+        harness_identity,
+        read_transcript,
+        run_agent,
+    )
+
+    try:
+        agent_environment(pass_env)  # an unset name is refused before anything runs
+    except AgentsInputError as error:
+        raise ExternalError(str(error)) from error
 
     root = work_dir or Path(tempfile.mkdtemp(prefix="isitright-research-"))
     counter = {"n": 0}
@@ -151,7 +272,13 @@ def command_subject(
         )
         started = time.monotonic()
         status, code = run_agent(
-            argv, run_dir, config, run_dir / "task.txt", world.fingerprint(), timeout
+            argv,
+            run_dir,
+            config,
+            run_dir / "task.txt",
+            world.fingerprint(),
+            timeout,
+            pass_env=pass_env,
         )
         trace = _read_trace(run_dir / "trace.jsonl")
         report = Report(answer=None)

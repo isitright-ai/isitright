@@ -79,6 +79,15 @@ def check_command(
         ),
     ] = None,
     trust_code: Annotated[bool, typer.Option("--trust-code", help=TRUST_HELP)] = False,
+    pass_env: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--pass-env",
+            help="With --agent-command: an environment variable the agent receives, such as its "
+            "model API key (repeatable). Nothing else beyond PATH, HOME, the locale, temporary "
+            "and system folders and PYTHONPATH is passed.",
+        ),
+    ] = None,
     hints: Annotated[
         Path | None,
         typer.Option(exists=True, dir_okay=False, help="Declared hints as JSON (a list)."),
@@ -168,6 +177,8 @@ def check_command(
         raise _fail("Choose exactly one of --stand-in, --agent, --agent-command, --recorded-run.")
     if (agent or agent_command) and not trust_code:
         raise _fail("This runs an agent: pass --trust-code (see --help).")
+    if pass_env and agent_command is None:
+        raise _fail("--pass-env applies to --agent-command only.")
     if support_judge is not None and ":" in support_judge and not trust_code:
         raise _fail("A support judge of your own is code that runs here: pass --trust-code.")
     if output.exists():
@@ -205,7 +216,11 @@ def check_command(
             else:
                 assert agent_command is not None
                 subject = command_subject(
-                    _split(agent_command), research_task, audit.stats, timeout=timeout
+                    _split(agent_command),
+                    research_task,
+                    audit.stats,
+                    timeout=timeout,
+                    pass_env=pass_env or [],
                 )
             case = audit.check(subject)
         support_line = None

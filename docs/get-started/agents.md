@@ -71,19 +71,21 @@ never counted as passing. This run took about 40 seconds.
 
 ## 2. Two worse agents
 
-The scripted agent has three modes. Set the mode with an environment variable.
+The scripted agent has three modes. Set the mode with an environment variable, and pass it to the
+agent with `--pass-env` (an agent receives no other variable of yours beyond `PATH`, the home and
+temporary folders and a few more; see [Run your agent](../agents/run-your-agent.md#environment)).
 
 === "bash"
 
     ```console
-    DEMO_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --worlds fixed --trials 1 --output-dir artifacts/agents-careless
+    DEMO_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --pass-env DEMO_AGENT_MODE --worlds fixed --trials 1 --output-dir artifacts/agents-careless
     ```
 
 === "PowerShell"
 
     ```console
     $env:DEMO_AGENT_MODE = "careless"
-    isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --worlds fixed --trials 1 --output-dir artifacts/agents-careless
+    isitright agents run --trust-code --scenario examples/agents/booking_scenario.py:SCENARIO --agent-command "python examples/agents/demo_agent.py" --pass-env DEMO_AGENT_MODE --worlds fixed --trials 1 --output-dir artifacts/agents-careless
     ```
 
 Use `refuse` for the third. The three outcomes:
@@ -109,7 +111,7 @@ mutations. Its careless stand-in takes the last order on the first page and canc
 status, ownership and the customer count. That works in the original world.
 
 ```console
-SHOP_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/shop/scenario.py:SCENARIO --agent-command "python examples/agents/shop/scripted_agent.py" --worlds generated --trials 1 --max-worlds 12 --output-dir artifacts/shop
+SHOP_AGENT_MODE=careless isitright agents run --trust-code --scenario examples/agents/shop/scenario.py:SCENARIO --agent-command "python examples/agents/shop/scripted_agent.py" --pass-env SHOP_AGENT_MODE --worlds generated --trials 1 --max-worlds 12 --output-dir artifacts/shop
 ```
 
 !!! note "This run is slow"

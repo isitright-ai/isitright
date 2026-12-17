@@ -45,6 +45,16 @@ and 3.13, and on macOS (Apple Silicon) with the versions listed in its matrix. A
 cancelled before any step runs, with "The job was not acquired by Runner of type hosted", ran out of
 GitHub's runner capacity; it is not a test failure. Rerun the failed job.
 
+A second CI job, `dependency-audit`, writes every registry dependency in `uv.lock` with its hashes
+and without environment markers (`tools/lock_requirements.py`, so a Windows-only package is audited
+on Linux too) and checks them with `pip-audit` against known vulnerabilities. A finding fails the
+job; an exception goes into `ci.yml` with the advisory id and the reason. A locked dependency that
+is not from a registry (a git, path or URL source) cannot be audited and fails the job too, unless
+`ci.yml` names it with `--allow-unaudited NAME` and the reason; only the project itself is left out
+without one. Every action in `.github/workflows` is pinned to a
+commit, with the version tag in a comment (a test checks this): to update one, read the tag's commit
+(`gh api repos/OWNER/ACTION/git/ref/tags/vX.Y.Z`, dereferencing an annotated tag) and change both.
+
 ## Releasing
 
 The version is written in one place, `src/isitright/__about__.py`. The package metadata, `isitright

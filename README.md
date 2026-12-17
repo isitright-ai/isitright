@@ -133,7 +133,9 @@ isitright agents run --trust-code \
 ```
 
 This runs the 24 hand-written regression worlds with the careful agent (about three minutes). Select
-the scripted behavior with `SHOP_AGENT_MODE=careless|refuse|reference`. The report (`report.json`
+the scripted behavior with `SHOP_AGENT_MODE=careless|refuse|reference`, passed to the agent with
+`--pass-env SHOP_AGENT_MODE` (an agent receives only a short list of your variables plus those you
+pass by name). The report (`report.json`
 and `report.md`) lists each world with its role, validity tiers, run counts against the baseline,
 and the findings. Replay a run offline, and export findings as new eval cases:
 
@@ -194,7 +196,10 @@ The tool never modifies your data or systems: perturbed worlds live in disposabl
 in-process engines or isitright-hosted fakes. SQL is a single read-only statement under an
 authorizer, `query_only` and time and row limits. Each MCP run is a fresh server process with a
 process-tree kill on timeout. Credentials are runtime-only and never written to reports. A live agent
-runs with your permissions and network; isitright does not sandbox it. The data pack runs recorded programs in a separate, limited process that is not a security boundary: use a container for code you do not trust ([Data analysis agents](https://docs.isitright.ai/data/)). Scenarios, mutators, oracles
+gets a scrubbed environment (credential environment variables, a model API key among them, only when
+passed with `--pass-env`) but runs with your permissions, files and network, so it can still reach
+credentials kept in files, credential stores or services your account can use; isitright does not
+sandbox it. The data pack runs recorded programs in a separate, limited process that is not a security boundary: use a container for code you do not trust ([Data analysis agents](https://docs.isitright.ai/data/)). Scenarios, mutators, oracles
 and validators are Python and load only with `--trust-code`.
 
 ## Development
