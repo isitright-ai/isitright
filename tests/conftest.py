@@ -70,6 +70,7 @@ _STARTS_POSTGRES = frozenset(
         "test_postgres_timeout.py",
         "test_postgres_types_expansion.py",
         "test_postgres_v02.py",
+        "test_sql_boundary_hints.py",
         "test_sql_native_verification.py",
         "test_state_loader.py",
         "test_warehouse_cli.py",

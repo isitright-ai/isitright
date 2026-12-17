@@ -39,12 +39,15 @@ CLEAN = DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
 
 
 def _check(dialect: str, ddl: str, reference: str, candidate: str, **kwargs: Any) -> CaseReport:
+    """A schema-only check on DuckDB; the native confirmation (a PostgreSQL server per check) is
+    left to one test below, since what is checked here is what the search finds."""
     return check(
         engine=kwargs.pop("engine", "duckdb"),
         dialect=dialect,
         ddl=ddl,
         reference_sql=reference,
         candidate_sql=candidate,
+        verify_native=kwargs.pop("verify_native", False),
         **kwargs,
     )
 
@@ -94,6 +97,19 @@ def test_postgres_date_boundary_is_found_from_the_schema(
     _found(report, "row_count")
     assert any(row["d"] == day for row in _rows(report, "events"))
     assert any(name.startswith("literal:events.d=") for name in report.search.hints_used)
+
+
+def test_a_postgres_date_boundary_found_from_the_schema_is_confirmed_natively() -> None:
+    report = _check(
+        "postgres",
+        EVENTS,
+        "SELECT id FROM events WHERE d >= '2024-01-01'",
+        "SELECT id FROM events WHERE d > '2024-01-01'",
+        verify_native=True,
+    )
+    _found(report, "row_count")
+    assert any(row["d"] == "2024-01-01" for row in _rows(report, "events"))
+    assert report.execution_fidelity.verified_on == "NATIVE_ISOLATED"
 
 
 def test_postgres_date_count_differs_by_value() -> None:
