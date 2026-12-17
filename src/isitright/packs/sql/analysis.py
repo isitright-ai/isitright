@@ -37,6 +37,12 @@ class QueryGuidance:
     """``(table, column, literal)`` where the query compares the column (or an expression over it)
     with the literal. A literal that is only an argument, such as the format of ``STRFTIME``, is not
     bound to any column."""
+    orderings: tuple[tuple[str | None, str, str], ...] = ()
+    """``(table, column, direction)`` for each ``ORDER BY`` key (window orderings included) that is
+    a column, or an output alias or position naming one; ``direction`` is ``asc`` or ``desc``."""
+    counts: tuple[tuple[str, int], ...] = ()
+    """Row-count thresholds: ``("limit", n)`` from ``LIMIT n`` or ``FETCH FIRST n``, and
+    ``("having", n)`` from ``HAVING COUNT(...) <op> n``."""
 
     def references_column(self, table: str, column: str) -> bool:
         """Include unqualified references conservatively for each matching table."""
@@ -101,6 +107,69 @@ def _bind_literals(
     return bound
 
 
+def _positive_int(node: exp.Expression | None) -> int | None:
+    if isinstance(node, exp.Literal) and node.is_int and not isinstance(node.parent, exp.Neg):
+        value = int(node.this)
+        return value if value > 0 else None
+    return None
+
+
+def _counts(statement: SqlStatement) -> tuple[list[tuple[str, int]], set[int]]:
+    """Row-count thresholds of a query, and the ids of the literals that state them (a row count
+    is not a value of any column)."""
+    counts: list[tuple[str, int]] = []
+    spent: set[int] = set()
+    for node in statement.expression.walk():
+        if isinstance(node, exp.Limit | exp.Offset | exp.Fetch):
+            for literal in node.find_all(exp.Literal):
+                spent.add(id(literal))
+            if isinstance(node, exp.Limit):
+                value = _positive_int(node.args.get("expression"))
+            elif isinstance(node, exp.Fetch):
+                value = _positive_int(node.args.get("count"))
+            else:
+                value = None
+            if value is not None:
+                counts.append(("limit", value))
+        elif isinstance(node, exp.Having):
+            for comparison in node.find_all(*_COMPARISONS):
+                sides = (comparison.this, comparison.args.get("expression"))
+                for count, other in (sides, sides[::-1]):
+                    if isinstance(count, exp.Count) and isinstance(other, exp.Literal):
+                        spent.add(id(other))
+                        value = _positive_int(other)
+                        if value is not None:
+                            counts.append(("having", value))
+    return counts, spent
+
+
+def _orderings(
+    statement: SqlStatement, aliases: dict[str, str]
+) -> list[tuple[str | None, str, str]]:
+    """The columns a query orders by, with the direction; expressions over columns are left out
+    (their order is not the order of one field)."""
+    out: list[tuple[str | None, str, str]] = []
+    for ordered in statement.expression.find_all(exp.Ordered):
+        target: exp.Expression | None = ordered.this
+        select = ordered.find_ancestor(exp.Select)
+        projections = list(select.expressions) if isinstance(select, exp.Select) else []
+        position = _positive_int(target) if isinstance(target, exp.Literal) else None
+        if position is not None:
+            target = projections[position - 1] if position <= len(projections) else None
+        elif isinstance(target, exp.Column) and not target.table:
+            named = [p for p in projections if isinstance(p, exp.Alias) and p.alias == target.name]
+            if len(named) == 1:
+                target = named[0]
+        if isinstance(target, exp.Alias):
+            target = target.this
+        if not isinstance(target, exp.Column) or not target.name:
+            continue
+        qualifier = target.table or None
+        resolved = aliases.get(qualifier, qualifier) if qualifier else None
+        out.append((resolved, target.name, "desc" if ordered.args.get("desc") else "asc"))
+    return out
+
+
 def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
     """Collect references and literals from already-validated SQLGlot queries.
 
@@ -114,6 +183,8 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
     has_join = False
     has_filter = False
     has_aggregate = False
+    orderings: list[tuple[str | None, str, str]] = []
+    counts: list[tuple[str, int]] = []
     for statement in statements:
         aliases: dict[str, str] = {}
         for table in statement.expression.find_all(exp.Table):
@@ -124,10 +195,15 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
             qualifier = column.table or None
             resolved_qualifier = aliases.get(qualifier, qualifier) if qualifier else None
             columns.add((resolved_qualifier, column.name))
+        found, spent = _counts(statement)
+        counts.extend(found)
         for literal in statement.expression.find_all(exp.Literal):
+            if id(literal) in spent:
+                continue
             if (value := _literal_value(literal)) is not None:
                 literals.append(value)
         bound.extend(_bind_literals(statement, aliases))
+        orderings.extend(_orderings(statement, aliases))
         has_distinct = has_distinct or any(
             select.args.get("distinct") is not None
             for select in statement.expression.find_all(exp.Select)
@@ -146,6 +222,8 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
         has_filter=has_filter,
         has_aggregate=has_aggregate,
         bound_literals=tuple(dict.fromkeys(bound)),
+        orderings=tuple(dict.fromkeys(orderings)),
+        counts=tuple(dict.fromkeys(counts)),
     )
 
 

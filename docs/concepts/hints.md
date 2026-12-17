@@ -19,13 +19,19 @@ and ZIP. A generator cannot guess that from a schema. Hints are how you tell it.
 | `threshold` | `path` and `value`, or `collection` and `count` (optional `where`); on a field also `inclusive` and `holds` | Boundaries, cardinality boundaries, service parameters | "within 24 hours"; `list_orders` page size 10 |
 | `json_path` | `path` such as `orders.items[*].price`, optional `same_as`, optional `values` (0.9) | Edits inside a JSON field: numbers, and (with a hint) text and lists of text | A per-item price a careless agent could refund instead of the total; `values` lists the facts a task names, so a list of strings gets them inserted ("the new fact is already there") and its text edited |
 | `column` | `collection`, `field` | Data: which fields a program or the question reads | "mean of `amount`" in the question, or a column a recorded program reads |
-| `literal` | `path`, `value` | Data: constants a program compares a field with | `df[df.status == 'open']` gives `status` and `'open'` |
+| `literal` | `path`, `value`; optional `step` (a number's neighbors, 0.9) and `type` (`date` or `datetime`: step a text that spells one, 0.9) | Data and SQL: constants a program compares a field with | `df[df.status == 'open']` gives `status` and `'open'` |
 | `tolerance` | `basis`, and `abs` and/or `rel` (optionally `path`) | Configures the answer comparator; no mutation reads it | "round to 2 decimal places" |
 | `trace` | `calls` | Reserved for the baseline trace, harvested automatically | The calls a reference procedure makes |
 | `fact_span` | `doc_id`, `quote`, `value`, `answer_type` | Research: plant, contradict, supersede, retract, duplicate | The sentence the baseline run cited and the value inside it (harvested from the trace, never from the gold answer) |
 | `cited` | `ids` | Research: remove | The documents the baseline run opened or cited |
 | `nested_path` | `collection`, `field`, optional `paths` | SQL on a warehouse dialect: which nested column a query reads, and the paths inside it (0.9). Harvested from the queries, never declared | `UNNEST(o.items) AS i` and `i.qty` |
 | `question_terms` | `terms` | Research: out-of-scope additions | The question's content words |
+
+Names are unique within one list of hints (0.9): two hints with the same name, including two
+unnamed hints of one kind (an unnamed hint is named after its kind), are refused at load time, and
+the error names both entries. Give each a name. A task replaces a shared hint of the scenario or
+suite on purpose by declaring a hint of the same name; the report lists each replacement in
+`search.hint_overrides` with the provenance of the replaced hint and of the one that replaced it.
 
 Paths are dotted (`collection.field`, `collection.embedded.field`). `$name` refers to another hint
 (`$lookup.id` is the id of the entities a `lookup` hint matches), `@name` to a state parameter such
@@ -58,7 +64,12 @@ how much each produced.
 
 **SQL.** Nothing to write. The pack harvests referenced tables, columns and literals from your
 queries. A literal is paired only with the columns the query compares it with, so a format string
-such as the first argument of `STRFTIME` is not tried as a date.
+such as the first argument of `STRFTIME` is not tried as a date. A number carries a `step` from the
+column's declared scale or the literal's precision; a date or timestamp text compared with a date or
+timestamp column is a boundary of it (a date compared with a timestamp means its midnight). Since
+0.9 the pack also harvests `ordering` hints from the columns either query orders by and `threshold`
+row counts from `LIMIT` and `HAVING COUNT`, which drive the `tie` and
+`cardinality_boundary` families; those numbers are no longer tried as column values.
 
 **Agents.** Declare them in the [scenario](../agents/write-a-scenario.md) (`Hints([...])`), or write them with an LLM's help and load
 them with `--hints`. [Agent setup](../onboarding/agents.md) has the prompt. Example from the shop:

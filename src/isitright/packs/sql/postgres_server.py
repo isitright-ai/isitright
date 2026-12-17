@@ -129,10 +129,14 @@ def _temporary_postgres_directory() -> Iterator[Path]:
         shutil.rmtree(directory)
 
 
+class PostgresAsRootError(RuntimeError):
+    """The bundled PostgreSQL server refuses to start for the root user (PostgreSQL's own rule)."""
+
+
 @contextmanager
 def _postgres_server() -> Iterator[tuple[Any, str]]:
     if hasattr(os, "geteuid") and os.geteuid() == 0:
-        raise RuntimeError("the bundled PostgreSQL server must not run as root")
+        raise PostgresAsRootError("the bundled PostgreSQL server must not run as root")
     embedded = importlib.import_module("embedded_postgres")
     psycopg = importlib.import_module("psycopg")
     with (

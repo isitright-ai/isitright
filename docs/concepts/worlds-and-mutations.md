@@ -99,7 +99,10 @@ Families are generic over the entity model. Each one declares the [hint](hints.m
 | `edge_value` | Zero, negative, huge, empty, padded or non-ASCII values, drawn with Hypothesis | The same | The same |
 
 Family names are the identifiers you see in reports. The exact set depends on what your schema and [hints](hints.md) make applicable; the report's `search` section
-lists the families run and skipped.
+lists the families run and skipped, and `search.family_coverage` counts what each family made,
+what the search visited, admitted and executed, and its errors. A skipped family has one reason:
+`no hint`, `not applicable`, `not reached` or `error` (see [the report reference](../reference/report.md)).
+SQL reports leave out the four families that need a live service.
 
 ## Composition
 

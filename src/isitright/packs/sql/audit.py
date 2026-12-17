@@ -45,7 +45,7 @@ from isitright.core.evidence import (
     safe_detail,
     totals_of,
 )
-from isitright.core.families import default_mutators
+from isitright.core.families import AGENT_ONLY_FAMILIES, default_mutators
 from isitright.core.hints import Hints
 from isitright.core.minimize import changed_atoms, keeping_tier, minimize_world
 from isitright.core.mutations import Candidate, World
@@ -640,7 +640,15 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         if case.question:
             hints = Hints([*hints, *hints_from_question(p.model, guidance, case.question)])
         base_state = p.base
-        mutators = default_mutators(insert_variants=True) if guidance.tables else []
+        mutators = (
+            [
+                m
+                for m in default_mutators(insert_variants=True)
+                if m.family not in AGENT_ONLY_FAMILIES
+            ]
+            if guidance.tables
+            else []
+        )
         if self.dialect.warehouse:
             nested_refs = nested_references(
                 reference_statement.expression, p.model.db

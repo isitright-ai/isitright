@@ -1,6 +1,59 @@
-"""How the suite is split between workers under ``pytest -n <workers> --dist loadgroup``."""
+"""How the suite is split between workers under ``pytest -n <workers> --dist loadgroup``, and the
+skip of tests that need the bundled PostgreSQL server when the suite runs as root."""
+
+from collections.abc import Generator
 
 import pytest
+
+from isitright.packs.sql.postgres_server import PostgresAsRootError
+
+ROOT_SKIP = "the bundled PostgreSQL server does not run as root; run the tests as another user"
+
+# Every refusal is counted where it is made: native verification catches it and turns it into a
+# note, so a test that needed the server then fails on an assertion, not on the refusal itself.
+_REFUSALS = [0]
+_refusal_init = PostgresAsRootError.__init__
+
+
+def _counted_refusal(self: PostgresAsRootError, *args: object) -> None:
+    _REFUSALS[0] += 1
+    _refusal_init(self, *args)
+
+
+PostgresAsRootError.__init__ = _counted_refusal  # type: ignore[method-assign]
+
+
+def _refused_as_root(error: BaseException | None) -> bool:
+    """The test failed because the server refused root, directly or as the cause of the error."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, PostgresAsRootError):
+            return True
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def _skip_if_refused_as_root() -> Generator[None, object, object]:
+    """A test (or its setup) that fails after the server refused root during it is skipped."""
+    before = _REFUSALS[0]
+    try:
+        return (yield)
+    except Exception as error:
+        if _refused_as_root(error) or _REFUSALS[0] > before:
+            pytest.skip(ROOT_SKIP)
+        raise
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
+    return (yield from _skip_if_refused_as_root())
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
+    return (yield from _skip_if_refused_as_root())
+
 
 # Each file runs on one worker, so a module's costly fixtures are built once. Tests in the files
 # below can start a disposable PostgreSQL server; several servers starting at once make a start

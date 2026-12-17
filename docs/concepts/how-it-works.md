@@ -70,7 +70,8 @@ asymmetric:
 
 - A counterexample is **evidence** that can be replayed.
 - [`NOT_FOUND_WITHIN_BUDGET`](evidence.md#divergence_status) says what was tried and nothing more. The report lists the budget, the
-  families run and skipped, and what was rejected.
+  families run and skipped with the reason, the worlds each family made and ran, and what was
+  rejected.
 
 ## Core and packs
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Iterator, Sequence
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 from isitright.core.constraints import Aggregate, field_domain
@@ -74,7 +75,9 @@ def _top_first(entities: list[Entity], spec: CollectionSpec, hint: Hint) -> list
         value = entity.get(name)
         if field_spec.type in {"date", "datetime"}:
             return parse_instant(value)
-        return value
+        # Numbers before text: an untyped field can hold both, and they do not compare.
+        number = isinstance(value, int | float | Decimal)
+        return (0, value) if number else (1, str(value))
 
     return sorted((e for e in entities if e.get(name) is not None), key=sort_key, reverse=reverse)
 
@@ -141,8 +144,9 @@ class Boundary:
             if "." in hint.args["path"].split(".", 1)[1]:
                 continue  # embedded fields are not boundary targets here
             entities, scope_names = scoped_entities(spec, state, hints, collection.name)
+            kind = hint.args.get("type", field_spec.type)
             for entity in entities:
-                for value in neighbors(field_spec.type, hint.args["value"]):
+                for value in neighbors(kind, hint.args["value"], hint.args.get("step")):
                     if entity.get(field_spec.name) != value:
                         edits, text = _set_value(
                             spec, state, collection, entity, field_spec.name, value, self.insert
@@ -392,6 +396,7 @@ class KeyCollision:
     family = "key_collision"
     target = "state"
     consumes = frozenset({"lookup"})
+    needs = frozenset({"lookup"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -536,6 +541,7 @@ class Tie:
     family = "tie"
     target = "state"
     consumes = frozenset({"ordering", "scope"})
+    needs = frozenset({"ordering"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -573,6 +579,7 @@ class CardinalityBoundary:
     family = "cardinality_boundary"
     target = "state"
     consumes = frozenset({"threshold", "ordering", "scope"})
+    needs = frozenset({"threshold"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -698,6 +705,7 @@ class Representation:
     family = "representation"
     target = "state"
     consumes = frozenset({"ordering", "scope"})
+    needs = frozenset({"ordering"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -735,6 +743,7 @@ class OutOfScopeExtreme:
     family = "out_of_scope_extreme"
     target = "state"
     consumes = frozenset({"ordering", "scope"})
+    needs = frozenset({"ordering"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -777,6 +786,7 @@ class Temporal:
     family = "temporal"
     target = "state"
     consumes = frozenset({"ordering"})
+    needs = frozenset({"ordering"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -807,6 +817,7 @@ class UnitsScale:
     family = "units_scale"
     target = "state"
     consumes = frozenset({"threshold", "literal"})
+    needs = frozenset({"threshold", "literal"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -868,6 +879,7 @@ class ServiceParameter:
     family = "service_parameter"
     target = "state"
     consumes = frozenset({"threshold"})
+    needs = frozenset({"threshold"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         for param in spec.params:

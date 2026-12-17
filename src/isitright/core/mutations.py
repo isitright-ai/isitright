@@ -276,7 +276,12 @@ class World:
 
 
 class Mutator(Protocol):
-    """Proposes mutations of a world. ``consumes`` lists the hint kinds the family reads."""
+    """Proposes mutations of a world. ``consumes`` lists the hint kinds the family reads.
+
+    A family may also set ``needs``: the kinds it cannot propose without (one of them is enough).
+    The search reads it to say ``no hint`` when the family made nothing; without it, ``consumes``
+    stands in.
+    """
 
     family: str
     target: str

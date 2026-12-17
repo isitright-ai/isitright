@@ -7,6 +7,7 @@ import copy
 import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from isitright.core.constraints import Pattern, Unique
@@ -173,10 +174,25 @@ def field_edit(collection: CollectionSpec, entity: Entity, name: str, value: Any
     )
 
 
-def neighbors(kind: str, value: Any) -> list[Any]:
-    """The value, and the smallest steps either side, for boundary testing."""
+def neighbors(kind: str, value: Any, step: int | float | None = None) -> list[Any]:
+    """The value, and the smallest steps either side, for boundary testing.
+
+    ``step`` (a hint's, for a number) replaces the default step: 1 for a whole number, else 0.01.
+    It is applied in decimal arithmetic, so ``0.000123`` and ``1e-7`` give ``0.0001229``.
+    """
     if value is None or isinstance(value, bool):
         return [value]
+    if step is not None and isinstance(value, int | float | Decimal):
+        exact, delta = (
+            Decimal(repr(value) if isinstance(value, float) else value),
+            Decimal(repr(step) if isinstance(step, float) else step),
+        )
+        below, above = exact - delta, exact + delta
+        if isinstance(value, int) and delta == delta.to_integral_value():
+            return [value, int(below), int(above)]
+        if isinstance(value, Decimal):
+            return [value, below, above]
+        return [value, float(below), float(above)]
     if kind == "int" or isinstance(value, int):
         return [int(value), int(value) - 1, int(value) + 1]
     if kind in {"float", "decimal"} or isinstance(value, float):

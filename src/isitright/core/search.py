@@ -57,6 +57,46 @@ class GroupAccount:
     executed: int = 0
 
 
+class SkipReason(StrEnum):
+    """Why a family has no admitted world in a search."""
+
+    NOT_APPLICABLE = "not applicable"
+    """It made no world although the hints it reads exist (nothing in the world or schema for it to
+    act on), or every world it made was visited and refused."""
+    NO_HINT = "no hint"
+    """It made no world, and no hint of a kind it reads was given or harvested."""
+    NOT_REACHED = "not reached"
+    """It made worlds the search never visited: the budget, the share kept for composed worlds or
+    the first finding ended the search first."""
+    ERROR = "error"
+    """It raised on every world it was asked about and made nothing."""
+
+
+@dataclass
+class FamilyAccount:
+    """What one family contributed. A world counts for the family of its last mutation."""
+
+    proposals: int = 0
+    """Worlds the family made (a mutation whose edits applied)."""
+    attempted: int = 0
+    """Of those, the worlds the search visited (duplicates of earlier worlds included)."""
+    valid: int = 0
+    executed: int = 0
+    errors: int = 0
+    """Times the family raised instead of proposing; the first message is ``first_error``."""
+    first_error: str | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "proposals": self.proposals,
+            "attempted": self.attempted,
+            "valid": self.valid,
+            "executed": self.executed,
+            "errors": self.errors,
+            "first_error": self.first_error,
+        }
+
+
 @dataclass
 class SearchResult:
     seed: int
@@ -66,6 +106,11 @@ class SearchResult:
     rejected: dict[str, int] = field(default_factory=dict)
     families_run: list[str] = field(default_factory=list)
     families_skipped: dict[str, str] = field(default_factory=dict)
+    """Families with no admitted world, each with a ``SkipReason`` value."""
+    family_coverage: dict[str, FamilyAccount] = field(default_factory=dict)
+    parents_dropped: int = 0
+    """Worlds that could have been composed from but were cut by ``max_parents``."""
+    hint_overrides: list[dict[str, str]] = field(default_factory=list)
     groups: dict[str, GroupAccount] = field(
         default_factory=lambda: {"hinted": GroupAccount(), "unhinted": GroupAccount()}
     )
@@ -89,6 +134,11 @@ class SearchResult:
             "rejected": dict(sorted(self.rejected.items())),
             "families_run": self.families_run,
             "families_skipped": self.families_skipped,
+            "family_coverage": {
+                name: account.to_json() for name, account in self.family_coverage.items()
+            },
+            "parents_dropped": self.parents_dropped,
+            "hint_overrides": self.hint_overrides,
             "budget_by_group": {
                 name: {"candidates": g.candidates, "executed": g.executed}
                 for name, g in self.groups.items()
@@ -138,10 +188,13 @@ def search(
     rng = random.Random(seed)
     result = SearchResult(seed=seed, budget=budget)
     result.hints_used = [h.name for h in hints]
+    result.hint_overrides = [dict(o) for o in hints.overrides]
     result.notes.extend(f"unsupported for generation: {t}" for t in spec.unsupported_patterns())
     seen = set() if include_base else {base.fingerprint()}
     check = validate or (lambda w: spec.validate_world(w.state, w.path))
     order = {m.family: i for i, m in enumerate(mutators)}
+    coverage = {m.family: FamilyAccount() for m in mutators}
+    result.family_coverage = coverage
     produced: set[str] = set()
     parents: list[Candidate] = []
 
@@ -151,10 +204,13 @@ def search(
         used = {name for earlier in parent.path for name in earlier.hints}
         made = _created_atoms(parent)
         for mutator in mutators:
+            account = coverage[mutator.family]
             try:
                 mutations = list(mutator.propose(spec, parent, hints))
-            except Exception as error:  # a family that cannot read this spec is skipped, noted
-                result.families_skipped.setdefault(mutator.family, f"error: {error}")
+            except Exception as error:  # a family that cannot read this world: counted, noted
+                account.errors += 1
+                if account.first_error is None:
+                    account.first_error = str(error) or type(error).__name__
                 continue
             for mutation in mutations:
                 produced.add(mutator.family)
@@ -163,6 +219,7 @@ def search(
                 except EditError:
                     result.reject("edit_not_applicable")
                     continue
+                account.proposals += 1
                 hinted = 0 if mutation.hints else 1
                 # A second mutation that acts on what the first created, or that brings a hint
                 # the path has not used yet, covers a new aspect of the task instead of repeating
@@ -184,6 +241,10 @@ def search(
         budget.attempt()
         result.attempts += 1
         result.groups[candidate.group].candidates += 1
+        family = candidate.world.path[-1].family if candidate.world.path else "baseline"
+        account = coverage.get(family)
+        if account is not None:
+            account.attempted += 1
         fingerprint = candidate.world.fingerprint()
         if fingerprint in seen:
             result.reject("duplicate_state")
@@ -202,7 +263,8 @@ def search(
                 progress("rejected")
             return False
         result.valid += 1
-        family = candidate.world.path[-1].family if candidate.world.path else "baseline"
+        if account is not None:
+            account.valid += 1
         if family not in result.families_run:
             result.families_run.append(family)
         result.depth_reached = max(result.depth_reached, candidate.depth)
@@ -213,6 +275,8 @@ def search(
                 progress("rejected")
             return False
         result.executed += 1
+        if account is not None:
+            account.executed += 1
         result.groups[candidate.group].executed += 1
         if evaluation.validity is not None:
             validity = evaluation.validity
@@ -259,16 +323,41 @@ def search(
     level = 1
     while not stopped and level < depth and parents:
         level += 1
+        dropped = max(0, len(parents) - max_parents)
         current, parents[:] = parents[:max_parents], []
+        if dropped:
+            result.parents_dropped += dropped
+            result.notes.append(
+                f"composed from {len(current)} of {len(current) + dropped} worlds at depth "
+                f"{level}; {dropped} dropped by max_parents"
+            )
         pending = [item for p in current for item in proposals(p.world, level)]
         pending.sort(key=lambda item: item[0])
         for _, candidate in pending:
             if visit(candidate):
                 stopped = True
                 break
+    available = {h.kind for h in hints}
     for mutator in mutators:
+        if mutator.family in result.families_run:
+            continue
+        account = coverage[mutator.family]
         if mutator.family not in produced:
-            result.families_skipped.setdefault(mutator.family, "no applicable mutation or hint")
+            # ``needs``: the kinds a family cannot propose without (one of them is enough); a family
+            # that does not say needs one of the kinds it reads, if it reads any.
+            needs = getattr(mutator, "needs", mutator.consumes)
+            reason = (
+                SkipReason.ERROR
+                if account.errors
+                else SkipReason.NO_HINT
+                if needs and not needs & available
+                else SkipReason.NOT_APPLICABLE
+            )
+        elif account.attempted < account.proposals:
+            reason = SkipReason.NOT_REACHED
+        else:
+            reason = SkipReason.NOT_APPLICABLE
+        result.families_skipped[mutator.family] = reason.value
     if not budget.can_attempt() and budget.exhausted:
         result.notes.append(f"stopped at the {budget.exhausted} budget")
     elif stopped and result.findings:

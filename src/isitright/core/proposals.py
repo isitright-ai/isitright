@@ -71,7 +71,7 @@ def propose_hints(proposer: HintProposer, request: ProposalRequest) -> ProposalR
             result.rejected.append((labeled, f"duplicate hint name {labeled.name!r}"))
             continue
         try:
-            Hints([*request.existing, labeled]).validate(request.schema)
+            Hints(request.existing).merged([labeled]).validate(request.schema)
         except ModelError as error:
             result.rejected.append((labeled, str(error)))
             continue
@@ -145,7 +145,7 @@ def confirm_proposals(
     for name in chosen:
         if schema is not None:
             try:
-                Hints([*existing, _hint(entries[name], Provenance.DECLARED)]).validate(schema)
+                Hints(existing).merged([_hint(entries[name], Provenance.DECLARED)]).validate(schema)
             except ModelError as error:
                 raise ProposalError(f"hint {name!r} does not resolve: {error}") from error
         entries[name]["status"] = "confirmed"
@@ -176,7 +176,7 @@ def load_hints(path: Path, schema: EntitySchema, existing: Sequence[Hint] = ()) 
             raise ProposalError(f"hint {entry.get('name')!r} has unknown status {status!r}")
         hint = _hint(entry, Provenance.DECLARED if status == "confirmed" else Provenance.PROPOSED)
         try:
-            Hints([*existing, hint]).validate(schema)
+            Hints(existing).merged([hint]).validate(schema)
         except ModelError as error:
             raise ProposalError(f"hint {hint.name!r} does not resolve: {error}") from error
         out.append(hint)

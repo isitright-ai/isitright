@@ -1,19 +1,24 @@
 """Hints harvested from SQL programs with SQLGlot.
 
 ``column``: a column either program reads. ``literal``: a literal in either program, paired with
-every referenced column it could be compared to. ``scope``: a table either program reads (so
-duplicates, empty relations and dangling references there are tried first).
+every referenced column it could be compared to; numbers carry a ``step`` relative to the column's
+scale, and an ISO date or timestamp text is a boundary of a date or timestamp column. ``scope``: a
+table either program reads (so duplicates, empty relations and dangling references there are tried
+first). ``ordering``: a column either program orders by, with its direction. ``threshold``: a row
+count from ``LIMIT``, ``FETCH FIRST`` or ``HAVING COUNT``, on each table the programs read.
 """
 
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from typing import Any
 
-from isitright.core.entities import ModelError
+from isitright.core.entities import ModelError, parse_instant
 from isitright.core.hints import Hint, Hints, Provenance
 from isitright.packs.sql.analysis import QueryGuidance
 from isitright.packs.sql.mapping import SqlModel
+from isitright.packs.sql.schema import ColumnSchema
 
 _NUMERIC = {"int", "float", "decimal"}
 
@@ -51,25 +56,125 @@ def hints_from_guidance(model: SqlModel, guidance: QueryGuidance) -> Hints:
                 guidance, table_name, column_name, literal
             ):
                 continue  # the query never compares this column with this literal
-            primary = model.db.table(table_name)
-            if any(c.name == column_name and c.primary_key_position for c in primary.columns):
+            column = next(c for c in model.db.table(table_name).columns if c.name == column_name)
+            if column.primary_key_position:
                 continue
-            numeric = isinstance(literal, int | float) and not isinstance(literal, bool)
-            textual = isinstance(literal, str)
-            if (numeric and kind in _NUMERIC | {"json"}) or (textual and kind in {"text", "json"}):
-                if kind == "json" and numeric != _is_numeric_declared(
-                    model, table_name, column_name
-                ):
-                    continue
+            args = _literal_args(column, kind, literal)
+            if args is not None:
                 hints.append(
                     Hint(
                         kind="literal",
                         name=f"literal:{table_name}.{column_name}={literal!r}",
                         provenance=Provenance.HARVESTED_PROGRAM,
-                        args={"path": f"{table_name}.{column_name}", "value": literal},
+                        args={"path": f"{table_name}.{column_name}", **args},
                     )
                 )
-    return Hints(hints)
+    hints.extend(_ordering_hints(referenced, guidance))
+    tables = [t.name for t in model.db.tables if t.name in guidance.tables]
+    for source, count in guidance.counts:
+        for table_name in tables:
+            hints.append(
+                Hint(
+                    kind="threshold",
+                    name=f"threshold:{table_name}:{source}={count}",
+                    provenance=Provenance.HARVESTED_PROGRAM,
+                    args={"collection": table_name, "count": count},
+                )
+            )
+    return Hints(list({h.name: h for h in hints}.values()))
+
+
+def _ordering_hints(referenced: list[tuple[str, str, str]], guidance: QueryGuidance) -> list[Hint]:
+    """An ``ordering`` hint for each column a query orders by, on each table that has it."""
+    out: list[Hint] = []
+    for qualifier, column_name, direction in guidance.orderings:
+        for table_name, name, _ in referenced:
+            if name != column_name or qualifier not in (None, table_name):
+                continue
+            out.append(
+                Hint(
+                    kind="ordering",
+                    name=f"ordering:{table_name}.{name}:{direction}",
+                    provenance=Provenance.HARVESTED_PROGRAM,
+                    args={"collection": table_name, "field": name, "direction": direction},
+                )
+            )
+    return out
+
+
+def _literal_args(column: ColumnSchema, kind: str, literal: Any) -> dict[str, Any] | None:
+    """The ``value`` (and ``step`` or ``type``) of a literal hint on a column, or None when the
+    literal cannot be a value of the column."""
+    numeric = isinstance(literal, int | float) and not isinstance(literal, bool)
+    textual = isinstance(literal, str)
+    if numeric and kind in _NUMERIC | {"json"}:
+        if kind == "json" and not _numeric_affinity(column.declared_type):
+            return None
+        step = numeric_step(column, literal)
+        return {"value": literal, **({"step": step} if step is not None else {})}
+    if textual and kind in {"date", "datetime"}:
+        instant = _instant_text(literal, kind)
+        return {"value": instant} if instant is not None else None
+    if textual and kind in {"text", "json"}:
+        if kind == "json" and _numeric_affinity(column.declared_type):
+            return None
+        if kind == "json" and _temporal_affinity(column.declared_type):
+            # SQLite keeps dates as text and compares them as text: the literal stays as written
+            # and is stepped as the date or timestamp it spells.
+            spelled = _instant_text(literal, "datetime")
+            if spelled is not None:
+                step_as = "date" if _DATE_TEXT.fullmatch(literal.strip()) else "datetime"
+                return {"value": literal, "type": step_as}
+        return {"value": literal}
+    return None
+
+
+_DATE_TEXT = re.compile(r"\d{4}-\d{2}-\d{2}")
+_INSTANT_TEXT = re.compile(
+    r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?([+-]\d{2}(:?\d{2})?|Z)?"
+)
+
+
+def _instant_text(literal: str, kind: str) -> str | None:
+    """An ISO date or timestamp as the column stores it: a date-only text compared with a
+    timestamp means its midnight. Anything else is not a boundary of the column."""
+    text = literal.strip()
+    try:
+        parse_instant(text)
+    except ValueError:
+        return None
+    if _DATE_TEXT.fullmatch(text):
+        return text if kind == "date" else f"{text} 00:00:00"
+    if _INSTANT_TEXT.fullmatch(text) and kind != "date":
+        return text
+    return None
+
+
+def numeric_step(column: ColumnSchema, literal: int | float) -> int | float | None:
+    """The neighbor step of a number on a column, relative to the column's scale.
+
+    A declared ``NUMERIC(p, s)`` steps by ``10^-s``. Otherwise a number with ``d`` decimals steps by
+    ``10^-(d+1)``, and a number of magnitude ``10^e`` by at least ``10^(e-15)``, so the step lands
+    strictly between the literal and the next value at the literal's own precision and is not
+    absorbed by a float. A whole number below ``2^53`` keeps the step of 1 (None: the default).
+    """
+    declared = column.declared_type.upper()
+    if declared in {"DECIMAL", "NUMERIC"} and len(column.type_parameters) >= 2:
+        return _power(-column.type_parameters[1])
+    value = Decimal(repr(literal)) if isinstance(literal, float) else Decimal(literal)
+    if not value.is_finite():
+        return None
+    whole = value == value.to_integral_value()
+    if whole and abs(value) < 2**53:
+        return None
+    exponent = value.as_tuple().exponent
+    decimals = -exponent if isinstance(exponent, int) and exponent < 0 and not whole else 0
+    magnitude = value.copy_abs().adjusted() if value else 0
+    return _power(max(-(decimals + 1), magnitude - 15))
+
+
+def _power(exponent: int) -> int | float:
+    return 10**exponent if exponent >= 0 else float(Decimal(1).scaleb(exponent))
 
 
 def _is_bound(guidance: QueryGuidance, table: str, column: str, literal: Any) -> bool:
@@ -82,11 +187,16 @@ def _is_bound(guidance: QueryGuidance, table: str, column: str, literal: Any) ->
     )
 
 
-def _is_numeric_declared(model: SqlModel, table: str, column: str) -> bool:
+def _numeric_affinity(declared: str) -> bool:
     """SQLite fields are untyped in the entity model: use the declared affinity instead."""
-    declared = next(c for c in model.db.table(table).columns if c.name == column).declared_type
     upper = declared.upper()
     return any(t in upper for t in ("INT", "REAL", "FLOA", "DOUB", "NUM", "DEC"))
+
+
+def _temporal_affinity(declared: str) -> bool:
+    """A SQLite column declared as a date or a timestamp (stored as text)."""
+    upper = declared.upper()
+    return "DATE" in upper or "TIME" in upper
 
 
 def validate_hints(model: SqlModel, hints: Hints) -> None:
