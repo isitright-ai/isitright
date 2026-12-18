@@ -109,11 +109,9 @@ What the two automatic workflows need, once (neither is set up by the repository
 
 [The documentation site](https://docs.isitright.ai) uses [Zensical](https://zensical.org). Pushing to `main` deploys `docs/` and `zensical.toml` to GitHub Pages through `.github/workflows/docs.yml`.
 
-Follow the [documentation style guide](DOCS-STYLE.md) and its [review checklist](DOCS-STYLE.md#review-the-page). Every pack overview must open with the kinds of agents it supports, what it audits and what the reader can learn. Follow with a worked example and a quick start.
-
 Write each Markdown paragraph on one source line. Separate paragraphs with a blank line. Link to other Markdown files using relative paths.
 
-Describe current behavior. Put release history and feature announcements in [CHANGELOG.md](CHANGELOG.md). Keep the package version in `src/isitright/__about__.py` and avoid backfilling earlier releases.
+Describe current behavior. Put release history and feature announcements in [CHANGELOG.md](CHANGELOG.md). Keep the current package version out of documentation pages. Define it only in `src/isitright/__about__.py`.
 
 Before submitting a documentation change, check that readers can find the page and reproduce the result.
 
