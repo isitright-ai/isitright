@@ -1095,3 +1095,91 @@ def test_a_family_whose_building_the_budget_cut_is_not_reached() -> None:
     )
     assert result.family_coverage["cardinality_boundary"].proposals == 0
     assert result.families_skipped["cardinality_boundary"] == "not reached"
+
+
+# --- review round 4 ---------------------------------------------------------------------------
+
+
+def test_a_budget_that_closes_at_any_point_never_makes_a_family_not_applicable() -> None:
+    from collections.abc import Iterator
+
+    from isitright.core.families import default_mutators
+    from isitright.core.hints import Hints
+    from isitright.core.mutations import Mutation, World
+    from isitright.core.search import Evaluation, Verdict, search
+    from isitright.core.spec import WorldSpec
+    from isitright.core.stochastic import Budget
+    from tests.test_core import hints, spec, world
+
+    class Burst:
+        family, target, consumes = "burst", "state", frozenset[str]()
+
+        def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
+            for mutation in default_mutators()[3].propose(spec, world, hints):  # duplicate
+                yield mutation.model_copy(update={"family": self.family})
+                return  # one world is enough
+
+    class Closing(Budget):
+        allowed = 0
+        calls = 0
+
+        def can_attempt(self) -> bool:  # the budget closes after `allowed` questions
+            self.calls += 1
+            return self.calls <= self.allowed and super().can_attempt()
+
+    reasons: dict[int, str | None] = {}
+    for allowed in range(13):  # whichever question is the one that finds the budget closed
+        budget = Closing(attempts=1000)
+        budget.allowed = allowed
+        result = search(
+            spec(), world(), hints(), [Burst()], lambda *_: Evaluation(Verdict.AGREE), budget=budget
+        )
+        reasons[allowed] = result.families_skipped.get("burst")
+    assert "not applicable" not in reasons.values(), reasons
+    # the budget closes before the family is asked, while it builds, and between building and the
+    # first application: all three are `not reached`; later the world runs and nothing is skipped
+    assert {reasons[0], reasons[1], reasons[2], reasons[3]} == {"not reached"}, reasons
+    assert reasons[12] is None, reasons
+
+
+def _two_orders_with(first: int, second: int) -> Any:
+    """Two orders whose clusters have 1 + first and 1 + second entities (their payments)."""
+    from isitright.core.world import State
+    from tests.test_core import base_state
+
+    base = base_state()
+    orders = tuple(o for o in base.entities("orders") if o["id"] in {"o1", "o2"})
+    payments = tuple(
+        {"id": f"p{o}-{i}", "order_id": o, "method_id": "m1", "amount": 1.0}
+        for o, count in (("o1", first), ("o2", second))
+        for i in range(count)
+    )
+    return State(
+        {"customers": tuple(base.entities("customers")), "orders": orders, "payments": payments},
+        {"customers": "id", "orders": "id", "payments": "id"},
+        {"now": "2024-06-01T12:00:00Z", "page_size": 10},
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "total"),
+    [(202, 800), (203, 803), (204, 808), (205, 811)],
+    ids=["no-remainder", "remainder-3", "no-remainder-101-cycles", "remainder-3-101-cycles"],
+)
+def test_the_total_of_unequal_clusters_is_read_off_cycles_and_the_first_remainder(
+    count: int, total: int
+) -> None:
+    from isitright.core.families.state import CardinalityBoundary
+    from isitright.core.hints import Hint, Hints
+    from isitright.core.mutations import World
+    from tests.test_core import spec
+
+    state = _two_orders_with(2, 4)
+    sizes = [len(spec().schema.cluster(state, ("orders", o))) for o in ("o1", "o2")]
+    assert sizes == [3, 5]  # by hand: the order and 2, and the order and 4 payments
+    family = CardinalityBoundary()
+    hint = Hint(kind="threshold", name="t", args={"collection": "orders", "count": count})
+    assert list(family.propose(spec(), World(state), Hints([hint]))) == []
+    # 8 entities per complete cycle; the remainder is the first source (3), never the last (5)
+    assert len(family.limits_hit) == 1
+    assert f"needs {total} more entities" in family.limits_hit[0], family.limits_hit

@@ -33,8 +33,9 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   the largest group in scope with copies of its own rows, which keep their group, and an
   ordering no longer renumbers a grouping column. A count that would add more than 500 entities
   to one world, dependent rows included, is not built, and `search.notes` names the threshold
-  with its exact total; the check does not grow with the count asked for (a `LIMIT` of a trillion
-  is refused as fast as one of a thousand), and the notes belong to one search, not to the
+  with its exact total; the check examines each required source cluster at most once per
+  threshold, so even a count of a trillion is refused without iterating over the requested rows,
+  and the notes belong to one search, not to the
   family object that is reused.
   The search stops building worlds when its time budget is spent, also in the middle of a large
   cardinality world, and does not apply proposals collected before the budget ran out.

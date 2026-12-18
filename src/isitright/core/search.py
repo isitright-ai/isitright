@@ -238,6 +238,7 @@ def search(
                 interrupted.add(mutator.family)
             for mutation in mutations:
                 if not budget.can_attempt():  # spent while building: the rest is not applied
+                    interrupted.add(mutator.family)  # also before the first one is applied
                     break
                 produced.add(mutator.family)
                 try:

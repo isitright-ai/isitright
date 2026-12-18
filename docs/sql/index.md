@@ -27,8 +27,9 @@ end of the range (`9999-12-31`, `0001-01-01`) keeps the neighbor that exists. A 
 COUNT` threshold grows one group, keeping the `GROUP BY` columns of its own query level (its
 hint is named `threshold:<table>:having=<n>:by=<columns>`). A count that would add more than
 500 entities to one world, rows that exist only because of a copied row included (`LIMIT
-1000000`), is not built; `search.notes` names it with the exact total. The check takes the
-same time for a count of a thousand and of a trillion. Two number literals stay two even when
+1000000`), is not built; `search.notes` names it with the exact total. The generation-limit
+check examines each required source cluster at most once per threshold, so even a count of a
+trillion can be refused without iterating over the requested rows. Two number literals stay two even when
 they are one float (`1000000000000.0000003` and `1000000000000.0000008`), up to `NUMERIC(38,
 s)`, and `1` and `1.0` are two literals, each bound to its own column. A `HAVING COUNT` inside
 the `HAVING` of an outer query is the inner query's threshold, with the inner `GROUP BY`.
