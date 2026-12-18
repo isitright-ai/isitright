@@ -121,11 +121,33 @@ def _positive_int(node: exp.Expression | None) -> int | None:
     return None
 
 
-def _counts(statement: SqlStatement) -> tuple[list[tuple[str, int]], set[int]]:
-    """Row-count thresholds of a query, and the ids of the literals that state them (a row count
-    is not a value of any column)."""
+def _having_counts(
+    having: exp.Having,
+) -> list[tuple[exp.Literal, int | None]]:
+    """The ``COUNT(...) <op> n`` comparisons that belong to this ``HAVING``: those whose nearest
+    ``HAVING`` and ``SELECT`` are its own, not those of a subquery inside it."""
+    select = having.find_ancestor(exp.Select)
+    out: list[tuple[exp.Literal, int | None]] = []
+    for comparison in having.find_all(*_COMPARISONS):
+        if comparison.find_ancestor(exp.Having) is not having:
+            continue
+        if comparison.find_ancestor(exp.Select) is not select:
+            continue
+        sides = (comparison.this, comparison.args.get("expression"))
+        for count, other in (sides, sides[::-1]):
+            if isinstance(count, exp.Count) and isinstance(other, exp.Literal):
+                out.append((other, _positive_int(other)))
+    return out
+
+
+def _counts(
+    statement: SqlStatement,
+) -> tuple[list[tuple[str, int]], set[int], list[tuple[int, tuple[tuple[str | None, str], ...]]]]:
+    """Row-count thresholds of a query, the ids of the literals that state them (a row count is
+    not a value of any column), and each ``HAVING COUNT`` with its own level's grouping columns."""
     counts: list[tuple[str, int]] = []
     spent: set[int] = set()
+    having: list[tuple[int, tuple[tuple[str | None, str], ...]]] = []
     for node in statement.expression.walk():
         if isinstance(node, exp.Limit | exp.Offset | exp.Fetch):
             for literal in node.find_all(exp.Literal):
@@ -139,15 +161,19 @@ def _counts(statement: SqlStatement) -> tuple[list[tuple[str, int]], set[int]]:
             if value is not None:
                 counts.append(("limit", value))
         elif isinstance(node, exp.Having):
-            for comparison in node.find_all(*_COMPARISONS):
-                sides = (comparison.this, comparison.args.get("expression"))
-                for count, other in (sides, sides[::-1]):
-                    if isinstance(count, exp.Count) and isinstance(other, exp.Literal):
-                        spent.add(id(other))
-                        value = _positive_int(other)
-                        if value is not None:
-                            counts.append(("having", value))
-    return counts, spent
+            select = node.find_ancestor(exp.Select)
+            group = select.args.get("group") if isinstance(select, exp.Select) else None
+            keys = tuple(
+                (_resolve(key, key), key.name)
+                for key in (group.expressions if group is not None else [])
+                if isinstance(key, exp.Column) and key.name
+            )
+            for literal, value in _having_counts(node):
+                spent.add(id(literal))
+                if value is not None:
+                    counts.append(("having", value))
+                    having.append((value, keys))
+    return counts, spent, having
 
 
 def _scope_aliases(select: exp.Select) -> dict[str, str]:
@@ -205,25 +231,16 @@ def _orderings(statement: SqlStatement) -> list[tuple[str | None, str, str]]:
     return out
 
 
-def _having(statement: SqlStatement) -> list[tuple[int, tuple[tuple[str | None, str], ...]]]:
-    """Each ``HAVING COUNT(...) <op> n`` with the plain ``GROUP BY`` columns of its own level."""
-    out: list[tuple[int, tuple[tuple[str | None, str], ...]]] = []
-    for having in statement.expression.find_all(exp.Having):
-        select = having.find_ancestor(exp.Select)
-        group = select.args.get("group") if isinstance(select, exp.Select) else None
-        keys = tuple(
-            (_resolve(key, key), key.name)
-            for key in (group.expressions if group is not None else [])
-            if isinstance(key, exp.Column) and key.name
-        )
-        for comparison in having.find_all(*_COMPARISONS):
-            sides = (comparison.this, comparison.args.get("expression"))
-            for count, other in (sides, sides[::-1]):
-                if isinstance(count, exp.Count) and isinstance(other, exp.Literal):
-                    value = _positive_int(other)
-                    if value is not None:
-                        out.append((value, keys))
-    return out
+def _identity(item: Any) -> tuple[Any, ...]:
+    """A literal, or a binding ending in one, by what it is: ``1`` and ``1.0`` (a ``Decimal``) are
+    equal in Python and are two different literals."""
+    value = item[-1] if isinstance(item, tuple) else item
+    head = item[:-1] if isinstance(item, tuple) else ()
+    return (*head, type(value).__name__, value)
+
+
+def _distinct(items: list[Any]) -> list[Any]:
+    return list({_identity(item): item for item in items}.values())
 
 
 def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
@@ -247,8 +264,9 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
             tables.add(table.name)
         for column in statement.expression.find_all(exp.Column):
             columns.add((_resolve(column, column), column.name))  # in the column's own scope
-        found, spent = _counts(statement)
+        found, spent, grouped = _counts(statement)
         counts.extend(found)
+        having.extend(grouped)
         for literal in statement.expression.find_all(exp.Literal):
             if id(literal) in spent:
                 continue
@@ -256,7 +274,6 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
                 literals.append(value)
         bound.extend(_bind_literals(statement))
         orderings.extend(_orderings(statement))
-        having.extend(_having(statement))
         has_distinct = has_distinct or any(
             select.args.get("distinct") is not None
             for select in statement.expression.find_all(exp.Select)
@@ -269,12 +286,12 @@ def harvest_query_guidance(*statements: SqlStatement) -> QueryGuidance:
     return QueryGuidance(
         tables=frozenset(tables),
         columns=frozenset(columns),
-        literals=tuple(dict.fromkeys(literals)),
+        literals=tuple(_distinct(literals)),
         has_distinct=has_distinct,
         has_join=has_join,
         has_filter=has_filter,
         has_aggregate=has_aggregate,
-        bound_literals=tuple(dict.fromkeys(bound)),
+        bound_literals=tuple(_distinct(bound)),
         orderings=tuple(dict.fromkeys(orderings)),
         counts=tuple(dict.fromkeys(counts)),
         having=tuple(dict.fromkeys(having)),

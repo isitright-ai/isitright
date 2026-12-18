@@ -27,8 +27,11 @@ end of the range (`9999-12-31`, `0001-01-01`) keeps the neighbor that exists. A 
 COUNT` threshold grows one group, keeping the `GROUP BY` columns of its own query level (its
 hint is named `threshold:<table>:having=<n>:by=<columns>`). A count that would add more than
 500 entities to one world, rows that exist only because of a copied row included (`LIMIT
-1000000`), is not built; `search.notes` names it. Two number literals stay two even when they
-are one float (`1000000000000.0000003` and `1000000000000.0000008`), up to `NUMERIC(38, s)`.
+1000000`), is not built; `search.notes` names it with the exact total. The check takes the
+same time for a count of a thousand and of a trillion. Two number literals stay two even when
+they are one float (`1000000000000.0000003` and `1000000000000.0000008`), up to `NUMERIC(38,
+s)`, and `1` and `1.0` are two literals, each bound to its own column. A `HAVING COUNT` inside
+the `HAVING` of an outer query is the inner query's threshold, with the inner `GROUP BY`.
 
 ## Commands
 
@@ -203,8 +206,9 @@ visited, those admitted and those executed, and how often the family raised. A f
 admitted world is listed in `search.families_skipped` with one reason: `no hint` (the queries gave
 nothing it reads, such as `tie` without an `ORDER BY`), `not applicable` (there was nothing for it
 to act on, such as `dangling` without a foreign key, or every world it made was refused), `not
-reached` (the search stopped first: the budget, or the first counterexample, possibly on the
-starting world before any family was asked) or `error`. The
+reached` (the search stopped first: the budget, also while the family was building its worlds,
+or the first counterexample, possibly on the starting world before any family was asked) or
+`error`. The
 families that act on a live agent's service (`prior_operation`, `service_parameter`,
 `response_edit`, `timing`) do not run on SQL and are not listed. The Markdown report has the same
 table under "Search coverage by family". The search stops at the first counterexample: a second

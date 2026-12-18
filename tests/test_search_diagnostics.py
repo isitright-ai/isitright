@@ -285,3 +285,33 @@ def test_in_the_data_pack_a_harvested_hint_wins_a_name_collision_and_is_reported
     assert [o.model_dump() for o in case.search.hint_overrides] == [
         {"name": "scope:orders", "kind": "scope", "replaced": "declared", "by": "harvested:program"}
     ]
+
+
+def test_the_dropped_parents_are_counted_exactly() -> None:
+    from isitright.core.mutations import SetField
+
+    class Five:
+        """Five agreeing worlds at depth one: five parents for depth two."""
+
+        family, target, consumes = "five", "state", frozenset[str]()
+
+        def propose(self, spec: Any, world: World, hints: Hints) -> Iterator[Mutation]:
+            for i in range(5):
+                yield Mutation(
+                    family=self.family,
+                    description=f"zip {i}",
+                    edits=[SetField(collection="customers", key="c1", path=["zip"], value=f"9{i}")],
+                    hints=[],
+                    atoms=[("customers", "c1")],
+                    touches=["customers.zip"],
+                )
+
+    result = search(
+        spec(), world(), hints(), [Five()], _agree, budget=Budget(attempts=1000), max_parents=2
+    )
+    assert result.parents_dropped == 3
+    assert "composed from 2 of 5 worlds at depth 2; 3 dropped by max_parents" in result.notes
+    full = search(
+        spec(), world(), hints(), [Five()], _agree, budget=Budget(attempts=1000), max_parents=5
+    )
+    assert full.parents_dropped == 0

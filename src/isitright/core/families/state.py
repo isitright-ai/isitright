@@ -618,16 +618,27 @@ class CardinalityBoundary:
                 for h in hints.of("ordering")
                 if h.args["collection"] == collection.name and h.args["field"] not in group_by
             ]
-            # a copy brings the entities that exist only because of its source (its cluster)
-            sizes = [
-                len(spec.schema.cluster(state, (collection.name, m[collection.key])))
-                for m in members
-            ]
-            for target in (hint.args["count"], hint.args["count"] + 1):
-                needed = target - len(members)
-                if needed <= 0:
-                    continue
-                added = sum(sizes[i % len(members)] for i in range(needed))
+            count = hint.args["count"]
+            wanted = [(t, t - len(members)) for t in (count, count + 1) if t > len(members)]
+            if not wanted:
+                continue
+            # A copy brings the entities that exist only because of its source (its cluster). Only
+            # the sources the larger target copies are measured (all of them when it copies each
+            # at least once), and the total is read off complete cycles and the remainder, so the
+            # work does not grow with the count asked for.
+            sizes: list[int] = []
+            for member in members[: min(len(members), max(n for _, n in wanted))]:
+                if generation_stopped():  # the budget is spent: nothing is built
+                    return
+                sizes.append(
+                    len(spec.schema.cluster(state, (collection.name, member[collection.key])))
+                )
+            for target, needed in wanted:
+                if needed >= len(members):
+                    cycles, remainder = divmod(needed, len(members))
+                    added = cycles * sum(sizes) + sum(sizes[:remainder])
+                else:
+                    added = sum(sizes[:needed])
                 if added > MAX_CARDINALITY_ROWS:
                     note = (  # once per threshold, for the smaller of its two counts
                         f"the threshold {hint.name!r} needs {added} more entities, over the "

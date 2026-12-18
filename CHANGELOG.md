@@ -24,22 +24,26 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   without a declared scale keep the step of 1. Other packs keep their neighbors. A `literal` hint
   can also carry `type` (`date` or `datetime`) to step a text that spells one. A literal compared
   with a declared `NUMERIC`/`DECIMAL` column keeps its digits as written (two literals that are
-  one float stay two hints), and its neighbors are exact decimal texts, to 38 digits and more. A date or timestamp at the end of its type's range keeps the neighbor that
+  one float stay two hints; `1` and `1.0` are two literals, each bound to its own column), and its
+  neighbors are exact decimal texts, to 38 digits and more. A date or timestamp at the end of its type's range keeps the neighbor that
   exists; one that would overflow is left out, not the family's other worlds.
 - **Counts per group and a limit on world size.** A `HAVING COUNT` threshold carries the
   `GROUP BY` columns of its own query level (`group_by` on the `threshold` hint, and
   `:by=<columns>` in its name): `cardinality_boundary` grows
   the largest group in scope with copies of its own rows, which keep their group, and an
   ordering no longer renumbers a grouping column. A count that would add more than 500 entities
-  to one world, dependent rows included, is not built, and `search.notes` names the threshold.
+  to one world, dependent rows included, is not built, and `search.notes` names the threshold
+  with its exact total; the check does not grow with the count asked for (a `LIMIT` of a trillion
+  is refused as fast as one of a thousand), and the notes belong to one search, not to the
+  family object that is reused.
   The search stops building worlds when its time budget is spent, also in the middle of a large
   cardinality world, and does not apply proposals collected before the budget ran out.
 - **Coverage by family.** The search counts, for each family, the worlds it made, visited, admitted
   and executed, and its errors (`search.family_coverage`, new). `search.families_skipped` now gives
   one of four reasons: `no hint`, `not applicable`, `not reached` or `error` (before: "no applicable
   mutation or hint", or "error: " and the first message, which is now `first_error`). A family that
-  made worlds the search never visited, or that the search never asked because it stopped on
-  the starting world, is listed as `not reached`. The SQL Markdown report has a
+  made worlds the search never visited, that the search never asked because it stopped on
+  the starting world, or whose building the time budget cut short, is listed as `not reached`. The SQL Markdown report has a
   "Search coverage by family" table. SQL reports no longer list `prior_operation`,
   `service_parameter`, `response_edit` and `timing`, which need a live service.
 - **Hint names (breaking).** Two hints with one name in a list, including two unnamed hints of one

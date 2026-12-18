@@ -206,7 +206,12 @@ def search(
     result.family_coverage = coverage
     produced: set[str] = set()
     asked: set[str] = set()
+    interrupted: set[str] = set()
     parents: list[Candidate] = []
+    for mutator in mutators:  # a family's notes are those of this search
+        notes = getattr(mutator, "limits_hit", None)
+        if isinstance(notes, list):
+            notes.clear()
 
     def proposals(parent: World, level: int) -> list[tuple[tuple[int, int, int, int], Candidate]]:
         """Proposals from a parent world, each with its priority (smaller is visited first)."""
@@ -229,6 +234,8 @@ def search(
                 account.errors += 1
                 if account.first_error is None:
                     account.first_error = str(error) or type(error).__name__
+            if not budget.can_attempt():  # spent while the family was building
+                interrupted.add(mutator.family)
             for mutation in mutations:
                 if not budget.can_attempt():  # spent while building: the rest is not applied
                     break
@@ -371,7 +378,8 @@ def search(
             reason = SkipReason.ERROR
         elif mutator.family not in produced and needs and not needs & available:
             reason = SkipReason.NO_HINT
-        elif mutator.family not in asked:  # the search stopped before asking it (at the baseline)
+        elif mutator.family in interrupted or mutator.family not in asked:
+            # the budget ended its building, or the search stopped before asking (at the base)
             reason = SkipReason.NOT_REACHED
         elif mutator.family not in produced:
             reason = SkipReason.NOT_APPLICABLE
