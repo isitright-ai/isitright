@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytest.importorskip("duckdb")
@@ -124,8 +126,13 @@ def test_unsupported_constructs_are_rejected_naming_them() -> None:
         ("SELECT _TABLE_SUFFIX FROM t", "pseudo column"),
         ("SELECT ST_GEOGPOINT(1, 2) FROM t", "geography"),
     ):
-        with pytest.raises(SqlInputError, match=text):
-            check(reference_sql=sql, candidate_sql="SELECT id FROM t", dialect="bigquery", ddl=ddl)
+        report = check(
+            reference_sql=sql, candidate_sql="SELECT id FROM t", dialect="bigquery", ddl=ddl
+        )
+        # a report on every engine (N10, Q7), naming the construct
+        assert report.divergence_status is DivergenceStatus.UNSUPPORTED
+        assert report.errors[0]["code"] == "UNSUPPORTED_SQL"
+        assert re.search(text, report.errors[0]["message"])
 
 
 def test_contained_columns_and_vectors_follow_a_benchmark_rule() -> None:
@@ -169,13 +176,14 @@ def test_a_pseudo_column_is_matched_without_regard_to_case_when_the_query_define
         config=CheckConfig(max_attempts=10),
     )
     assert report.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
-    with pytest.raises(SqlInputError, match="pseudo column"):
-        check(
-            reference_sql="SELECT COUNT(*) FROM t WHERE _table_suffix = 'x'",
-            candidate_sql="SELECT 1 FROM t",
-            dialect="bigquery",
-            ddl="CREATE TABLE d.t (s STRING)",
-        )
+    undefined = check(
+        reference_sql="SELECT COUNT(*) FROM t WHERE _table_suffix = 'x'",
+        candidate_sql="SELECT 1 FROM t",
+        dialect="bigquery",
+        ddl="CREATE TABLE d.t (s STRING)",
+    )
+    assert undefined.divergence_status is DivergenceStatus.UNSUPPORTED
+    assert "pseudo column" in undefined.errors[0]["message"]
 
 
 def test_a_cte_is_found_whatever_the_case_of_its_name() -> None:

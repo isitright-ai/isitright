@@ -257,10 +257,11 @@ def test_only_filters_tasks_and_unknown_tasks_are_skipped(tmp_path: Path) -> Non
     skipped = runner.invoke(
         app, arguments(task, programs, tmp_path / "a", "--only", "some-other-task")
     )
-    assert skipped.exit_code == 0 and "0 program(s) checked" in skipped.output
+    # no program was checked: exit 4 (N10); --allow-unaudited would give 0
+    assert skipped.exit_code == 4 and "0 program(s) checked" in skipped.output
     write_programs(programs, [program(CORRECT, "correct", task_id="not-in-the-task-folder")])
     unknown = runner.invoke(app, arguments(task, programs, tmp_path / "b"))
-    assert unknown.exit_code == 0 and "0 program(s) checked" in unknown.output
+    assert unknown.exit_code == 4 and "0 program(s) checked" in unknown.output
 
 
 def test_an_unreadable_programs_file_is_an_input_error(tmp_path: Path) -> None:
@@ -278,7 +279,7 @@ def test_a_table_the_pack_cannot_hold_is_reported_per_program(tmp_path: Path) ->
     write_programs(programs, [program(CORRECT, "one"), program(CORRECT, "two")])
     out = tmp_path / "out"
     result = runner.invoke(app, arguments(task, programs, out))
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 4, result.output  # both unsupported: nothing audited (N10)
     report = json.loads((out / "report.json").read_text(encoding="utf-8"))
     assert [c["divergence_status"] for c in report["cases"]] == ["UNSUPPORTED", "UNSUPPORTED"]
     assert report["cases"][0]["errors"][0]["code"] == "UNSUPPORTED_DATA"
