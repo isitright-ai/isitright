@@ -156,7 +156,7 @@ def test_a_task_the_mapper_cannot_hold_is_reported_unsupported(tmp_path: Path) -
             "5",
         ],
     )
-    assert result.exit_code == 0
+    assert result.exit_code == 4  # no program was checked (N10); --allow-unaudited gives 0
     report = json.loads((tmp_path / "o" / "report.json").read_text(encoding="utf-8"))
     assert report["cases"][0]["divergence_status"] == "UNSUPPORTED"
     assert report["cases"][0]["errors"][0]["code"] == "UNSUPPORTED_DATA"

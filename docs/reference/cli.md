@@ -45,6 +45,8 @@ Compare one query pair on perturbed worlds of a database or schema.
 | `--float-rtol X`, `--float-atol X` | `1e-9`, `1e-12` | |
 | `--output-dir DIR` | `artifacts/check` | |
 | `--format json\|markdown\|both` | `both` | |
+| `--fail-on-emulated` | off | Count an emulated counterexample that no native engine verified (`sql check`, `sql suite`) |
+| `--allow-unaudited` | off | Exit with the policy's code when no case was audited, instead of 4 (also `research check`, `data check`, `data audit`) |
 | `--fail-on none\|domain-counterexample\|any-counterexample` | `none` | Exit code 3. The live research modes also accept `rate-increase` and `observed-failure` ([CI](../guides/ci.md#live-agent-gates)) |
 | `--verify-native` / `--no-verify-native` | on | Re-execute DuckDB findings on PostgreSQL when installed |
 | `--gold-trusted` / `--gold-untrusted` | unknown | State that the reference query is right or is not known to be; the report says so beside a finding (0.7) |
@@ -235,6 +237,7 @@ record was made from that report; it does not show who made it (a record is not 
 | Code | Meaning |
 |---|---|
 | `0` | Completed |
-| `1` | Internal error or `INCONCLUSIVE` |
-| `2` | Invalid input, including no valid world |
+| `1` | Internal error, a replay that did not reproduce, or `INCONCLUSIVE` from `agents run` |
+| `2` | Invalid input, including no valid world in `agents run` |
 | `3` | The opt-in `--fail-on` policy triggered |
+| `4` | No case was audited: every case `UNSUPPORTED` or `INCONCLUSIVE`, or no cases (`sql check`, `sql suite`, `research check`, `data check`, `data audit`). `--allow-unaudited` gives the policy's code instead. See [CI](../guides/ci.md#runs-that-audited-nothing) |

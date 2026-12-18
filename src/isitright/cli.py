@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
@@ -12,14 +13,16 @@ import typer
 
 from isitright import __version__
 from isitright.core.evidence import (
+    ALLOW_UNAUDITED_HELP,
+    FAIL_ON_EMULATED_HELP,
     AuditReport,
     CaseReport,
     DivergenceStatus,
     EvidenceGrade,
     FailOn,
+    ci_outcome,
     describe_graded_findings,
     domain_gate_warning,
-    policy_triggered,
 )
 from isitright.core.paths import UnsafePathError
 from isitright.core.record import (
@@ -346,6 +349,19 @@ def _source(engine: Engine, database: Path | None, schema: Path | None) -> dict[
 _INPUT_ERRORS = (InputError, SqlInputError, ConstraintInputError, SuiteInputError, OSError)
 
 
+def _finish_ci(
+    cases: Sequence[CaseReport], fail_on: FailOn, allow_unaudited: bool, fail_on_emulated: bool
+) -> None:
+    """Print what the policy held back and exit 3 (policy) or 4 (no case audited)."""
+    code, notes = ci_outcome(
+        cases, fail_on, allow_unaudited=allow_unaudited, include_emulated=fail_on_emulated
+    )
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
+
+
 @sql_app.command("check")
 def check_command(
     ctx: typer.Context,
@@ -425,6 +441,12 @@ def check_command(
     output_dir: Annotated[Path, typer.Option()] = Path("artifacts/check"),
     report_format: Annotated[ReportFormat, typer.Option("--format")] = ReportFormat.BOTH,
     fail_on: Annotated[FailOn, typer.Option()] = FailOn.NONE,
+    fail_on_emulated: Annotated[
+        bool, typer.Option("--fail-on-emulated", help=FAIL_ON_EMULATED_HELP)
+    ] = False,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     confirm: Annotated[
         Confirm | None,
         typer.Option(
@@ -550,10 +572,7 @@ def check_command(
     typer.echo(record_line(output_dir, "case_report.json"))
     if warning := domain_gate_warning([result], fail_on):
         typer.echo(warning, err=True)
-    if result.divergence_status is DivergenceStatus.INCONCLUSIVE and engine is not Engine.SQLITE:
-        raise typer.Exit(EXIT_INTERNAL_ERROR)
-    if policy_triggered(result, fail_on):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    _finish_ci([result], fail_on, allow_unaudited, fail_on_emulated)
 
 
 @sql_app.command("slice")
@@ -663,6 +682,12 @@ def suite_command(
     output_dir: Annotated[Path, typer.Option()] = Path("artifacts/suite"),
     report_format: Annotated[ReportFormat, typer.Option("--format")] = ReportFormat.BOTH,
     fail_on: Annotated[FailOn, typer.Option()] = FailOn.NONE,
+    fail_on_emulated: Annotated[
+        bool, typer.Option("--fail-on-emulated", help=FAIL_ON_EMULATED_HELP)
+    ] = False,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     verbose: Annotated[
         bool, typer.Option("--verbose", "-v", help="Show every case and written artifact.")
     ] = False,
@@ -783,8 +808,7 @@ def suite_command(
         typer.echo("DuckDB is an approximation; findings have not been checked on PostgreSQL.")
     if warning := domain_gate_warning(result.cases, fail_on):
         typer.echo(warning, err=True)
-    if any(policy_triggered(case, fail_on) for case in result.cases):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    _finish_ci(result.cases, fail_on, allow_unaudited, fail_on_emulated)
 
 
 @record_app.command("publish")

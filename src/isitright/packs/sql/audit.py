@@ -592,8 +592,6 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 self._statement(case.candidate_sql),
             )
         except (SqlValidationError, SqlInputError) as error:
-            if self.engine != "sqlite":
-                raise SqlInputError(str(error)) from error
             return self._unsupported(case, str(error), started)
         reference_statement, candidate_statement = statements
         if self.dialect.warehouse:

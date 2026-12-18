@@ -13,7 +13,8 @@ never fails.
 | Agents | `--fail-on any-finding` | A finding graded `RATE_INCREASE` (the same as `rate-increase`) |
 | Agents, research, data (live) | `--fail-on rate-increase` | A paired test decided a higher failure rate: status `COUNTEREXAMPLE_FOUND` (research also accepts `any-counterexample`, which means the same for a live agent) |
 | Agents, research, data (live) | `--fail-on observed-failure` | Also a failure observed on a world that ran and was not found invalid, with no rate decision: status `OBSERVED_FAILURE` |
-| Both | `--fail-on none` (default) | Never |
+| All | `--fail-on none` (default) | Never |
+| SQL | `--fail-on-emulated` | Also counts an emulated counterexample that no native engine verified (see [below](#emulated-findings)) |
 
 `domain-counterexample` can only act on findings whose world is [`DOMAIN_VALIDATED`](../concepts/validity-and-fidelity.md#what-covers-a-change), which needs rules that cover what changed. When counterexamples were found and none is, or no assessed world is, the command prints a `WARNING` to standard error, keeps your policy and its exit code, and suggests `any-counterexample`. It applies to `sql check`, `sql suite` and the data and research commands.
 
@@ -40,16 +41,67 @@ not found invalid, and no test decided a higher rate. Both are shown in the repo
 
 `agents run`, `research check` and `data audit` take these options. A world marked `NOT_ASSESSED` was not
 validated (a fixed world without a validator): a gate on it rests on the world as run, and the report says so.
-The shared vocabulary across all four packs, with aliases, is N10.
+### One policy for equivalent evidence
+
+Each pack keeps its own spellings, and every spelling that existed before 0.9 still works. They map to
+the same three kinds of evidence:
+
+| Evidence | SQL (`sql check`, `sql suite`) | Agents (`agents run`) | Research, data (live) |
+|---|---|---|---|
+| A counterexample that is not a rate statement (frozen SQL, a deterministic subject) | `any-counterexample` | `any-finding` (any finding that is not an observation) | `any-counterexample`, `observed-failure` |
+| A decided rate increase | not applicable | `any-finding`, `rate-increase` | `rate-increase`, `any-counterexample`, `observed-failure` |
+| A failure observed with no rate decision | not applicable | `observed-failure` | `observed-failure` |
+| A counterexample in a domain-validated world | `domain-counterexample` | not applicable (`invariant-violation` narrows by the kind of oracle, not by a validity tier) | `domain-counterexample` |
+
+`data check` (recorded programs) has no `--fail-on`: it reports every disagreement and exits `0`,
+`4` or `2` as described below.
+
+## Runs that audited nothing
+
+A green job must not mean that nothing was tried. When **no case was audited**, `sql check`, `sql suite`,
+`research check`, `data check` and `data audit` exit with code `4` and print why on standard error. No case
+was audited when every case is `UNSUPPORTED` or `INCONCLUSIVE`, or there are no cases. A suite with one
+audited case and one unsupported case keeps its policy result: the report counts the unsupported one.
+
+The code `4` applies whatever `--fail-on` says, `none` included. Pass `--allow-unaudited` to get the
+policy's exit code instead (`0`, or `3` when it triggered), for example when a suite is expected to
+contain only cases that cannot be audited yet.
+
+`sql check` on any engine returns an `UNSUPPORTED` report for a query it cannot audit (a volatile
+function such as `random()`, or SQL outside the supported subset), so the same query gives the same
+result on SQLite, PostgreSQL, DuckDB and the warehouse dialects. A missing file, an unreadable
+database or an invalid option is still invalid input (`2`).
+
+`agents run` keeps its own exits: `2` when no valid world exists (`UNSUPPORTED`) and `1` when the
+audit is `INCONCLUSIVE`. Neither can be mistaken for a clean run.
+
+## Emulated findings
+
+An emulated SQL finding that no native engine verified does not trip `--fail-on`, because it may be an
+artifact of the emulation. When a policy other than `none` held such findings back, the command prints
+a note with their number. `--fail-on-emulated` (`sql check`, `sql suite`) counts them like native
+findings. Only SQL has emulated findings.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | Completed |
-| `1` | Internal error; a replay that did not reproduce; or `INCONCLUSIVE` from `agents run` or from `sql check` on PostgreSQL or DuckDB (a SQLite check that is `INCONCLUSIVE` exits `0`) |
-| `2` | Invalid input, including no valid world, or `--max-money` with an agent that reports no cost |
+| `0` | Completed, and the policy (default `none`) did not trigger |
+| `1` | Internal error; a replay that did not reproduce; `INCONCLUSIVE` from `agents run` |
+| `2` | Invalid input, including no valid world in `agents run`, or `--max-money` with an agent that reports no cost |
 | `3` | The opt-in `--fail-on` policy triggered |
+| `4` | No case was audited (every case `UNSUPPORTED` or `INCONCLUSIVE`, or no cases), unless `--allow-unaudited` |
+
+By pack and status of the case (`--fail-on none` unless stated; "hit" is evidence the chosen policy counts):
+
+| Status | `sql check` and `sql suite` | `research check`, `data audit` | `data check` | `agents run` |
+|---|---|---|---|---|
+| `NOT_FOUND_WITHIN_BUDGET` | `0` | `0` | `0` | `0` |
+| Counterexample, policy hit | `3` | `3` | no policy: `0` | `3` |
+| Counterexample, emulated and unverified | `0` and a note; `3` with `--fail-on-emulated` | not applicable | not applicable | not applicable |
+| `UNSUPPORTED` only | `4` | `4` | `4` | `2` |
+| `INCONCLUSIVE` only | `4` | `4` | `4` | `1` |
+| A suite with at least one audited case | the policy's `0` or `3` | not applicable | `0` | not applicable |
 
 ## SQL suite on every change
 

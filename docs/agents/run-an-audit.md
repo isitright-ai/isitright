@@ -137,4 +137,5 @@ See [Replay and export](../guides/replay-and-export.md).
 ## Exit codes
 
 `0` completed, `1` internal error or `INCONCLUSIVE`, `2` invalid input (including no valid world, or
-`--max-money` with an agent that reports no cost), `3` the opt-in `--fail-on` policy triggered.
+`--max-money` with an agent that reports no cost), `3` the opt-in `--fail-on` policy triggered. The
+other packs also use `4` for a run that audited no case; see [CI](../guides/ci.md#runs-that-audited-nothing).

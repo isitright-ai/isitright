@@ -132,4 +132,6 @@ Each exported case contains a fixture state, both queries and the expected disag
 isitright sql suite ... --fail-on domain-counterexample
 ```
 
-Exit code `3` means the policy triggered. See [Use in CI](../guides/ci.md).
+Exit code `3` means the policy triggered. Exit code `4` means no case was audited (every case is
+`UNSUPPORTED` or `INCONCLUSIVE`, or the file has none); `--allow-unaudited` accepts that. See
+[Use in CI](../guides/ci.md).

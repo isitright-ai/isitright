@@ -646,8 +646,107 @@ def totals_of(cases: list[CaseReport]) -> Totals:
     )
 
 
-def policy_triggered(case: CaseReport, policy: FailOn | LiveFailOn) -> bool:
-    """CI policy. An emulated, natively unverified finding never fails CI by default.
+EXIT_POLICY_TRIGGERED = 3
+EXIT_UNAUDITED = 4
+"""A check or suite that audited no case: every case is UNSUPPORTED or INCONCLUSIVE, or there is
+none. A green job would otherwise mean only that nothing was tried."""
+
+UNAUDITED_STATUSES = frozenset({DivergenceStatus.UNSUPPORTED, DivergenceStatus.INCONCLUSIVE})
+
+
+def nothing_audited(cases: Sequence[CaseReport]) -> bool:
+    """True when no case reached a verdict about the artifact: a case that found something, found
+    nothing within its budget, or saw an observed failure was audited."""
+    return all(case.divergence_status in UNAUDITED_STATUSES for case in cases)
+
+
+def unaudited_message(cases: Sequence[CaseReport]) -> str:
+    counts = {
+        status: sum(case.divergence_status is status for case in cases)
+        for status in UNAUDITED_STATUSES
+    }
+    what = (
+        f"{counts[DivergenceStatus.UNSUPPORTED]} unsupported and "
+        f"{counts[DivergenceStatus.INCONCLUSIVE]} inconclusive"
+        if cases
+        else "no cases"
+    )
+    return (
+        f"no case was audited ({what}), so this run says nothing about the artifact. "
+        f"Exiting {EXIT_UNAUDITED}; pass --allow-unaudited to accept it."
+    )
+
+
+def ci_exit_code(
+    cases: Sequence[CaseReport],
+    policy: FailOn | LiveFailOn,
+    *,
+    allow_unaudited: bool = False,
+    include_emulated: bool = False,
+) -> int:
+    """The exit code of a check or suite: 4 when no case was audited (unless ``allow_unaudited``),
+    3 when the policy is triggered by any case, else 0. Input and internal errors are decided
+    before this (2 and 1)."""
+    if not allow_unaudited and nothing_audited(cases):
+        return EXIT_UNAUDITED
+    if any(policy_triggered(case, policy, include_emulated=include_emulated) for case in cases):
+        return EXIT_POLICY_TRIGGERED
+    return 0
+
+
+def emulated_exclusion_notice(
+    cases: Sequence[CaseReport], policy: FailOn | LiveFailOn, include_emulated: bool
+) -> str | None:
+    """Tell the reader that the policy held back findings that were emulated and not verified
+    natively, and that ``--fail-on-emulated`` opts in. None when nothing was held back."""
+    if include_emulated:
+        return None
+    held = sum(
+        not policy_triggered(case, policy) and policy_triggered(case, policy, include_emulated=True)
+        for case in cases
+    )
+    if not held:
+        return None
+    return (
+        f"NOTE: --fail-on {policy.value} did not count {held} emulated counterexample "
+        f"finding(s) that no native engine verified. Pass --fail-on-emulated to count them."
+    )
+
+
+ALLOW_UNAUDITED_HELP = (
+    "Exit with the policy's code even when no case was audited. By default a run in which every "
+    f"case is unsupported or inconclusive, or there is none, exits {EXIT_UNAUDITED}."
+)
+FAIL_ON_EMULATED_HELP = (
+    "Let --fail-on count an emulated counterexample that no native engine verified. By default "
+    "such a finding never fails CI, and a note says how many were held back."
+)
+
+
+def ci_outcome(
+    cases: Sequence[CaseReport],
+    policy: FailOn | LiveFailOn,
+    *,
+    allow_unaudited: bool = False,
+    include_emulated: bool = False,
+) -> tuple[int, list[str]]:
+    """The exit code of ``ci_exit_code`` and the lines to print to standard error with it."""
+    notes: list[str] = []
+    if notice := emulated_exclusion_notice(cases, policy, include_emulated):
+        notes.append(notice)
+    code = ci_exit_code(
+        cases, policy, allow_unaudited=allow_unaudited, include_emulated=include_emulated
+    )
+    if code == EXIT_UNAUDITED:
+        notes.append(unaudited_message(cases))
+    return code, notes
+
+
+def policy_triggered(
+    case: CaseReport, policy: FailOn | LiveFailOn, *, include_emulated: bool = False
+) -> bool:
+    """CI policy. An emulated, natively unverified finding never fails CI by default; with
+    ``include_emulated`` (``--fail-on-emulated``) it counts like a native one.
 
     Findings come in three kinds: a supported rate increase (``evidence_grade`` RATE_INCREASE), an
     observed failure (OBSERVED_FAILURE), and a counterexample with no grade (a frozen program or
@@ -669,7 +768,10 @@ def policy_triggered(case: CaseReport, policy: FailOn | LiveFailOn) -> bool:
         return name == "observed-failure" and observed
     if case.divergence_status is not DivergenceStatus.COUNTEREXAMPLE_FOUND:
         return False
-    if case.execution_fidelity.found_on == "EMULATED" and not case.execution_fidelity.verified_on:
+    emulated = (
+        case.execution_fidelity.found_on == "EMULATED" and not case.execution_fidelity.verified_on
+    )
+    if emulated and not include_emulated:
         return False
     if name == "rate-increase":
         return any(g is EvidenceGrade.RATE_INCREASE for g in grades)

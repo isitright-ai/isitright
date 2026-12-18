@@ -16,11 +16,12 @@ from typing import Annotated, Any
 import typer
 
 from isitright.core.evidence import (
+    ALLOW_UNAUDITED_HELP,
     EvidenceGrade,
     LiveFailOn,
+    ci_outcome,
     describe_graded_findings,
     domain_gate_warning,
-    policy_triggered,
 )
 from isitright.core.paths import UnsafePathError, contained_path
 from isitright.core.record import record_line
@@ -157,6 +158,9 @@ def check_command(
             "domain-counterexample: a domain-validated counterexample."
         ),
     ] = LiveFailOn.NONE,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
 ) -> None:
     """Audit a research agent on mutated corpora."""
     from isitright.core.hints import hints_from_json
@@ -251,8 +255,11 @@ def check_command(
     typer.echo(record_line(output))
     if warning := domain_gate_warning([case], fail_on):
         typer.echo(warning, err=True)
-    if policy_triggered(case, fail_on):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    code, notes = ci_outcome([case], fail_on, allow_unaudited=allow_unaudited)
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
 
 
 def _attach_support(case: Any, judge: Any, audit: Any, recorded: Any, task: Any) -> str | None:
