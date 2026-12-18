@@ -31,6 +31,7 @@ import psutil
 
 from isitright.packs.data import host as host_module
 from isitright.packs.data.host import MB, _Watchdog
+from tests.psutil_faults import fail_first_open
 
 LIMIT = 300 * MB
 HOLD = (
@@ -219,16 +220,8 @@ def test_a_runner_whose_process_cannot_be_opened_is_ended_and_the_failure_is_rec
 ) -> None:
     runner = started(SLEEPER)
 
-    original = psutil.Process._init
-    calls: list[int] = []
-
-    def denied_once(self: Any, pid: int, _ignore_nsp: bool = False) -> None:
-        calls.append(pid)
-        if len(calls) == 1:  # the watchdog's own attempt; ending the runner works as usual
-            raise psutil.AccessDenied(pid)
-        original(self, pid, _ignore_nsp)
-
-    monkeypatch.setattr(psutil.Process, "_init", denied_once)
+    # the watchdog's own attempt, in this thread; ending the runner works as usual
+    fail_first_open(monkeypatch, psutil.AccessDenied)
     watchdog = _Watchdog(runner.pid, LIMIT)
     assert watchdog.failure is not None and "cannot be read" in watchdog.failure
     assert _wait_for(lambda: _gone(runner.pid), 20)
@@ -333,16 +326,7 @@ def test_a_process_that_cannot_be_opened_for_an_unexpected_reason_is_a_recorded_
     """Any error while the watchdog starts, not only psutil's, ends the runner and is recorded;
     nothing escapes into the code that is starting the worker."""
     runner = started(SLEEPER)
-    original = psutil.Process._init
-    calls: list[int] = []
-
-    def broken_once(self: Any, pid: int, _ignore_nsp: bool = False) -> None:
-        calls.append(pid)
-        if len(calls) == 1:
-            raise RuntimeError("psutil is broken")
-        original(self, pid, _ignore_nsp)
-
-    monkeypatch.setattr(psutil.Process, "_init", broken_once)
+    fail_first_open(monkeypatch, lambda pid: RuntimeError("psutil is broken"))
     watchdog = _Watchdog(runner.pid, LIMIT)
     assert watchdog.failure is not None and "RuntimeError: psutil is broken" in watchdog.failure
     assert _wait_for(lambda: _gone(runner.pid), 20)
