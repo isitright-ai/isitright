@@ -29,6 +29,7 @@ def test_null_foreign_key_exposes_subquery_semantics() -> None:
     assert replay_postgres(report)["reproduced"]
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(
     not all(importlib.util.find_spec(name) for name in ("embedded_postgres", "psycopg")),
     reason="PostgreSQL not installed",
@@ -106,6 +107,7 @@ def test_scoped_query_validation_rejects_unsafe_queries(sql: str) -> None:
         )
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(
     not all(importlib.util.find_spec(name) for name in ("embedded_postgres", "psycopg")),
     reason="PostgreSQL not installed",

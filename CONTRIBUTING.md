@@ -22,7 +22,9 @@ tests/test_run_loop_packs.py` (several minutes). The suite takes over an hour in
 parallel (`pytest-xdist`, in the `dev` extra): `tests/conftest.py` keeps each test file on one
 worker, and the files that can start a PostgreSQL server on one worker together. A test that fails
 only in a parallel run is a defect to report, not a reason to skip it: run it alone first. CI runs
-the serial command. Add a regression test for every bug fix. Changes to report models require
+the serial command. A test that starts the bundled PostgreSQL server, directly or in a child
+process, carries `@pytest.mark.bundled_postgres`: PostgreSQL refuses to run as root, so those tests
+are skipped when the suite runs as root (in a container, say), and an unmarked one fails there. Add a regression test for every bug fix. Changes to report models require
 running `uv run python tools/export_schemas.py` and committing the updated files in
 `schemas/`.
 

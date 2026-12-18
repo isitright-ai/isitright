@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Iterator, Sequence
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 from isitright.core.constraints import Aggregate, field_domain
@@ -32,6 +33,7 @@ from isitright.core.mutations import (
     SetParam,
     UnsetField,
     World,
+    generation_stopped,
 )
 from isitright.core.spec import WorldSpec
 from isitright.core.values import edge_values
@@ -74,7 +76,9 @@ def _top_first(entities: list[Entity], spec: CollectionSpec, hint: Hint) -> list
         value = entity.get(name)
         if field_spec.type in {"date", "datetime"}:
             return parse_instant(value)
-        return value
+        # Numbers before text: an untyped field can hold both, and they do not compare.
+        number = isinstance(value, int | float | Decimal)
+        return (0, value) if number else (1, str(value))
 
     return sorted((e for e in entities if e.get(name) is not None), key=sort_key, reverse=reverse)
 
@@ -141,8 +145,9 @@ class Boundary:
             if "." in hint.args["path"].split(".", 1)[1]:
                 continue  # embedded fields are not boundary targets here
             entities, scope_names = scoped_entities(spec, state, hints, collection.name)
+            kind = hint.args.get("type", field_spec.type)
             for entity in entities:
-                for value in neighbors(field_spec.type, hint.args["value"]):
+                for value in neighbors(kind, hint.args["value"], hint.args.get("step")):
                     if entity.get(field_spec.name) != value:
                         edits, text = _set_value(
                             spec, state, collection, entity, field_spec.name, value, self.insert
@@ -392,6 +397,7 @@ class KeyCollision:
     family = "key_collision"
     target = "state"
     consumes = frozenset({"lookup"})
+    needs = frozenset({"lookup"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -536,6 +542,7 @@ class Tie:
     family = "tie"
     target = "state"
     consumes = frozenset({"ordering", "scope"})
+    needs = frozenset({"ordering"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -567,12 +574,27 @@ class Tie:
                 )
 
 
+MAX_CARDINALITY_ROWS = 500
+"""The most entities one cardinality world adds. Building a world costs time that grows with the
+square of its size, so a larger count (``LIMIT 1000000``) is not generated, and the search says
+so."""
+
+
 class CardinalityBoundary:
-    """A collection's size at a harvested count, and one more."""
+    """A collection's size at a harvested count, and one more.
+
+    A threshold with ``group_by`` (a ``HAVING COUNT``) counts one group: the largest group in scope
+    grows by copies of its own entities, which keep its grouping fields, to the count and one more.
+    """
 
     family = "cardinality_boundary"
     target = "state"
     consumes = frozenset({"threshold", "ordering", "scope"})
+    needs = frozenset({"threshold"})
+
+    def __init__(self) -> None:
+        self.limits_hit: list[str] = []
+        """Thresholds left out because their world would be over ``MAX_CARDINALITY_ROWS``."""
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -584,31 +606,73 @@ class CardinalityBoundary:
             entities = hints.scoped(spec.schema, state, scoped)
             if not entities:
                 continue
-            orderings = [h for h in hints.of("ordering") if h.args["collection"] == collection.name]
-            for target in (hint.args["count"], hint.args["count"] + 1):
-                needed = target - len(entities)
-                if needed <= 0:
+            group_by = [str(f) for f in hint.args.get("group_by", [])]
+            members = entities
+            if group_by:
+                groups: dict[tuple[Any, ...], list[Entity]] = {}
+                for entity in entities:
+                    groups.setdefault(tuple(entity.get(f) for f in group_by), []).append(entity)
+                members = max(groups.values(), key=len)  # the first of the largest
+            orderings = [
+                h
+                for h in hints.of("ordering")
+                if h.args["collection"] == collection.name and h.args["field"] not in group_by
+            ]
+            count = hint.args["count"]
+            wanted = [(t, t - len(members)) for t in (count, count + 1) if t > len(members)]
+            if not wanted:
+                continue
+            # A copy brings the entities that exist only because of its source (its cluster). Only
+            # the sources the larger target copies are measured (all of them when it copies each
+            # at least once), and the total is read off complete cycles and the remainder, so the
+            # work does not grow with the count asked for.
+            sizes: list[int] = []
+            for member in members[: min(len(members), max(n for _, n in wanted))]:
+                if generation_stopped():  # the budget is spent: nothing is built
+                    return
+                sizes.append(
+                    len(spec.schema.cluster(state, (collection.name, member[collection.key])))
+                )
+            for target, needed in wanted:
+                if needed >= len(members):
+                    cycles, remainder = divmod(needed, len(members))
+                    added = cycles * sum(sizes) + sum(sizes[:remainder])
+                else:
+                    added = sum(sizes[:needed])
+                if added > MAX_CARDINALITY_ROWS:
+                    note = (  # once per threshold, for the smaller of its two counts
+                        f"the threshold {hint.name!r} needs {added} more entities, over the "
+                        f"generation limit of {MAX_CARDINALITY_ROWS} per world; not generated"
+                    )
+                    if not any(
+                        n.startswith(f"the threshold {hint.name!r} ") for n in self.limits_hit
+                    ):
+                        self.limits_hit.append(note)
                     continue
                 edits: list[Edit] = []
                 taken_state = state
-                oldest = _oldest(entities, collection, orderings[0]) if orderings else None
+                oldest = _oldest(members, collection, orderings[0]) if orderings else None
                 for i in range(needed):
-                    source = entities[i % len(entities)]
+                    if generation_stopped():  # the budget is spent: this world is not finished
+                        return
+                    source = members[i % len(members)]
                     atom = (collection.name, source[collection.key])
-                    overrides: dict[str, Any] = {}
+                    # the grouping fields are kept as they are (a Unique rule may not rename them)
+                    overrides: dict[str, Any] = {f: source.get(f) for f in group_by}
                     if orderings and oldest is not None:
                         name = orderings[0].args["field"]
                         overrides[name] = _earlier(collection, name, oldest, i + 1)
                     new, _ = clone_cluster(spec, taken_state, atom, overrides)
                     taken_state = _apply_adds(taken_state, new)
                     edits.extend(new)
+                where = f" in one group of {', '.join(group_by)}" if group_by else " in scope"
                 yield _mutation(
                     self.family,
-                    f"{collection.name} reaches {target} entities in scope "
+                    f"{collection.name} reaches {target} entities{where} "
                     f"(count {hint.args['count']})",
                     edits,
                     [hint.name, *[h.name for h in orderings]],
-                    [(collection.name, entities[0][collection.key])],
+                    [(collection.name, members[0][collection.key])],
                 )
 
 
@@ -698,6 +762,7 @@ class Representation:
     family = "representation"
     target = "state"
     consumes = frozenset({"ordering", "scope"})
+    needs = frozenset({"ordering"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -735,6 +800,7 @@ class OutOfScopeExtreme:
     family = "out_of_scope_extreme"
     target = "state"
     consumes = frozenset({"ordering", "scope"})
+    needs = frozenset({"ordering"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -777,6 +843,7 @@ class Temporal:
     family = "temporal"
     target = "state"
     consumes = frozenset({"ordering"})
+    needs = frozenset({"ordering"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -807,6 +874,7 @@ class UnitsScale:
     family = "units_scale"
     target = "state"
     consumes = frozenset({"threshold", "literal"})
+    needs = frozenset({"threshold", "literal"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         state = world.state
@@ -868,6 +936,7 @@ class ServiceParameter:
     family = "service_parameter"
     target = "state"
     consumes = frozenset({"threshold"})
+    needs = frozenset({"threshold"})
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         for param in spec.params:

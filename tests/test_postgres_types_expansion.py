@@ -94,6 +94,7 @@ def test_out_of_range_candidate_is_rejected_without_masking_prior_agreement() ->
     assert sum(report.search.rejected.values()) > 0
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="PostgreSQL not installed")
 def test_native_common_types_and_scoped_queries() -> None:
     ddl = "CREATE TABLE item (id TEXT PRIMARY KEY, amount DECIMAL, day DATE, active BOOLEAN)"
@@ -127,6 +128,7 @@ def test_native_common_types_and_scoped_queries() -> None:
     )
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="PostgreSQL not installed")
 def test_native_typed_outputs_identity_and_uuid_key_replay() -> None:
     ddl = (
@@ -165,6 +167,7 @@ def test_native_typed_outputs_identity_and_uuid_key_replay() -> None:
     assert identity.divergence_status.value == "COUNTEREXAMPLE_FOUND", identity
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="PostgreSQL not installed")
 def test_native_text_foreign_keys_and_serial_defaults() -> None:
     with _postgres_server() as server:

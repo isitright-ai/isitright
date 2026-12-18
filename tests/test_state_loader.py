@@ -49,6 +49,7 @@ def test_load_related_state_into_sqlite_with_bound_values() -> None:
         _check_join(connection)
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(
     not all(importlib.util.find_spec(name) for name in ("embedded_postgres", "psycopg")),
     reason="optional PostgreSQL dependencies not installed",

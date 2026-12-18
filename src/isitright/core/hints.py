@@ -104,7 +104,8 @@ def _check_scope(schema: EntitySchema, hint: Hint) -> None:
 
 def _check_threshold(schema: EntitySchema, hint: Hint) -> None:
     """A cut-off on a field (``path`` and ``value``) or on a collection size (``collection``
-    and ``count``, optionally limited by ``where``), such as a page size.
+    and ``count``, optionally limited by ``where``), such as a page size. With ``group_by`` (field
+    names) the count is the size of one group of entities that share those fields.
 
     A cut-off on a field may say where the cut-off value itself falls: ``holds`` is the side of
     the cut-off where the condition the hint names is true (``above`` or ``below``), and
@@ -115,6 +116,9 @@ def _check_threshold(schema: EntitySchema, hint: Hint) -> None:
     if "count" in hint.args:
         _need(hint, "collection", "count")
         _where(schema, hint)
+        collection = schema.collection(hint.args["collection"])
+        for name in hint.args.get("group_by", []):  # a count per group (HAVING COUNT)
+            collection.field(name)
     else:
         _need(hint, "path", "value")
         schema.resolve(hint.args["path"])
@@ -134,9 +138,18 @@ def _check_column(schema: EntitySchema, hint: Hint) -> None:
 
 
 def _check_literal(schema: EntitySchema, hint: Hint) -> None:
-    """A constant a program compares a field with: ``path`` and ``value``."""
+    """A constant a program compares a field with: ``path`` and ``value``. Optionally ``step``,
+    the distance of a number's neighbors (the field's scale), and ``type`` (``date`` or
+    ``datetime``), how to step a text that spells one on a field the model does not type."""
     _need(hint, "path", "value")
     schema.resolve(hint.args["path"])
+    step = hint.args.get("step")
+    if step is not None and (
+        isinstance(step, bool) or not isinstance(step, int | float) or not step > 0
+    ):
+        raise ModelError(f"hint {hint.name!r}: step must be a positive number")
+    if hint.args.get("type", "date") not in {"date", "datetime"}:
+        raise ModelError(f"hint {hint.name!r}: type must be date or datetime")
 
 
 def _check_tolerance(schema: EntitySchema, hint: Hint) -> None:
@@ -178,13 +191,38 @@ for _kind, _check in (
     register_hint_kind(HintKind(_kind, _check))
 
 
+class DuplicateHintName(ModelError):
+    """Two hints of one declaration have the same name; one would silently replace the other."""
+
+
+def _describe(position: int, hint: Hint) -> str:
+    return f"entry {position} ({hint.kind}, {hint.provenance.value})"
+
+
 class Hints:
-    """The hints for one task: shared hints inherited from the scenario or suite, then its own."""
+    """The hints for one task: shared hints inherited from the scenario or suite, then its own.
+
+    Names are unique within one list: two hints with one name (an unnamed hint is named after its
+    kind) are refused, naming both entries. A task replaces a shared hint only through
+    ``merged``, which records the replacement in ``overrides``.
+    """
 
     def __init__(self, hints: Iterable[Hint] = ()) -> None:
         self._hints: dict[str, Hint] = {}
-        for hint in hints:
+        self.overrides: list[dict[str, str]] = []
+        """Each name ``merged`` replaced: ``name``, ``kind``, ``replaced`` and ``by``
+        (the provenances of the replaced and of the replacing hint)."""
+        positions: dict[str, int] = {}
+        for position, hint in enumerate(hints, start=1):
+            if hint.name in self._hints:
+                earlier = self._hints[hint.name]
+                raise DuplicateHintName(
+                    f"two hints are named {hint.name!r}: "
+                    f"{_describe(positions[hint.name], earlier)} and {_describe(position, hint)}; "
+                    "give each a distinct name (an unnamed hint is named after its kind)"
+                )
             self._hints[hint.name] = hint
+            positions[hint.name] = position
 
     def __iter__(self) -> Any:
         return iter(self._hints.values())
@@ -199,8 +237,24 @@ class Hints:
         return self._hints.get(name)
 
     def merged(self, task: Iterable[Hint]) -> Hints:
-        """Shared hints first; a task hint with the same name overrides."""
-        return Hints([*self._hints.values(), *task])
+        """Shared hints first; a task hint with the same name overrides, and the override is
+        recorded. The task's own list must have unique names."""
+        own = Hints(task)
+        out = Hints(self._hints.values())
+        out.overrides = [dict(o) for o in self.overrides]
+        for hint in own:
+            replaced = out._hints.get(hint.name)
+            if replaced is not None:
+                out.overrides.append(
+                    {
+                        "name": hint.name,
+                        "kind": hint.kind,
+                        "replaced": replaced.provenance.value,
+                        "by": hint.provenance.value,
+                    }
+                )
+            out._hints[hint.name] = hint
+        return out
 
     def validate(self, schema: EntitySchema) -> None:
         """Load-time check: every hint must resolve in the entity model."""

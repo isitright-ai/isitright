@@ -177,6 +177,32 @@ class HintUse(Closed):
     world_count: int = 0
 
 
+class FamilyCoverage(Closed):
+    """What one mutation family contributed to a search (0.9). A world counts for the family of
+    its last mutation."""
+
+    proposals: int = Field(default=0, ge=0)
+    """Worlds the family made."""
+    attempted: int = Field(default=0, ge=0)
+    """Of those, worlds the search visited."""
+    valid: int = Field(default=0, ge=0)
+    executed: int = Field(default=0, ge=0)
+    errors: int = Field(default=0, ge=0)
+    """Times the family raised instead of proposing worlds."""
+    first_error: str | None = None
+
+
+class HintOverride(Closed):
+    """A shared hint a task hint of the same name replaced (0.9)."""
+
+    name: str
+    kind: str
+    replaced: str
+    """Provenance of the replaced hint."""
+    by: str
+    """Provenance of the hint that replaced it."""
+
+
 class SearchRecord(Closed):
     seed: int
     attempts: int
@@ -185,6 +211,12 @@ class SearchRecord(Closed):
     rejected: dict[str, int] = Field(default_factory=dict)
     families_run: list[str] = Field(default_factory=list)
     families_skipped: dict[str, str] = Field(default_factory=dict)
+    """Families with no admitted world (0.9: the reason is ``not applicable``, ``no hint``, ``not
+    reached`` or ``error``; older reports have free text)."""
+    family_coverage: dict[str, FamilyCoverage] = Field(default_factory=dict)
+    parents_dropped: int = Field(default=0, ge=0)
+    """Worlds the search could have composed from at depth two but dropped (``max_parents``)."""
+    hint_overrides: list[HintOverride] = Field(default_factory=list)
     budget_by_group: dict[str, dict[str, int]] = Field(default_factory=dict)
     hints_used: list[str] = Field(default_factory=list)
     depth_reached: int = 0

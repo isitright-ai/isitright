@@ -520,6 +520,7 @@ HAS_POSTGRES = all(
 )
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_a_postgresql_server_returns_non_finite_values_as_results(tmp_path: Path) -> None:
     """PostgreSQL raises its own errors, so a NaN or infinity it returns is a result."""

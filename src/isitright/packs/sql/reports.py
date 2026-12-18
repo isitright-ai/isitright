@@ -317,6 +317,33 @@ def _technical(case: CaseReport) -> list[str]:
                 "",
             ]
         )
+    if search.family_coverage:
+        lines.extend(
+            [
+                "### Search coverage by family",
+                "",
+                "| Family | Worlds made | Visited | Admitted | Executed | Not run because |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for name, account in search.family_coverage.items():
+            reason = search.families_skipped.get(name, "")
+            if account.errors:
+                reason = f"{reason}; " if reason else ""
+                reason += f"{account.errors} error(s), first: {account.first_error}"
+            lines.append(
+                f"| `{name}` | {account.proposals} | {account.attempted} | {account.valid} | "
+                f"{account.executed} | {_cell(reason)} |"
+            )
+        lines.append("")
+        if search.parents_dropped:
+            lines.extend(
+                [
+                    f"{search.parents_dropped} worlds were not composed from at depth two "
+                    "(`max_parents`).",
+                    "",
+                ]
+            )
     if search.budget_by_group:
         lines.extend(["### Budget by hint group", ""])
         for name, group in search.budget_by_group.items():

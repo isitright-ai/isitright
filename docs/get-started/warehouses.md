@@ -200,12 +200,12 @@ isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql
 ```
 
 ```text
-No disagreement found in 97 admitted generated states within the budget; this is not evidence of equivalence
-Tested 97 generated database states using DuckDB 1.5.6 (emulating BigQuery).
+No disagreement found in 98 admitted generated states within the budget; this is not evidence of equivalence
+Tested 98 generated database states using DuckDB 1.5.6 (emulating BigQuery).
 No difference found in the states tested; this does not prove equivalence.
 ```
 
-Some of the 97 worlds hold two orders with the same `customer`. Their rows are compared as a group,
+Some of the 98 worlds hold two orders with the same `customer`. Their rows are compared as a group,
 so the order between them is not a difference. Before 0.9 the same command reported a counterexample
 on two orders with a null customer, because the candidate returned them in the other order. A
 difference across distinct customers (`ORDER BY customer` against `ORDER BY customer DESC`) is still

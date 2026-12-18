@@ -41,6 +41,7 @@ def test_sqlite_uses_related_states_for_join_counterexample(tmp_path: Path) -> N
     assert hashlib.sha256(database.read_bytes()).digest() == before
 
 
+@pytest.mark.bundled_postgres
 @pytest.mark.skipif(not HAS_POSTGRES, reason="optional PostgreSQL dependencies not installed")
 def test_native_join_suite_finds_minimizes_and_replays() -> None:
     suite = check_postgres_suite(

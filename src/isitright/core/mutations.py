@@ -12,7 +12,9 @@ state edits after a matching tool call.
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Protocol
 
@@ -275,8 +277,35 @@ class World:
         )
 
 
+_GENERATION_STOP: ContextVar[Callable[[], bool] | None] = ContextVar(
+    "generation_stop", default=None
+)
+
+
+def generation_stopped() -> bool:
+    """Whether the search that asked for proposals has no budget left to build them with. A family
+    whose building takes long checks it as it goes and abandons a world it cannot finish."""
+    stop = _GENERATION_STOP.get()
+    return stop is not None and stop()
+
+
+@contextmanager
+def stop_generation_when(stop: Callable[[], bool]) -> Iterator[None]:
+    """Make ``generation_stopped`` ask ``stop`` while proposals are taken."""
+    token = _GENERATION_STOP.set(stop)
+    try:
+        yield
+    finally:
+        _GENERATION_STOP.reset(token)
+
+
 class Mutator(Protocol):
-    """Proposes mutations of a world. ``consumes`` lists the hint kinds the family reads."""
+    """Proposes mutations of a world. ``consumes`` lists the hint kinds the family reads.
+
+    A family may also set ``needs``: the kinds it cannot propose without (one of them is enough).
+    The search reads it to say ``no hint`` when the family made nothing; without it, ``consumes``
+    stands in.
+    """
 
     family: str
     target: str

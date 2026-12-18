@@ -119,7 +119,8 @@ inconclusive or unsupported, not found.
 ## Not found is not correct
 
 `NOT_FOUND_WITHIN_BUDGET` means isitright tried what its budget allowed and saw no disagreement. The
-report says what that was: attempts, worlds run, worlds skipped, families run and skipped. For live
+report says what that was: attempts, worlds run, worlds skipped, families run and skipped (with
+why: no hint, not applicable, not reached or an error), and what each family made. For live
 agents it also lists worlds it never reached as `NOT_RUN`. Read those numbers before relying on a
 clean result.
 

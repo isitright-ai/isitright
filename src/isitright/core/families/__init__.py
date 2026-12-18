@@ -24,6 +24,10 @@ from isitright.core.families.state import (
 )
 from isitright.core.mutations import Mutator
 
+AGENT_ONLY_FAMILIES = frozenset({"prior_operation", "service_parameter", "response_edit", "timing"})
+"""Families that act on a live service: its operation history, its parameters, its responses and
+its clock. A pack without a service (SQL) leaves them out, so its reports do not list them."""
+
 
 def default_mutators(insert_variants: bool = False) -> list[Mutator]:
     """The built-in families, in the order the search visits them.
@@ -55,4 +59,4 @@ def default_mutators(insert_variants: bool = False) -> list[Mutator]:
     ]
 
 
-__all__ = ["default_mutators"]
+__all__ = ["AGENT_ONLY_FAMILIES", "default_mutators"]

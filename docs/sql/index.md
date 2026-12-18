@@ -16,7 +16,23 @@ one amount is `NULL`.
 | Seed and budgets | `--seed`, `--max-attempts` | No |
 
 You do **not** write [hints](../concepts/hints.md). The pack harvests the tables, columns and literals your queries use
-and tries each literal, its neighbors and its type edges.
+and tries each literal, its neighbors and its type edges. It also reads the columns a query orders by
+(`ORDER BY`, window orderings included), the row counts in `LIMIT` and `HAVING COUNT`,
+and date and timestamp literals, written as strings, `DATE '...'`, `TIMESTAMP '...'`, casts or
+`'...'::date` (new in 0.9). A number's neighbors are one unit of the column's declared scale
+(`NUMERIC(12,7)` steps by 0.0000001), or one digit finer than the literal, so a boundary at
+`0.000123` or at `1e17` is crossed; a declared `NUMERIC(p, s)` keeps every digit (a
+neighbor of `1000000000000` in `NUMERIC(20,7)` is `1000000000000.0000001`). A date at the
+end of the range (`9999-12-31`, `0001-01-01`) keeps the neighbor that exists. A `HAVING
+COUNT` threshold grows one group, keeping the `GROUP BY` columns of its own query level (its
+hint is named `threshold:<table>:having=<n>:by=<columns>`). A count that would add more than
+500 entities to one world, rows that exist only because of a copied row included (`LIMIT
+1000000`), is not built; `search.notes` names it with the exact total. The generation-limit
+check examines each required source cluster at most once per threshold, so even a count of a
+trillion can be refused without iterating over the requested rows. Two number literals stay two even when
+they are one float (`1000000000000.0000003` and `1000000000000.0000008`), up to `NUMERIC(38,
+s)`, and `1` and `1.0` are two literals, each bound to its own column. A `HAVING COUNT` inside
+the `HAVING` of an outer query is the inner query's threshold, with the inner `GROUP BY`.
 
 ## Commands
 
@@ -181,9 +197,23 @@ for what each rule was derived from.
 ## What the search tries
 
 Starting from your rows (or one generated row per table, for a schema-only run), the generic
-families apply to depth two: boundary values around harvested literals, NULL copies, duplicates, a
-parent without children, repeated children, nullable foreign keys, and edge values. Schema-only runs
-have no original-data comparison; the report marks it skipped, not matched.
+families apply to depth two: boundary values around harvested literals and dates, NULL copies,
+duplicates, ties on an ordering column, a table at a `LIMIT` or `HAVING COUNT` row count and one
+more, a parent without children, repeated children, nullable foreign keys, and edge values.
+Schema-only runs have no original-data comparison; the report marks it skipped, not matched.
+
+The report's `search.family_coverage` counts, for each family, the worlds it made, those the search
+visited, those admitted and those executed, and how often the family raised. A family with no
+admitted world is listed in `search.families_skipped` with one reason: `no hint` (the queries gave
+nothing it reads, such as `tie` without an `ORDER BY`), `not applicable` (there was nothing for it
+to act on, such as `dangling` without a foreign key, or every world it made was refused), `not
+reached` (the search stopped first: the budget, also while the family was building its worlds,
+or the first counterexample, possibly on the starting world before any family was asked) or
+`error`. The
+families that act on a live agent's service (`prior_operation`, `service_parameter`,
+`response_edit`, `timing`) do not run on SQL and are not listed. The Markdown report has the same
+table under "Search coverage by family". The search stops at the first counterexample: a second
+disagreement of the same pair is only found after fixing the first.
 
 ## Limits that matter when you start
 

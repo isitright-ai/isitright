@@ -303,6 +303,56 @@
       "title": "EvidenceGrade",
       "type": "string"
     },
+    "FamilyCoverage": {
+      "additionalProperties": false,
+      "description": "What one mutation family contributed to a search (0.9). A world counts for the family of\nits last mutation.",
+      "properties": {
+        "attempted": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Attempted",
+          "type": "integer"
+        },
+        "errors": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Errors",
+          "type": "integer"
+        },
+        "executed": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Executed",
+          "type": "integer"
+        },
+        "first_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "First Error"
+        },
+        "proposals": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Proposals",
+          "type": "integer"
+        },
+        "valid": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Valid",
+          "type": "integer"
+        }
+      },
+      "title": "FamilyCoverage",
+      "type": "object"
+    },
     "FidelityRecord": {
       "additionalProperties": false,
       "properties": {
@@ -524,6 +574,36 @@
         "headline"
       ],
       "title": "Finding",
+      "type": "object"
+    },
+    "HintOverride": {
+      "additionalProperties": false,
+      "description": "A shared hint a task hint of the same name replaced (0.9).",
+      "properties": {
+        "by": {
+          "title": "By",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "replaced": {
+          "title": "Replaced",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "replaced",
+        "by"
+      ],
+      "title": "HintOverride",
       "type": "object"
     },
     "HintUse": {
@@ -1095,6 +1175,20 @@
           "title": "Families Skipped",
           "type": "object"
         },
+        "family_coverage": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FamilyCoverage"
+          },
+          "title": "Family Coverage",
+          "type": "object"
+        },
+        "hint_overrides": {
+          "items": {
+            "$ref": "#/$defs/HintOverride"
+          },
+          "title": "Hint Overrides",
+          "type": "array"
+        },
         "hint_use": {
           "items": {
             "$ref": "#/$defs/HintUse"
@@ -1115,6 +1209,12 @@
           },
           "title": "Notes",
           "type": "array"
+        },
+        "parents_dropped": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Parents Dropped",
+          "type": "integer"
         },
         "rejected": {
           "additionalProperties": {
