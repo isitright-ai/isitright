@@ -419,6 +419,7 @@ def test_a_watchdog_that_cannot_start_ends_the_run_as_unsupported_and_the_worker
     """The watchdog fails while the worker is being created: nothing escapes, the runner is ended,
     the run says its limit was not enforced, and the next run gets a new worker."""
     psutil = pytest.importorskip("psutil")
+    from tests.psutil_faults import fail_first_open
 
     def end_tree(pid: int) -> None:  # the process-group kill, which Windows does not have
         try:
@@ -428,29 +429,70 @@ def test_a_watchdog_that_cannot_start_ends_the_run_as_unsupported_and_the_worker
         except psutil.Error:
             pass
 
-    original = psutil.Process._init
-    calls: list[int] = []
-
-    def broken_once(self: Any, pid: int, _ignore_nsp: bool = False) -> None:
-        calls.append(pid)
-        if len(calls) == 1:  # the watchdog's own attempt to open the runner
-            raise RuntimeError("psutil is broken")
-        original(self, pid, _ignore_nsp)
-
     monkeypatch.setattr(host_module, "memory_enforcement", lambda *a, **k: "rss_watchdog")
     monkeypatch.setattr(host_module, "_kill_group", end_tree)
     host = make_host(world, memory_mb=300, reuse=10)
-    monkeypatch.setattr(psutil.Process, "_init", broken_once)
+    # the watchdog's own attempt to open the runner, made in this thread
+    fault = fail_first_open(monkeypatch, lambda pid: RuntimeError("psutil is broken"))
     try:
         run = host.run("import time\ntime.sleep(5)\nresult = 1", world[1])
         assert run.status == "unsupported", (run.status, run.error)
         assert "could not be enforced" in run.error and "psutil is broken" in run.error
         first = host._local.worker
-        monkeypatch.setattr(psutil.Process, "_init", original)
+        monkeypatch.setattr(psutil.Process, "_init", fault.original)
         second = host._worker()
         assert second is not first and not first.alive
     finally:
         host.close()
+
+
+# Proposed fixture: pending owner review
+def test_the_failure_is_not_taken_by_the_watchdog_of_another_worker(
+    world: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another worker's watchdog thread polls the process tree, which opens psutil processes
+    too. It must not take the failure meant for the watchdog that this run starts: the run is
+    still unsupported, and the other worker is untouched."""
+    psutil = pytest.importorskip("psutil")
+    import time
+
+    from tests.psutil_faults import fail_first_open
+
+    def end_tree(pid: int) -> None:
+        try:
+            root = psutil.Process(pid)
+            for process in [*root.children(recursive=True), root]:
+                process.kill()
+        except psutil.Error:
+            pass
+
+    monkeypatch.setattr(host_module, "memory_enforcement", lambda *a, **k: "rss_watchdog")
+    monkeypatch.setattr(host_module, "_kill_group", end_tree)
+    other = make_host(world, memory_mb=300, reuse=10)
+    host = make_host(world, memory_mb=300, reuse=10)
+    try:
+        assert other.run("result = 1", world[1]).status == "ok"  # its watchdog stays alive
+        other_worker = other._local.worker
+        assert other_worker.watchdog is not None and other_worker.alive
+        fault = fail_first_open(monkeypatch, lambda pid: RuntimeError("psutil is broken"))
+        # the poll of THIS worker's watchdog: it opens a Process for its own runner's pid
+        deadline = time.monotonic() + 10
+        while other_worker.process.pid not in fault.other_calls and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert other_worker.process.pid in fault.other_calls, (
+            "the second worker's watchdog never polled after the helper was installed"
+        )
+        run = host.run("import time\ntime.sleep(5)\nresult = 1", world[1])
+        assert run.status == "unsupported", (run.status, run.error)
+        assert "could not be enforced" in run.error and "psutil is broken" in run.error
+        assert len(fault.calls) >= 1
+        monkeypatch.setattr(psutil.Process, "_init", fault.original)
+        # the second worker is untouched by the failure and still runs
+        assert other_worker.alive and other._local.worker is other_worker
+        assert other.run("result = 2", world[1]).status == "ok"
+    finally:
+        host.close()
+        other.close()
 
 
 def test_a_worker_with_no_watchdog_problem_is_reused(

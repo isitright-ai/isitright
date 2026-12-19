@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from isitright import CheckConfig, SuiteCase, check_suite
-from isitright.packs.sql.errors import SqlInputError as PostgresInputError
 from isitright.packs.sql.postgres_server import _postgres_server
 from tests.pgcompat import check_postgres, check_postgres_suite, replay_postgres
 
@@ -134,5 +133,10 @@ def test_multitable_minimization_preserves_domain_rules_and_foreign_keys() -> No
     ],
 )
 def test_multitable_query_validation_rejects_ambiguous_and_unsafe_sql(candidate: str) -> None:
-    with pytest.raises(PostgresInputError):
-        check_postgres(ddl=DDL, reference_sql=REFERENCE, candidate_sql=candidate, engine="duckdb")
+    # outside the supported subset on every engine: a report, never a run (N10, Q7)
+    report = check_postgres(
+        ddl=DDL, reference_sql=REFERENCE, candidate_sql=candidate, engine="duckdb"
+    )
+    assert report.divergence_status.value == "UNSUPPORTED"
+    assert report.errors[0]["code"] == "UNSUPPORTED_SQL"
+    assert not report.findings

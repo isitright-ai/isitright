@@ -14,13 +14,14 @@ from typing import Annotated, Any
 import typer
 
 from isitright.core.evidence import (
+    ALLOW_UNAUDITED_HELP,
     AuditReport,
     DivergenceStatus,
     EvidenceGrade,
     LiveFailOn,
+    ci_outcome,
     describe_graded_findings,
     domain_gate_warning,
-    policy_triggered,
 )
 from isitright.core.paths import UnsafePathError, contained_path
 from isitright.core.record import record_line
@@ -69,6 +70,9 @@ def check_command(
     depth: Annotated[int, typer.Option(min=1, max=3)] = 2,
     findings: Annotated[int, typer.Option(min=1, help="Findings to keep per program.")] = 1,
     timeout: Annotated[float, typer.Option(min=0.1, help="Seconds per program run.")] = 30.0,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     memory_mb: Annotated[int, typer.Option(min=64, help="Memory limit per run (MiB).")] = 2048,
     only: Annotated[list[str], typer.Option(help="Audit only these task ids.")] = [],  # noqa: B006
     serial: Annotated[
@@ -173,6 +177,11 @@ def check_command(
         f"{len(cases)} program(s) checked, {found} with a minimized disagreement. Report: {output}"
     )
     typer.echo(record_line(output))
+    code, notes = ci_outcome(cases, LiveFailOn.NONE, allow_unaudited=allow_unaudited)
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
 
 
 RESUME_DIR = ".resume"
@@ -360,6 +369,9 @@ def audit_command(
             "with no rate decision (and on a counterexample that is not a rate statement)."
         ),
     ] = LiveFailOn.NONE,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     allow_failing_baseline: Annotated[
         bool,
         typer.Option(
@@ -468,8 +480,11 @@ def audit_command(
     typer.echo(record_line(output))
     if warning := domain_gate_warning([case], fail_on):
         typer.echo(warning, err=True)
-    if policy_triggered(case, fail_on):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    code, notes = ci_outcome([case], fail_on, allow_unaudited=allow_unaudited)
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
 
 
 @data_app.command("replay")

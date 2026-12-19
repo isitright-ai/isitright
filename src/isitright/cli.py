@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
@@ -12,14 +13,17 @@ import typer
 
 from isitright import __version__
 from isitright.core.evidence import (
+    ALLOW_UNAUDITED_HELP,
+    FAIL_ON_EMULATED_HELP,
     AuditReport,
     CaseReport,
     DivergenceStatus,
     EvidenceGrade,
     FailOn,
+    ci_outcome,
     describe_graded_findings,
     domain_gate_warning,
-    policy_triggered,
+    nothing_audited,
 )
 from isitright.core.paths import UnsafePathError
 from isitright.core.record import (
@@ -346,6 +350,19 @@ def _source(engine: Engine, database: Path | None, schema: Path | None) -> dict[
 _INPUT_ERRORS = (InputError, SqlInputError, ConstraintInputError, SuiteInputError, OSError)
 
 
+def _finish_ci(
+    cases: Sequence[CaseReport], fail_on: FailOn, allow_unaudited: bool, fail_on_emulated: bool
+) -> None:
+    """Print what the policy held back and exit 3 (policy) or 4 (no case audited)."""
+    code, notes = ci_outcome(
+        cases, fail_on, allow_unaudited=allow_unaudited, include_emulated=fail_on_emulated
+    )
+    for note in notes:
+        typer.echo(note, err=True)
+    if code:
+        raise typer.Exit(code)
+
+
 @sql_app.command("check")
 def check_command(
     ctx: typer.Context,
@@ -425,6 +442,12 @@ def check_command(
     output_dir: Annotated[Path, typer.Option()] = Path("artifacts/check"),
     report_format: Annotated[ReportFormat, typer.Option("--format")] = ReportFormat.BOTH,
     fail_on: Annotated[FailOn, typer.Option()] = FailOn.NONE,
+    fail_on_emulated: Annotated[
+        bool, typer.Option("--fail-on-emulated", help=FAIL_ON_EMULATED_HELP)
+    ] = False,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     confirm: Annotated[
         Confirm | None,
         typer.Option(
@@ -550,10 +573,7 @@ def check_command(
     typer.echo(record_line(output_dir, "case_report.json"))
     if warning := domain_gate_warning([result], fail_on):
         typer.echo(warning, err=True)
-    if result.divergence_status is DivergenceStatus.INCONCLUSIVE and engine is not Engine.SQLITE:
-        raise typer.Exit(EXIT_INTERNAL_ERROR)
-    if policy_triggered(result, fail_on):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    _finish_ci([result], fail_on, allow_unaudited, fail_on_emulated)
 
 
 @sql_app.command("slice")
@@ -663,6 +683,12 @@ def suite_command(
     output_dir: Annotated[Path, typer.Option()] = Path("artifacts/suite"),
     report_format: Annotated[ReportFormat, typer.Option("--format")] = ReportFormat.BOTH,
     fail_on: Annotated[FailOn, typer.Option()] = FailOn.NONE,
+    fail_on_emulated: Annotated[
+        bool, typer.Option("--fail-on-emulated", help=FAIL_ON_EMULATED_HELP)
+    ] = False,
+    allow_unaudited: Annotated[
+        bool, typer.Option("--allow-unaudited", help=ALLOW_UNAUDITED_HELP)
+    ] = False,
     verbose: Annotated[
         bool, typer.Option("--verbose", "-v", help="Show every case and written artifact.")
     ] = False,
@@ -780,11 +806,11 @@ def suite_command(
         result, output_dir=output_dir, written=written, verbose=verbose, quiet=quiet
     )
     if engine is Engine.DUCKDB:
-        typer.echo("DuckDB is an approximation; findings have not been checked on PostgreSQL.")
+        # DuckDB without --dialect emulates PostgreSQL (the 0.6 meaning of --engine duckdb)
+        typer.echo(_emulation_line(result.cases, dialect_name or "postgres"))
     if warning := domain_gate_warning(result.cases, fail_on):
         typer.echo(warning, err=True)
-    if any(policy_triggered(case, fail_on) for case in result.cases):
-        raise typer.Exit(EXIT_POLICY_TRIGGERED)
+    _finish_ci(result.cases, fail_on, allow_unaudited, fail_on_emulated)
 
 
 @record_app.command("publish")
@@ -905,15 +931,69 @@ def export_command(
     typer.echo(f"Exported {len(cases)} eval case(s) to {output}")
 
 
+_ENGINE_LABELS = {"postgres": "PostgreSQL", "bigquery": "BigQuery", "presto": "Presto"}
+
+
+def _engine_label(dialect: str) -> str:
+    return _ENGINE_LABELS.get(dialect, dialect.capitalize())
+
+
+def _emulation_line(cases: Sequence[CaseReport], dialect: str) -> str:
+    """What DuckDB's emulation means for these findings, from the verification records, in three
+    states: confirmed on the native engine; checked there, where it disagrees in a different way;
+    and not confirmed. Not confirmed covers a ``NOT_VERIFIED`` record and a missing one alike: the
+    record does not say whether the native engine was reached (an unavailable host, verification
+    turned off, a timeout and a failed comparison are all ``NOT_VERIFIED``), so nothing here says
+    that it was not."""
+    label = _engine_label(dialect)
+    found = [
+        case
+        for case in cases
+        if case.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
+        and case.execution_fidelity.found_on == "EMULATED"
+    ]
+    prefix = f"DuckDB is an approximation of {label}; "
+    if not found:
+        if nothing_audited(cases):
+            return prefix + "no findings were available for native confirmation."
+        return prefix + "no difference was found to check there."
+    confirmed = different = unconfirmed = 0
+    for case in found:
+        record = case.findings[0].fidelity.verification if case.findings else None
+        if case.execution_fidelity.verified_on:
+            confirmed += 1
+        elif record is not None and record.status == "DIFFERENT_CATEGORY":
+            different += 1
+        else:
+            unconfirmed += 1  # a NOT_VERIFIED record or none: not confirmed, whatever the reason
+    if confirmed == len(found):
+        return prefix + f"all {confirmed} finding(s) were confirmed on {label}."
+    hint = "" if dialect == "postgres" else " (use --confirm)"
+    # (count, phrase after "N finding(s)", phrase after "N" once a count has been named)
+    parts = [
+        (confirmed, f"were confirmed on {label}", "were confirmed there"),
+        (
+            different,
+            f"were checked on {label}, which disagrees in a different way (not confirmed)",
+            "were checked there, which disagrees in a different way (not confirmed)",
+        ),
+        (unconfirmed, f"were not confirmed on {label}{hint}", f"were not confirmed there{hint}"),
+    ]
+    named = [part for part in parts if part[0]]
+    phrases = [
+        f"{count} finding(s) {first}" if index == 0 else f"{count} {later}"
+        for index, (count, first, later) in enumerate(named)
+    ]
+    return prefix + " and ".join(phrases) + "."
+
+
 def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
     """Explain a PostgreSQL or DuckDB check without requiring report-contract knowledge."""
     tested = result.search.executed
     version = (result.execution_fidelity.engine or "").partition(" ")[2]
     suffix = f" {version}" if version else ""
     dialect = str(result.extensions.get("sql", {}).get("target_dialect", "postgres"))
-    engine_label = {"postgres": "PostgreSQL", "bigquery": "BigQuery", "presto": "Presto"}.get(
-        dialect, dialect.capitalize()
-    )
+    engine_label = _engine_label(dialect)
     if result.execution_fidelity.found_on == "EMULATED":
         engine = f"DuckDB{suffix} (emulating {engine_label})"
     else:
@@ -943,8 +1023,9 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
         checker = "DuckDB" if result.execution_fidelity.found_on == "EMULATED" else "PostgreSQL"
         typer.echo(f"{checker} accepted the supported schema; {validity}.")
         verification = finding.fidelity.verification
-        if verification is not None and verification.status == "VERIFIED" and dialect != "postgres":
-            typer.echo(f"Confirmed on {verification.engine} with the state inlined.")
+        if verification is not None and verification.status == "VERIFIED":
+            inlined = " with the state inlined" if dialect != "postgres" else ""
+            typer.echo(f"Confirmed on {verification.engine}{inlined}.")
         elif verification is not None and verification.status == "DIFFERENT_CATEGORY":
             typer.echo(
                 f"{verification.engine} also disagrees on this world, but in another way; the "
@@ -957,7 +1038,7 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
             )
         elif result.execution_fidelity.found_on == "EMULATED":
             typer.echo(
-                "DuckDB is an approximation; this difference has not been checked on PostgreSQL."
+                "DuckDB is an approximation; this difference has not been confirmed on PostgreSQL."
             )
         typer.echo(f"Reproduction: {output_dir / 'counterexample.sql'}")
     elif status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET:

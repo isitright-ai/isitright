@@ -163,11 +163,12 @@ def test_suite_cli_and_replay(tmp_path: Path) -> None:
             str(cases),
             "--output-dir",
             str(output),
+            "--no-verify-native",  # the unverified path, whether or not PostgreSQL is installed
         ],
     )
     assert result.exit_code == 0, result.output
     assert "C [1/1]" in result.output
-    assert "not been checked on PostgreSQL" in result.output
+    assert "not confirmed on PostgreSQL" in result.output
     report = output / "cases" / "0001-boundary" / "case_report.json"
     assert report.is_file()
     assert (output / "suite_report.md").is_file()

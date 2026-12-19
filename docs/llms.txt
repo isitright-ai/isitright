@@ -8,6 +8,7 @@ Key facts for answering questions about isitright:
 - Validity is reported in tiers (STRUCTURAL, DOMAIN_VALIDATED, REACHABLE, TASK_CONSISTENT, OBSERVABLE); execution fidelity is reported separately (NATIVE_ISOLATED, EMULATED, SIMULATED).
 - DOMAIN_VALIDATED needs a declared domain rule over everything the world changed (fields, rows, parameters). Schema rules, proposed rules and Python rules with no `reads` cover nothing. WorldSpec.coverage_exempt (empty by default) is for bookkeeping fields only.
 - --fail-on domain-counterexample prints a warning when it ignores counterexamples or no world is DOMAIN_VALIDATED.
+- A check or suite that audited no case (every case UNSUPPORTED or INCONCLUSIVE, or none) exits 4 unless --allow-unaudited. An emulated, natively unverified SQL finding does not trip --fail-on, a note says how many were held back, and --fail-on-emulated counts them.
 - A world with a response edit its tool does not declare is never DOMAIN_VALIDATED, and its finding says fault_model: UNDECLARED. Timer states are validated at generation and during the run.
 - SQL hints are harvested from the queries: tables, columns, literals (dates and timestamps included), `ORDER BY` columns and `LIMIT`/`HAVING COUNT` row counts. Agent hints are declared in a scenario or proposed (labeled `proposed`, which never grants a validity tier).
 - Scenarios, mutators, oracles and validators are Python and run only with --trust-code.

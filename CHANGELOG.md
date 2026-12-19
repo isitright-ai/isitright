@@ -7,6 +7,35 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N10: exit codes and failure policies (breaking: a run that audited nothing exits 4)
+
+- **Exit code 4.** `sql check`, `sql suite`, `research check`, `data check` and `data audit` exit
+  with `4` when no case was audited: every case is `UNSUPPORTED` or `INCONCLUSIVE`, or there are
+  none. Before, a suite of unsupported cases exited `0`. It applies under every `--fail-on`, `none`
+  included. `--allow-unaudited` suppresses that exit and applies the failure policy (`0`, or `3`
+  when the policy triggered); it does not bring back the exits of earlier versions (`1` for an
+  `INCONCLUSIVE` check on PostgreSQL and DuckDB, `2` for an unsupported query on those engines).
+  A suite with at least one audited case keeps its policy result. `agents run` keeps `2` for no
+  valid world and `1` for `INCONCLUSIVE`.
+- **One rule for `INCONCLUSIVE` and invalid SQL on every engine.** `sql check` returns an
+  `UNSUPPORTED` report, with the function or reason named, for a query it cannot audit on every
+  engine. Before, SQLite returned the report and the other engines stopped with exit `2` and no
+  report. An `INCONCLUSIVE` check exited `1` on PostgreSQL and DuckDB and `0` on SQLite; it now
+  exits `4` on all. A missing file or an invalid option is still exit `2`.
+- **Emulated findings.** A policy that held back an emulated counterexample no native engine verified
+  now prints a note with their number. `--fail-on-emulated` (`sql check`, `sql suite`) counts them
+  for the policy you chose (it does not select a policy, so `--fail-on none` still never fails).
+  The default is unchanged: they are left out. The summary lines about DuckDB now follow what was
+  verified: a finding that PostgreSQL confirmed is no longer described as never checked, and a
+  suite says how many findings were confirmed, how many the native engine checked and found a
+  different kind of disagreement on, and how many were not confirmed. "Not confirmed" covers a
+  finding with no native result for any reason (no host, verification turned off, a timeout or
+  a failed comparison): the report records it as not verified without saying whether the native
+  engine was reached, so the summary no longer says it was never checked. A suite in which no
+  case was audited no longer says that no difference was found.
+- **Docs.** The [CI guide](docs/guides/ci.md) covers all four packs, the exit codes by pack and status,
+  and how each pack's policy names map to the same evidence. JUnit XML and renamed options are not part of 0.9.0.
+
 ### N9 and N12: SQL hints, search coverage and diagnostics (breaking: SQL searches find more, reasons and hint names change)
 
 - **SQL hints.** The SQL pack harvests `ordering` hints from the columns either query orders by

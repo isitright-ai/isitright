@@ -3,7 +3,6 @@ import importlib.util
 import pytest
 
 from isitright import SuiteCase
-from isitright.packs.sql.errors import SqlInputError as PostgresInputError
 from tests.pgcompat import check_postgres, check_postgres_suite, replay_postgres
 
 DDL = "CREATE TABLE item (id INTEGER PRIMARY KEY, amount INTEGER)"
@@ -101,10 +100,13 @@ def test_read_only_scoped_queries_find_boundary(reference: str, candidate: str) 
     ],
 )
 def test_scoped_query_validation_rejects_unsafe_queries(sql: str) -> None:
-    with pytest.raises(PostgresInputError):
-        check_postgres(
-            ddl=DDL, reference_sql=sql, candidate_sql="SELECT id FROM item", engine="duckdb"
-        )
+    # outside the supported subset on every engine: a report, never a run (N10, Q7)
+    report = check_postgres(
+        ddl=DDL, reference_sql=sql, candidate_sql="SELECT id FROM item", engine="duckdb"
+    )
+    assert report.divergence_status.value == "UNSUPPORTED"
+    assert report.errors[0]["code"] == "UNSUPPORTED_SQL"
+    assert not report.findings
 
 
 @pytest.mark.bundled_postgres

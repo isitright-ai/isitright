@@ -410,17 +410,17 @@ def test_non_volatile_lookalikes_in_other_dialects() -> None:
         assert volatile_functions(sqlglot.parse_one(sql, read=dialect), dialect) == []
 
 
-def test_a_volatile_query_on_another_dialect_is_an_input_error() -> None:
-    from isitright.packs.sql.audit import SqlAudit
+def test_a_volatile_query_on_another_dialect_is_unsupported() -> None:
+    from isitright.packs.sql.audit import SqlAudit, SqlCase
 
     ddl = "CREATE TABLE results (player_id BIGINT PRIMARY KEY, name TEXT, score BIGINT);"
     with SqlAudit(engine="duckdb", dialect="postgres", ddl=ddl, verify_native=False) as audit:
-        from isitright.packs.sql.audit import SqlCase
-
-        with pytest.raises(SqlInputError, match=r"(?i)random"):
-            audit.check(
-                SqlCase("SELECT random() FROM results", "SELECT random() FROM results"), FAST
-            )
+        result = audit.check(
+            SqlCase("SELECT random() FROM results", "SELECT random() FROM results"), FAST
+        )
+    assert result.divergence_status is DivergenceStatus.UNSUPPORTED
+    assert result.errors[0]["code"] == "UNSUPPORTED_SQL"
+    assert "random" in result.errors[0]["message"].lower()
 
 
 # --- the reference twice on the original state (Q2) -----------------------------------------------
