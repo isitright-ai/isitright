@@ -107,20 +107,24 @@ What the two automatic workflows need, once (neither is set up by the repository
 
 ## Documentation
 
-The site at https://docs.isitright.ai is built with [Zensical](https://zensical.org) from `docs/` and
-`zensical.toml`, and deployed to GitHub Pages by `.github/workflows/docs.yml` on pushes to `main`.
+[The documentation site](https://docs.isitright.ai) uses [Zensical](https://zensical.org). Pushing to `main` deploys `docs/` and `zensical.toml` to GitHub Pages through `.github/workflows/docs.yml`.
 
-```console
-python -m pip install zensical==0.0.74
-zensical serve          # http://localhost:8000, rebuilds on change
-zensical build --clean  # writes site/
-```
+Write each Markdown paragraph on one source line. Separate paragraphs with a blank line. Link to other Markdown files using relative paths.
 
-A new page needs an entry in the `nav` of `zensical.toml`. Keep examples runnable: every command and
-code block in the quick starts and guides was run against the release the docs describe. Pages do
-not state the package version (a test checks that the version string is written only in
-`__about__.py`); say "new in 0.9" where a feature's age matters. Do not backfill documentation for
-earlier releases.
+Describe current behavior. Put release history and feature announcements in [CHANGELOG.md](CHANGELOG.md). Keep the current package version out of documentation pages. Define it only in `src/isitright/__about__.py`.
+
+Before submitting a documentation change, check that readers can find the page and reproduce the result.
+
+1. Add new pages to the navigation in `zensical.toml` and update `docs/llms.txt` as needed.
+2. Run changed commands and examples against the release being documented. Compare the output and generated files with the page.
+3. With the development dependencies installed, check links and navigation, build a clean site and preview the affected pages locally.
+
+    ```console
+    python -m pip install zensical==0.0.74
+    uv run pytest --no-cov tests/test_docs.py
+    zensical build --clean
+    zensical serve
+    ```
 
 ## Layout
 
