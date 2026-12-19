@@ -18,10 +18,17 @@ never fails.
 
 `domain-counterexample` can only act on findings whose world is [`DOMAIN_VALIDATED`](../concepts/validity-and-fidelity.md#what-covers-a-change), which needs rules that cover what changed. When counterexamples were found and none is, or no assessed world is, the command prints a `WARNING` to standard error, keeps your policy and its exit code, and suggests `any-counterexample`. It applies to `sql check`, `sql suite` and the data and research commands.
 
-An **emulated** SQL finding that no native run verified never fails CI. A finding that PostgreSQL
-confirmed (`verified_on: NATIVE_ISOLATED`) may. A divergence that does not reproduce natively is an
-emulation artifact and does not count. `--no-verify-native` turns verification off, and then
-emulated findings never fail.
+An **emulated** SQL finding that no native run verified is left out of `--fail-on` by default, and a
+note says how many were held back. `--fail-on-emulated` counts it for the policy you chose: it adds
+findings to what a policy counts and does not switch a policy on, so `--fail-on none` still never
+fails. A finding that PostgreSQL confirmed (`verified_on: NATIVE_ISOLATED`) counts without the flag.
+A divergence that does not reproduce natively is an emulation artifact and does not count.
+
+How a finding becomes verified depends on the dialect. For PostgreSQL SQL run on DuckDB,
+`--verify-native` (the default) re-executes it on PostgreSQL; `--no-verify-native` turns that off,
+and those findings stay unverified, so they are left out by default and counted with
+`--fail-on-emulated`. For BigQuery, Trino and Presto SQL, verification is `--confirm`, a separate
+path: a finding it confirms counts without the flag, and one it does not stays unverified.
 
 ### Live-agent gates
 
@@ -63,9 +70,11 @@ A green job must not mean that nothing was tried. When **no case was audited**, 
 was audited when every case is `UNSUPPORTED` or `INCONCLUSIVE`, or there are no cases. A suite with one
 audited case and one unsupported case keeps its policy result: the report counts the unsupported one.
 
-The code `4` applies whatever `--fail-on` says, `none` included. Pass `--allow-unaudited` to get the
-policy's exit code instead (`0`, or `3` when it triggered), for example when a suite is expected to
-contain only cases that cannot be audited yet.
+The code `4` applies whatever `--fail-on` says, `none` included. Pass `--allow-unaudited` to suppress
+it and apply the failure policy instead (`0`, or `3` when it triggered), for example when a suite is
+expected to contain only cases that cannot be audited yet. It does not bring back the exits of
+earlier versions: an `INCONCLUSIVE` check on PostgreSQL or DuckDB no longer exits `1`, and an
+unsupported query on those engines no longer exits `2` with no report.
 
 `sql check` on any engine returns an `UNSUPPORTED` report for a query it cannot audit (a volatile
 function such as `random()`, or SQL outside the supported subset), so the same query gives the same
@@ -77,10 +86,12 @@ audit is `INCONCLUSIVE`. Neither can be mistaken for a clean run.
 
 ## Emulated findings
 
-An emulated SQL finding that no native engine verified does not trip `--fail-on`, because it may be an
-artifact of the emulation. When a policy other than `none` held such findings back, the command prints
-a note with their number. `--fail-on-emulated` (`sql check`, `sql suite`) counts them like native
-findings. Only SQL has emulated findings.
+An emulated SQL finding that no native engine verified is left out of `--fail-on` by default, because
+it may be an artifact of the emulation. When a policy other than `none` held such findings back, the
+command prints a note with their number. `--fail-on-emulated` (`sql check`, `sql suite`) counts them
+like native findings, for the policy you chose: with a policy that would count a native finding of
+that kind the exit code is `3`, and with `--fail-on none` it stays `0`. Only SQL has emulated
+findings.
 
 ## Exit codes
 
@@ -97,8 +108,10 @@ By pack and status of the case (`--fail-on none` unless stated; "hit" is evidenc
 | Status | `sql check` and `sql suite` | `research check`, `data audit` | `data check` | `agents run` |
 |---|---|---|---|---|
 | `NOT_FOUND_WITHIN_BUDGET` | `0` | `0` | `0` | `0` |
-| Counterexample, policy hit | `3` | `3` | no policy: `0` | `3` |
-| Counterexample, emulated and unverified | `0` and a note; `3` with `--fail-on-emulated` | not applicable | not applicable | not applicable |
+| Counterexample the chosen policy counts | `3` | `3` | no policy: `0` | `3` |
+| Decided rate increase (live packs) | not applicable | `3` under `rate-increase`, `any-counterexample`, `observed-failure` | not applicable | `3` under `any-finding`, `rate-increase`, `observed-failure` |
+| `OBSERVED_FAILURE` only (no rate decision) | not applicable | `0` under `rate-increase` and `any-counterexample`; `3` under `observed-failure` | not applicable | `0` under `any-finding` and `rate-increase`; `3` under `observed-failure` |
+| Counterexample, emulated and unverified | `0` and a note under a policy that would count it; `3` when `--fail-on-emulated` is also given; `0` under `--fail-on none` in both cases | not applicable | not applicable | not applicable |
 | `UNSUPPORTED` only | `4` | `4` | `4` | `2` |
 | `INCONCLUSIVE` only | `4` | `4` | `4` | `1` |
 | A suite with at least one audited case | the policy's `0` or `3` | not applicable | `0` | not applicable |

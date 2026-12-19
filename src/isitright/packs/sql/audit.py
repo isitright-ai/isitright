@@ -574,6 +574,10 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
     ) -> CaseReport:
         started = time.monotonic()
         config = config or CheckConfig()
+        # what the last case executed and rewrote is not this case's: reset before anything can
+        # return early
+        self._executed = ("", "")
+        self._translation_notes_data = {}
         _check_budgets(config)
         filled = fill_templates(
             case.reference_sql, case.candidate_sql, {**self._params, **case.params}
@@ -592,7 +596,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 self._statement(case.candidate_sql),
             )
         except (SqlValidationError, SqlInputError) as error:
-            return self._unsupported(case, str(error), started)
+            return self._unsupported(case, str(error), started, config)
         reference_statement, candidate_statement = statements
         if self.dialect.warehouse:
             t_ref = self._warehouse_translations[case.reference_sql]
@@ -1867,18 +1871,21 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             search_result=search_result,
         )
 
-    def _unsupported(self, case: SqlCase, message: str, started: float) -> CaseReport:
+    def _unsupported(
+        self, case: SqlCase, message: str, started: float, config: CheckConfig
+    ) -> CaseReport:
         return self._report(
             case,
             ComparisonPolicy(),
             started,
-            CheckConfig(),
+            config,
             status=DivergenceStatus.UNSUPPORTED,
             validity=ValidityRecord(status="NOT_ASSESSED"),
             headline=f"Unsupported SQL: {safe_detail(message)}",
             original={"outputs_match": None, "note": "Queries were not executed."},
             errors=[{"code": "UNSUPPORTED_SQL", "message": message, "phase": "input"}],
             search_result=None,
+            executed=False,
         )
 
     def _report(
@@ -1896,6 +1903,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         search_result: SearchResult | None,
         findings: list[Finding] | None = None,
         checked: list[str] | None = None,
+        executed: bool = True,
     ) -> CaseReport:
         p = self.prepared
         if findings and case.gold_trusted is False:
@@ -1978,10 +1986,14 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     "ordering_policy": config.ordering_policy.value,
                     "seeded": p.seeded,
                     "schema_ddl": self._ddl_statements(),
-                    "translation_status": "APPLIED" if self.engine == "duckdb" else "NOT_REQUIRED",
-                    **self._translation_notes(case),
-                    "executed_reference_sql": self._executed[0],
-                    "executed_candidate_sql": self._executed[1],
+                    "translation_status": (
+                        ("APPLIED" if self.engine == "duckdb" else "NOT_REQUIRED")
+                        if executed
+                        else "NOT_RUN"
+                    ),
+                    **(self._translation_notes(case) if executed else {}),
+                    "executed_reference_sql": self._executed[0] if executed else "",
+                    "executed_candidate_sql": self._executed[1] if executed else "",
                 }
             },
         )
@@ -2017,7 +2029,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             try:
                 report = self.check(sql_case, config, callback)
             except SqlInputError as error:
-                report = self._unsupported(sql_case, str(error), time.monotonic())
+                report = self._unsupported(sql_case, str(error), time.monotonic(), config)
             except InputError:
                 raise
             except Exception as error:

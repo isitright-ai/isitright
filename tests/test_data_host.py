@@ -472,15 +472,24 @@ def test_the_failure_is_not_taken_by_the_watchdog_of_another_worker(
     host = make_host(world, memory_mb=300, reuse=10)
     try:
         assert other.run("result = 1", world[1]).status == "ok"  # its watchdog stays alive
+        other_worker = other._local.worker
+        assert other_worker.watchdog is not None and other_worker.alive
         fault = fail_first_open(monkeypatch, lambda pid: RuntimeError("psutil is broken"))
+        # the poll of THIS worker's watchdog: it opens a Process for its own runner's pid
         deadline = time.monotonic() + 10
-        while not fault.other_calls and time.monotonic() < deadline:
+        while other_worker.process.pid not in fault.other_calls and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert fault.other_calls, "the other worker's watchdog never polled"
+        assert other_worker.process.pid in fault.other_calls, (
+            "the second worker's watchdog never polled after the helper was installed"
+        )
         run = host.run("import time\ntime.sleep(5)\nresult = 1", world[1])
         assert run.status == "unsupported", (run.status, run.error)
         assert "could not be enforced" in run.error and "psutil is broken" in run.error
         assert len(fault.calls) >= 1
+        monkeypatch.setattr(psutil.Process, "_init", fault.original)
+        # the second worker is untouched by the failure and still runs
+        assert other_worker.alive and other._local.worker is other_worker
+        assert other.run("result = 2", world[1]).status == "ok"
     finally:
         host.close()
         other.close()

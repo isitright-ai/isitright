@@ -27,6 +27,9 @@ class FirstOpenFault:
     """The pids opened by the starting thread, the failing call included."""
     other_calls: list[int] = field(default_factory=list)
     """The pids opened by every other thread, which are passed through untouched."""
+    other_threads: dict[int, list[int]] = field(default_factory=dict)
+    """The same, by the identity of the thread that opened them (``threading.get_ident()``), for a
+    test that must tell the thread it started from the threads of anything else still alive."""
 
 
 def fail_first_open(
@@ -42,8 +45,10 @@ def fail_first_open(
     fault = FirstOpenFault(original)
 
     def patched(self: Any, pid: int, _ignore_nsp: bool = False) -> None:
-        if threading.get_ident() != starter:
+        thread = threading.get_ident()
+        if thread != starter:
             fault.other_calls.append(pid)
+            fault.other_threads.setdefault(thread, []).append(pid)
             original(self, pid, _ignore_nsp)
             return
         fault.calls.append(pid)

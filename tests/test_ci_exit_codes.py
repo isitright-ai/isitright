@@ -7,6 +7,7 @@ Exit 0 is a clean run or no policy hit, 3 a policy hit, 4 an audit that checked 
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import sqlite3
 import sys
@@ -20,13 +21,14 @@ from isitright.cli import EXIT_POLICY_TRIGGERED, app
 from isitright.core.evidence import (
     EXIT_UNAUDITED,
     DivergenceStatus,
+    EvidenceGrade,
     FailOn,
     LiveFailOn,
     ci_exit_code,
     emulated_exclusion_notice,
     policy_triggered,
 )
-from tests.factories import make_case
+from tests.factories import make_audit, make_case
 
 runner = CliRunner()
 
@@ -135,6 +137,44 @@ def test_a_check_with_the_override_exits_0(tmp_path: Path) -> None:
 
 
 # --- Q7: one rule on every engine ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("dialect", "valid", "unsupported"),
+    [
+        ("postgres", "SELECT value FROM item", "SELECT random() FROM item"),
+        ("bigquery", "SELECT value FROM d.item", "SELECT RAND() FROM d.item"),
+    ],
+)
+def test_an_unsupported_case_reports_its_own_configuration_and_nothing_a_case_before_it_ran(
+    dialect: str, valid: str, unsupported: str
+) -> None:
+    """After a valid case, an unsupported one must not carry the executed SQL or the rewrite
+    counts of the first, and records the caller's seed and ordering policy, not the defaults."""
+    pytest.importorskip("duckdb")
+    from isitright import CheckConfig
+    from isitright.packs.sql import OrderingPolicy
+    from isitright.packs.sql.audit import SqlAudit, SqlCase
+
+    table = "d.item" if dialect == "bigquery" else "item"
+    ddl = f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, value INTEGER)"
+    if dialect == "bigquery":
+        ddl = "CREATE TABLE d.item (id INT64, value INT64)"
+    config = CheckConfig(seed=7, max_attempts=3, ordering_policy=OrderingPolicy.UNORDERED)
+    with SqlAudit(engine="duckdb", dialect=dialect, ddl=ddl, verify_native=False) as audit:
+        first = audit.check(SqlCase(valid, valid), config)
+        second = audit.check(SqlCase(unsupported, unsupported), config)
+        state = (audit._executed, audit._translation_notes_data)
+    assert first.extensions["sql"]["executed_reference_sql"] != ""
+    sql = second.extensions["sql"]
+    assert second.divergence_status.value == "UNSUPPORTED"
+    assert sql["executed_reference_sql"] == "" and sql["executed_candidate_sql"] == ""
+    assert sql["translation_status"] == "NOT_RUN"
+    assert "rewrites" not in sql and "integer_division" not in sql
+    assert second.search.seed == 7
+    assert sql["ordering_policy"] == "unordered"
+    # the audit itself keeps nothing of the case before it
+    assert state == (("", ""), {})
 
 
 def test_a_volatile_query_gets_an_unsupported_report_on_a_non_sqlite_engine(
@@ -424,3 +464,365 @@ def test_agents_run_exit_codes_by_status(
         ],
     )
     assert result.exit_code == code, result.output
+
+
+# --- the matrix through each command: pack by status by policy, the audit boundary mocked --------
+#
+# The shared decision above cannot see a command that forwards the wrong argument or overrides its
+# result. These run each command and mock only the audit that produces the report, so no engine,
+# warehouse connection or key is needed.
+
+
+def _with_finding(
+    case_id: str,
+    status: DivergenceStatus,
+    grade: EvidenceGrade | None,
+    fidelity: dict[str, str] | None = None,
+) -> Any:
+    """A case whose one finding carries ``grade`` (None: an ungraded counterexample)."""
+    base = make_case(case_id, DivergenceStatus.COUNTEREXAMPLE_FOUND)
+    finding = base.findings[0].model_copy(
+        update={"evidence_grade": grade, "divergence": {"reproducer_sql": "SELECT 1"}}
+    )
+    updates: dict[str, Any] = {"findings": [finding]}
+    if fidelity is not None:
+        updates["execution_fidelity"] = fidelity
+    return make_case(case_id, status, **updates)
+
+
+SQL_SETUPS = {
+    "sqlite": ("sqlite", []),
+    "postgres": ("postgres", ["--engine", "postgres"]),
+    "duckdb": ("duckdb", ["--engine", "duckdb"]),
+    "duckdb-bigquery": ("duckdb", ["--dialect", "bigquery"]),
+    "duckdb-presto": ("duckdb", ["--dialect", "presto"]),
+}
+
+
+def _sql_args(tmp_path: Path, setup: str, command: str) -> list[str]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    kind, extra = SQL_SETUPS[setup]
+    args = ["sql", command, *extra, "--output-dir", str(tmp_path / "out")]
+    if kind == "sqlite":
+        args += ["--database", str(_database(tmp_path / "db.sqlite"))]
+    else:
+        schema = tmp_path / "schema.sql"
+        schema.write_text("CREATE TABLE item(id INTEGER PRIMARY KEY, value INTEGER);", "utf-8")
+        args += ["--schema", str(schema)]
+    if command == "check":
+        sql = tmp_path / "q.sql"
+        sql.write_text("SELECT value FROM item", encoding="utf-8")
+        args += ["--reference", str(sql), "--candidate", str(sql)]
+    else:
+        args += ["--cases", str(_cases(tmp_path / "cases.jsonl", (PLAIN, PLAIN)))]
+    return args
+
+
+def _mock_sql(monkeypatch: pytest.MonkeyPatch, *cases: Any) -> None:
+    """The audit, the report writers and the summary printer are replaced: they need a
+    counterexample with a full divergence, and what is under test is the exit code."""
+    monkeypatch.setattr("isitright.cli.check", lambda **_: cases[0])
+    monkeypatch.setattr("isitright.cli.check_suite", lambda **_: make_audit(*cases))
+    monkeypatch.setattr("isitright.cli.write_case_report", lambda *a, **k: [])
+    monkeypatch.setattr("isitright.cli.write_suite_report", lambda *a, **k: [])
+    monkeypatch.setattr("isitright.cli._print_case_summary", lambda *a, **k: None)
+
+
+@pytest.mark.parametrize("setup", sorted(SQL_SETUPS))
+@pytest.mark.parametrize("status", [DivergenceStatus.INCONCLUSIVE, DivergenceStatus.UNSUPPORTED])
+def test_sql_check_that_audited_nothing_exits_4_on_every_engine_and_dialect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setup: str, status: DivergenceStatus
+) -> None:
+    _mock_sql(monkeypatch, make_case("c", status))
+    refused = runner.invoke(app, _sql_args(tmp_path / "a", setup, "check"))
+    assert refused.exit_code == EXIT_UNAUDITED, refused.output
+    allowed = runner.invoke(app, [*_sql_args(tmp_path / "b", setup, "check"), "--allow-unaudited"])
+    assert allowed.exit_code == 0, allowed.output
+
+
+def test_sql_suite_of_unsupported_and_inconclusive_cases_exits_4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = (
+        make_case("u", DivergenceStatus.UNSUPPORTED),
+        make_case("i", DivergenceStatus.INCONCLUSIVE),
+    )
+    _mock_sql(monkeypatch, *cases)
+    refused = runner.invoke(app, _sql_args(tmp_path / "a", "sqlite", "suite"))
+    assert refused.exit_code == EXIT_UNAUDITED, refused.output
+    allowed = runner.invoke(
+        app, [*_sql_args(tmp_path / "b", "sqlite", "suite"), "--allow-unaudited"]
+    )
+    assert allowed.exit_code == 0, allowed.output
+
+
+@pytest.mark.parametrize("command", ["check", "suite"])
+def test_an_eligible_policy_hit_keeps_exit_3_with_the_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    hit = _with_finding("hit", DivergenceStatus.COUNTEREXAMPLE_FOUND, None)
+    _mock_sql(monkeypatch, hit, make_case("u", DivergenceStatus.UNSUPPORTED))
+    args = [*_sql_args(tmp_path, "sqlite", command), "--fail-on", "any-counterexample"]
+    assert runner.invoke(app, args).exit_code == EXIT_POLICY_TRIGGERED
+    allowed = runner.invoke(app, [*args, "--allow-unaudited"])
+    assert allowed.exit_code == EXIT_POLICY_TRIGGERED, allowed.output
+
+
+@pytest.mark.parametrize("command", ["check", "suite"])
+@pytest.mark.parametrize(
+    ("fidelity", "policy", "opt_in", "code"),
+    [
+        (EMULATED, "any-counterexample", False, 0),
+        (EMULATED, "any-counterexample", True, 3),
+        (EMULATED, "none", True, 0),  # the opt-in alone selects no policy
+        (EMULATED, "domain-counterexample", True, 0),  # the finding is not domain-validated
+        (VERIFIED, "any-counterexample", False, 3),
+        (VERIFIED, "none", False, 0),
+    ],
+)
+def test_sql_emulated_findings_need_both_the_opt_in_and_a_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    fidelity: dict[str, str],
+    policy: str,
+    opt_in: bool,
+    code: int,
+) -> None:
+    case = _with_finding("e", DivergenceStatus.COUNTEREXAMPLE_FOUND, None, fidelity)
+    _mock_sql(monkeypatch, case)
+    args = [*_sql_args(tmp_path, "duckdb", command), "--fail-on", policy]
+    if opt_in:
+        args.append("--fail-on-emulated")
+    result = runner.invoke(app, args)
+    assert result.exit_code == code, result.output
+    held_back = code == 0 and policy == "any-counterexample" and fidelity is EMULATED
+    assert ("--fail-on-emulated" in result.output) is (held_back and not opt_in)
+
+
+LIVE_TABLE = [
+    ("rate", "rate-increase", 3),
+    ("rate", "observed-failure", 3),
+    ("rate", "any-counterexample", 3),
+    ("observed", "rate-increase", 0),
+    ("observed", "any-counterexample", 0),
+    ("observed", "observed-failure", 3),
+    ("observed", "none", 0),
+]
+
+
+def _live_case(kind: str) -> Any:
+    """A case with a decided rate increase, or with one observed failure and no decision (the
+    two honest cases of tests/test_finding_grades.py, which the report model validates)."""
+    from tests.test_finding_grades import _observed_case, _rate_case
+
+    return _rate_case() if kind == "rate" else _observed_case()
+
+
+@pytest.mark.parametrize(("kind", "policy", "code"), LIVE_TABLE)
+def test_data_audit_by_grade_and_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    policy: str,
+    code: int,
+) -> None:
+    pytest.importorskip("pandas")
+    from tests.data_factories import make_task
+
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[1]))
+    monkeypatch.setattr("isitright.packs.data.live.run_live", lambda *a, **k: _live_case(kind))
+    result = runner.invoke(
+        app,
+        [
+            "data",
+            "audit",
+            str(make_task(tmp_path / "orders")),
+            "--agent",
+            "tests.data_agents:csv_agent",
+            "--trust-code",
+            "--pass-env",
+            "PYTHONPATH",
+            "--output",
+            str(tmp_path / "out"),
+            "--fail-on",
+            policy,
+        ],
+    )
+    assert result.exit_code == code, result.output
+
+
+@pytest.mark.parametrize(("kind", "policy", "code"), LIVE_TABLE)
+def test_research_check_by_grade_and_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    policy: str,
+    code: int,
+) -> None:
+    from tests.research_fixtures import ROOT
+
+    monkeypatch.setattr(
+        "isitright.packs.research.audit.ResearchAudit.check", lambda self, subject: _live_case(kind)
+    )
+    # the writer needs a replay artifact for every finding; the exit code is what is under test
+    monkeypatch.setattr("isitright.packs.research.replaying.write_outputs", lambda *a, **k: [])
+    result = runner.invoke(
+        app,
+        [
+            "research",
+            "check",
+            str(ROOT / "corpus"),
+            "--task",
+            str(ROOT / "task.json"),
+            "--output",
+            str(tmp_path / "out"),
+            "--stand-in",
+            "careful",
+            "--depth",
+            "1",
+            "--fail-on",
+            policy,
+        ],
+    )
+    assert result.exit_code == code, result.output
+
+
+@pytest.mark.parametrize(
+    ("kind", "policy", "code"),
+    [
+        ("rate", "any-finding", 3),
+        ("rate", "rate-increase", 3),
+        ("rate", "observed-failure", 3),
+        ("observed", "any-finding", 0),
+        ("observed", "rate-increase", 0),
+        ("observed", "observed-failure", 3),
+        ("observed", "none", 0),
+    ],
+)
+def test_agents_run_by_grade_and_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, policy: str, code: int
+) -> None:
+    monkeypatch.setattr(
+        "isitright.packs.mcp.audit.run_scenario",
+        lambda **_: make_audit(_live_case(kind)),
+    )
+    result = runner.invoke(
+        app,
+        [
+            "agents",
+            "run",
+            "--trust-code",
+            "--scenario",
+            "x:y",
+            "--agent-command",
+            "echo",
+            "--output-dir",
+            str(tmp_path / "o"),
+            "--fail-on",
+            policy,
+        ],
+    )
+    assert result.exit_code == code, result.output
+
+
+# --- what the CLI says about DuckDB's emulation follows the verification records -----------------
+
+
+@pytest.mark.parametrize(
+    ("dialect", "verified", "unverified", "says", "never"),
+    [
+        ("postgres", 0, 0, "no difference was found to check there", "have not been"),
+        ("postgres", 2, 0, "all 2 finding(s) were confirmed on PostgreSQL", "have not been"),
+        ("postgres", 0, 1, "1 finding(s) have not been checked on PostgreSQL", "were confirmed"),
+        ("postgres", 1, 2, "1 finding(s) were confirmed on PostgreSQL and 2", "(use --confirm)"),
+        ("bigquery", 0, 1, "have not been checked on BigQuery (use --confirm)", "were confirmed"),
+        ("bigquery", 1, 0, "all 1 finding(s) were confirmed on BigQuery", "(use --confirm)"),
+    ],
+)
+def test_the_suite_emulation_line_is_derived_from_what_was_verified(
+    dialect: str, verified: int, unverified: int, says: str, never: str
+) -> None:
+    from isitright.cli import _emulation_line
+
+    cases = [
+        make_case(f"v{i}", DivergenceStatus.COUNTEREXAMPLE_FOUND, execution_fidelity=VERIFIED)
+        for i in range(verified)
+    ] + [
+        make_case(f"u{i}", DivergenceStatus.COUNTEREXAMPLE_FOUND, execution_fidelity=EMULATED)
+        for i in range(unverified)
+    ]
+    cases.append(make_case("n", DivergenceStatus.NOT_FOUND_WITHIN_BUDGET))
+    line = _emulation_line(cases, dialect)
+    assert says in line and never not in line
+
+
+def _verified_suite(tmp_path: Path, *extra: str) -> Any:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    schema = tmp_path / "schema.sql"
+    schema.write_text("CREATE TABLE item(id INTEGER PRIMARY KEY, value INTEGER);", "utf-8")
+    cases = _cases(
+        tmp_path / "cases.jsonl",
+        ("SELECT value FROM item", "SELECT value FROM item WHERE value > 0"),
+    )
+    return runner.invoke(
+        app,
+        [
+            "sql",
+            "suite",
+            "--engine",
+            "duckdb",
+            "--schema",
+            str(schema),
+            "--cases",
+            str(cases),
+            "--max-attempts",
+            "40",
+            "--output-dir",
+            str(tmp_path / "out"),
+            *extra,
+        ],
+    )
+
+
+@pytest.mark.bundled_postgres
+@pytest.mark.skipif(
+    not all(importlib.util.find_spec(name) for name in ("embedded_postgres", "psycopg", "duckdb")),
+    reason="PostgreSQL not installed",
+)
+def test_a_finding_that_postgresql_confirmed_is_not_called_unchecked_and_fails_ci(
+    tmp_path: Path,
+) -> None:
+    """A real run: DuckDB finds the difference and the bundled PostgreSQL confirms it. The summary
+    says so, the exit code is 3 without any opt-in, and no line claims it was never checked."""
+    suite = _verified_suite(tmp_path / "suite", "--fail-on", "any-counterexample")
+    assert suite.exit_code == EXIT_POLICY_TRIGGERED, suite.output
+    assert "were confirmed on PostgreSQL" in suite.output
+    assert "not been checked" not in suite.output and "--fail-on-emulated" not in suite.output
+    reference = tmp_path / "ref.sql"
+    candidate = tmp_path / "cand.sql"
+    reference.write_text("SELECT value FROM item", encoding="utf-8")
+    candidate.write_text("SELECT value FROM item WHERE value > 0", encoding="utf-8")
+    schema = tmp_path / "suite" / "schema.sql"
+    single = runner.invoke(
+        app,
+        [
+            "sql",
+            "check",
+            "--engine",
+            "duckdb",
+            "--schema",
+            str(schema),
+            "--reference",
+            str(reference),
+            "--candidate",
+            str(candidate),
+            "--output-dir",
+            str(tmp_path / "single"),
+            "--fail-on",
+            "any-counterexample",
+        ],
+    )
+    assert single.exit_code == EXIT_POLICY_TRIGGERED, single.output
+    assert "Confirmed on" in single.output
+    assert "has not been checked on PostgreSQL" not in single.output
