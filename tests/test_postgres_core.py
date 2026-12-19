@@ -219,6 +219,7 @@ def test_cli_requires_fresh_output_directory(tmp_path: Path) -> None:
         str(candidate),
         "--output-dir",
         str(output),
+        "--no-verify-native",  # the unverified path; where PostgreSQL is installed it is not taken
     ]
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0, result.output

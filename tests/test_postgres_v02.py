@@ -163,6 +163,7 @@ def test_suite_cli_and_replay(tmp_path: Path) -> None:
             str(cases),
             "--output-dir",
             str(output),
+            "--no-verify-native",  # the unverified path, whether or not PostgreSQL is installed
         ],
     )
     assert result.exit_code == 0, result.output
