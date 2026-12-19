@@ -14,6 +14,9 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - Reports record the seed, execution settings and runtime versions used for an audit. `agents run`
   accepts `--seed`; MCP reports use that seed for fixed as well as generated worlds.
 - Deterministic world minimization counts each reduction attempt once.
+- `sql suite` reports name each replay artifact relative to `suite_report.json` (`cases/<case>/replay.json`) with its digest. The case reports are unchanged.
+- Replay artifacts are written without newline translation, so `artifact_sha256` is the digest of the file bytes on Windows too.
+- Live-data reports record the agent timeout, the names of passed variables and the effective row limit.
 
 ### N10: exit codes and failure policies (breaking: a run that audited nothing exits 4)
 

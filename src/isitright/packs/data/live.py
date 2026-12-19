@@ -842,6 +842,13 @@ def _report(
                             "cache_dir": (
                                 str(audit.config.cache_dir) if audit.config.cache_dir else None
                             ),
+                            "max_rows": audit.config.max_rows or audit.task.max_rows,
+                        },
+                        # Names only: no values, and none of the factory's keyword arguments.
+                        "agent": {
+                            "name": agent.name,
+                            "timeout_seconds": getattr(agent, "timeout_seconds", None),
+                            "pass_env": sorted(getattr(agent, "pass_env", ())),
                         },
                         "budget_limits": budget.to_json()["limits"],
                     },

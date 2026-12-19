@@ -12,7 +12,7 @@ from isitright.core.entities import CollectionSpec, EntitySchema, FieldSpec
 from isitright.core.minimize import minimize_world
 from isitright.core.mutations import World
 from isitright.core.spec import WorldSpec
-from isitright.core.stochastic import Budget
+from isitright.core.stochastic import Budget, derive_seed
 from isitright.core.world import State
 from isitright.packs.mcp import audit as mcp_audit
 from isitright.packs.mcp.audit import ReportContext, build_report
@@ -94,11 +94,44 @@ def test_mcp_nonzero_seed_survives_a_real_run(tmp_path_factory: pytest.TempPathF
     assert saved["metadata"]["provenance"]["config"]["worlds"] == "fixed"
     assert saved["metadata"]["provenance"]["config"]["trials"] == 1
     assert saved["cases"][0]["search"]["seed"] == 37
-    for run in saved["cases"][0]["extensions"]["mcp"]["runs"]:
+    runs = saved["cases"][0]["extensions"]["mcp"]["runs"]
+    assert runs[0]["seed"] == derive_seed(37, 0)
+    assert [run["seed"] for run in runs] == [derive_seed(37, call) for call in range(len(runs))]
+    assert len({run["seed"] for run in runs}) == len(runs)
+    for run in runs:
         directory = output / run["run_dir"]
         assert directory.is_dir()
         assert (directory / "world.json").is_file()
         assert (directory / "task.txt").is_file()
+
+
+def test_mcp_generated_worlds_record_the_requested_seed(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    from tests.test_mcp_e2e import SCENARIO_REF
+
+    command = subprocess.list2cmdline([sys.executable, "-c", "raise SystemExit(1)"])
+    output = tmp_path / "out"
+    mcp_audit.run_scenario(
+        scenario_ref=SCENARIO_REF,
+        agent_command=command,
+        output_dir=output,
+        worlds="generated",
+        k=1,
+        max_trials=1,
+        trust_code=True,
+        seed=37,
+    )
+    saved = json.loads((output / "report.json").read_text(encoding="utf-8"))
+    assert saved["metadata"]["seed"] == 37
+    assert saved["metadata"]["provenance"]["seed"] == 37
+    assert saved["metadata"]["provenance"]["config"]["worlds"] == "generated"
+    assert saved["cases"][0]["search"]["seed"] == 37
+    runs = saved["cases"][0]["extensions"]["mcp"]["runs"]
+    assert runs and [run["seed"] for run in runs] == [
+        derive_seed(37, call) for call in range(len(runs))
+    ]
 
 
 def test_mcp_errored_run_names_files_it_wrote(tmp_path: Path) -> None:
@@ -200,13 +233,19 @@ def test_live_data_markdown_shows_recorded_answers(
     root = Path(__file__).parents[1]
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(root / "src"), str(root))))
     out = tmp_path / "out"
+    task_dir = make_task(tmp_path / "orders")
+    task_file = task_dir / "task.yaml"
+    task_file.write_text(
+        task_file.read_text(encoding="utf-8") + "max_rows: 500\n", encoding="utf-8"
+    )
     result = CliRunner().invoke(
         app,
         [
-            "data", "audit", str(make_task(tmp_path / "orders")),
+            "data", "audit", str(task_dir),
             "--agent", "tests.data_agents:answer_only", "--output", str(out),
             "--trust-code", "--pass-env", "PYTHONPATH", "--baseline-runs", "2",
             "--max-trials", "3", "--max-worlds", "2", "--attempts", "40",
+            "--agent-timeout", "123",
         ],
     )  # fmt: skip
     assert result.exit_code == 0, result.output
@@ -219,6 +258,13 @@ def test_live_data_markdown_shows_recorded_answers(
     assert provenance_record["config"]["live"]["sprt"]["min_pairs"] == 2
     assert provenance_record["config"]["live"]["sprt"]["max_pairs"] == 3
     assert provenance_record["python_version"] and provenance_record["isitright_version"]
+    assert provenance_record["config"]["agent"] == {
+        "name": "tests.data_agents:answer_only",
+        "timeout_seconds": 123.0,
+        "pass_env": ["PYTHONPATH"],
+    }
+    assert provenance_record["config"]["audit"]["max_rows"] == 500
+    assert str(root) not in json.dumps(provenance_record["config"]["agent"])
     markdown = (out / "report.md").read_text(encoding="utf-8")
     for finding in findings:
         answers = [run["answer"] for run in finding["divergence"]["agent_runs"]]
@@ -321,3 +367,60 @@ def test_unsupported_data_case_keeps_requested_seed(
     case = cases[0]
     assert case.search.seed == 37
     assert case.extensions["data"]["provenance"]["seed"] == 37
+
+
+def _sha256_of(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_sql_suite_report_names_artifacts_relative_to_the_suite_report(tmp_path: Path) -> None:
+    from isitright.packs.sql.reports import write_suite_report
+    from tests.factories import make_audit
+
+    first = _counterexample_case("first", generated=False)
+    second = _counterexample_case("second", generated=False)
+    write_suite_report(make_audit(first, second), tmp_path)
+    suite = json.loads((tmp_path / "suite_report.json").read_text(encoding="utf-8"))
+    artifacts = []
+    for case in suite["cases"]:
+        replay = case["findings"][0]["replay"]
+        artifact = tmp_path / replay["artifact"]
+        assert artifact.is_file(), replay["artifact"]
+        assert replay["artifact_sha256"] == _sha256_of(artifact)
+        artifacts.append(replay["artifact"])
+    assert artifacts[0] != artifacts[1]
+    assert all(name.startswith("cases/") for name in artifacts)
+    for folder in sorted((tmp_path / "cases").iterdir()):
+        case_report = json.loads((folder / "case_report.json").read_text(encoding="utf-8"))
+        replay = case_report["cases"][0]["findings"][0]["replay"]
+        assert replay["artifact"] == "replay.json"
+        assert replay["artifact_sha256"] == _sha256_of(folder / "replay.json")
+
+
+def test_artifact_digest_is_the_digest_of_the_file_bytes(tmp_path: Path) -> None:
+    from isitright.packs.sql.reports import write_case_report
+
+    write_case_report(_counterexample_case("one", generated=False), tmp_path)
+    payload = json.loads((tmp_path / "case_report.json").read_text(encoding="utf-8"))
+    replay = payload["cases"][0]["findings"][0]["replay"]
+    data = (tmp_path / "replay.json").read_bytes()
+    assert b"\r\n" not in data
+    assert replay["artifact_sha256"] == _sha256_of(tmp_path / "replay.json")
+
+
+def test_research_frozen_subject_records_one_run_and_no_paired_test() -> None:
+    from dataclasses import replace
+
+    from isitright.packs.research.audit import SubjectKind
+    from tests.research_fixtures import STAND_INS, audit
+
+    a = audit(seed=37)
+    subject = a.stand_in(STAND_INS["careful"](a.task))
+    live = a._provenance_config(replace(subject, stochastic=True), frozen=False)
+    frozen = a._provenance_config(
+        replace(subject, stochastic=True, kind=SubjectKind.FROZEN_ARTIFACT), frozen=True
+    )
+    assert live["runs"] == 4 and live["sprt"] is not None
+    assert frozen["runs"] == 1 and frozen["sprt"] is None
