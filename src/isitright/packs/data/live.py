@@ -17,7 +17,7 @@ from __future__ import annotations
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -35,7 +35,9 @@ from isitright.core.evidence import (
     SearchRecord,
     ValidityRecord,
     WorldRecord,
+    dependency_versions,
     headline_for,
+    provenance,
 )
 from isitright.core.families import default_mutators
 from isitright.core.hints import Hints
@@ -822,6 +824,32 @@ def _report(
         elapsed_seconds=time.monotonic() - started,
         extensions={
             "data": {
+                "provenance": provenance(
+                    seed=config.seed,
+                    config={
+                        "live": {
+                            **asdict(config),
+                            "sprt": asdict(
+                                config.sprt
+                                or SprtConfig(
+                                    min_pairs=config.baseline_runs,
+                                    max_pairs=max(config.baseline_runs, config.max_trials),
+                                )
+                            ),
+                        },
+                        "audit": {
+                            **asdict(audit.config),
+                            "cache_dir": (
+                                str(audit.config.cache_dir) if audit.config.cache_dir else None
+                            ),
+                        },
+                        "budget_limits": budget.to_json()["limits"],
+                    },
+                    dependencies={
+                        **dependency_versions("pandas", "numpy", "hypothesis"),
+                        **(base.runs[0].library_versions or {} if base.runs else {}),
+                    },
+                ),
                 "mode": "live",
                 "baseline_codes": sorted({r.code for r in base.runs})[:3],
                 "budget": budget.to_json(),

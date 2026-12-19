@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, TypeVar
 
 from isitright.core.constraints import Validity, ValidityStatus, ValidityTier
@@ -32,7 +32,9 @@ from isitright.core.evidence import (
     SearchRecord,
     ValidityRecord,
     WorldRecord,
+    dependency_versions,
     headline_for,
+    provenance,
     summarize_validity,
 )
 from isitright.core.hints import Hint, Hints
@@ -1356,6 +1358,46 @@ class ResearchAudit:
             elapsed_seconds=time.monotonic() - started,
             extensions={
                 PACK: {
+                    "provenance": provenance(
+                        seed=self.config.seed,
+                        config={
+                            **{
+                                key: value
+                                for key, value in vars(self.config).items()
+                                if key not in {"mutators", "declared_hints"}
+                            },
+                            "runs": (
+                                1
+                                if subject.kind is SubjectKind.FROZEN_ARTIFACT
+                                else self.config.runs or (4 if subject.stochastic else 1)
+                            ),
+                            "sprt": (
+                                asdict(
+                                    SprtConfig(
+                                        min_pairs=min(4, self.config.max_pairs),
+                                        max_pairs=self.config.max_pairs,
+                                    )
+                                )
+                                if subject.stochastic
+                                and self.config.sequential
+                                and (self.config.runs or 4) > 1
+                                and self.config.max_pairs >= 1
+                                else None
+                            ),
+                            "mutators": [
+                                mutator.family
+                                for mutator in (
+                                    self.config.mutators
+                                    if self.config.mutators is not None
+                                    else all_mutators()
+                                )
+                            ],
+                            "declared_hints": [
+                                hint.model_dump(mode="json") for hint in self.config.declared_hints
+                            ],
+                        },
+                        dependencies=dependency_versions("hypothesis"),
+                    ),
                     "mode": "baseline",
                     "subject": subject.label.model_dump(mode="json"),
                     "reason": reason,
@@ -1532,6 +1574,47 @@ class ResearchAudit:
             elapsed_seconds=time.monotonic() - started,
             extensions={
                 PACK: {
+                    "provenance": provenance(
+                        seed=self.config.seed,
+                        config={
+                            **{
+                                key: value
+                                for key, value in vars(self.config).items()
+                                if key not in {"mutators", "declared_hints"}
+                            },
+                            "runs": (
+                                1
+                                if mode == "frozen"
+                                else self.config.runs or (4 if subject.stochastic else 1)
+                            ),
+                            "sprt": (
+                                asdict(
+                                    SprtConfig(
+                                        min_pairs=min(4, self.config.max_pairs),
+                                        max_pairs=self.config.max_pairs,
+                                    )
+                                )
+                                if mode == "live"
+                                and subject.stochastic
+                                and self.config.sequential
+                                and (self.config.runs or 4) > 1
+                                and self.config.max_pairs >= 1
+                                else None
+                            ),
+                            "mutators": [
+                                mutator.family
+                                for mutator in (
+                                    self.config.mutators
+                                    if self.config.mutators is not None
+                                    else all_mutators()
+                                )
+                            ],
+                            "declared_hints": [
+                                hint.model_dump(mode="json") for hint in self.config.declared_hints
+                            ],
+                        },
+                        dependencies=dependency_versions("hypothesis"),
+                    ),
                     "mode": mode,
                     "subject": subject.label.model_dump(mode="json"),
                     "subject_statement": _subject_statement(subject.label, mode),

@@ -69,7 +69,7 @@ def write_report(
                     "replay artifact",
                     finding.finding_id,
                 )
-                write_artifact(target / "replay.json", artifact)
+                finding.replay.artifact_sha256 = write_artifact(target / "replay.json", artifact)
             for name, text in (finding.divergence.get("data_files") or {}).items():
                 path = contained_path(target, name, what="data file name")
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,6 +78,9 @@ def write_report(
     for case in report.cases:
         for finding in case.findings:
             if finding.finding_id not in artifacts:
+                finding.replay.artifact = None
+                finding.replay.command = None
+                finding.replay.artifact_sha256 = None
                 continue  # no artifact was written: name none and no command to run it
             number += 1
             finding.replay.artifact = f"{finding_dir(finding)}/replay.json"

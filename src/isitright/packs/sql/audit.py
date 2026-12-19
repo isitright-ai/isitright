@@ -42,6 +42,8 @@ from isitright.core.evidence import (
     SearchRecord,
     ValidityRecord,
     VerificationRecord,
+    dependency_versions,
+    provenance,
     safe_detail,
     totals_of,
 )
@@ -1972,6 +1974,14 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             elapsed_seconds=time.monotonic() - started,
             extensions={
                 "sql": {
+                    "provenance": provenance(
+                        seed=config.seed,
+                        config=config.model_dump(mode="json"),
+                        dependencies={
+                            **dependency_versions("sqlglot", "hypothesis"),
+                            "engine": self._fidelity().engine or self.engine,
+                        },
+                    ),
                     "evidence_version": SQL_EVIDENCE_VERSION,
                     "target_dialect": self.dialect.name,
                     **({"template": self._template.record()} if self._template else {}),

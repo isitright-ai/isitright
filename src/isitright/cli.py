@@ -1175,6 +1175,7 @@ def agents_run_command(
         typer.Option(min=1, help="Baseline runs, when they should differ from --trials."),
     ] = None,
     timeout: Annotated[float, typer.Option(min=0.001, help="Seconds per agent run.")] = 300.0,
+    seed: Annotated[int, typer.Option(help="Seed for world generation and agent runs.")] = 0,
     pass_env: Annotated[
         list[str] | None,
         typer.Option(
@@ -1299,6 +1300,7 @@ def agents_run_command(
             k=trials,
             baseline_trials=baseline_trials,
             timeout_seconds=timeout,
+            seed=seed,
             trust_code=trust_code,
             max_worlds=max_worlds,
             attempts=attempts,
