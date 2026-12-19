@@ -574,10 +574,15 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
     ) -> CaseReport:
         started = time.monotonic()
         config = config or CheckConfig()
-        # what the last case executed and rewrote is not this case's: reset before anything can
-        # return early
+        # nothing a case before this one recorded is this case's: reset all of it before anything
+        # can raise or return early (an unfilled placeholder raises while the template is filled)
         self._executed = ("", "")
         self._translation_notes_data = {}
+        self._template = None
+        self._native_cache = {}
+        self.emulation_artifacts = []
+        self.unreconciled_native = []
+        self._nested_scope = None
         _check_budgets(config)
         filled = fill_templates(
             case.reference_sql, case.candidate_sql, {**self._params, **case.params}
@@ -586,10 +591,6 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         if self._template is not None:
             case = replace(case, reference_sql=filled.reference, candidate_sql=filled.candidate)
         p = self.prepared
-        self._native_cache = {}
-        self.emulation_artifacts = []
-        self.unreconciled_native = []
-        self._nested_scope = None
         try:
             statements = (
                 self._statement(case.reference_sql),

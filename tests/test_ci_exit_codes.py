@@ -177,6 +177,56 @@ def test_an_unsupported_case_reports_its_own_configuration_and_nothing_a_case_be
     assert state == (("", ""), {})
 
 
+def test_an_unfilled_placeholder_after_a_filled_one_inherits_no_evidence_of_the_case_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second case fails while its template is filled, before anything of it is prepared:
+    its report must hold nothing of the first (its template and parameters, the emulation
+    artifacts and the native evidence a finding of the first case would have left)."""
+    pytest.importorskip("duckdb")
+    from isitright import CheckConfig
+    from isitright.packs.sql.audit import SqlAudit
+    from isitright.packs.sql.models import SuiteCase
+
+    original = SqlAudit.check
+
+    def leaves_evidence(self: Any, case: Any, config: Any = None, progress: Any = None) -> Any:
+        report = original(self, case, config, progress)
+        if "<A>" in case.reference_sql:  # as if the first case had found something
+            self.emulation_artifacts = [{"stale": "artifact of the first case"}]
+            self.unreconciled_native = [{"stale": "native evidence of the first case"}]
+        return report
+
+    monkeypatch.setattr(SqlAudit, "check", leaves_evidence)
+    ddl = "CREATE TABLE item (id INTEGER PRIMARY KEY, value INTEGER)"
+    cases = [
+        SuiteCase(
+            case_id="filled",
+            reference_sql="SELECT value FROM item WHERE value = <A>",
+            candidate_sql="SELECT value FROM item WHERE value = <A>",
+            params={"A": "1"},
+        ),
+        SuiteCase(
+            case_id="unfilled",
+            reference_sql="SELECT value FROM item WHERE value = <B>",
+            candidate_sql="SELECT value FROM item WHERE value = <B>",
+        ),
+    ]
+    with SqlAudit(engine="duckdb", dialect="postgres", ddl=ddl, verify_native=False) as audit:
+        suite = audit.check_suite(cases, CheckConfig(seed=5, max_attempts=3))
+    by_id = {case.case_id: case for case in suite.cases}  # the suite ranks its cases
+    first, second = by_id["filled"], by_id["unfilled"]
+    assert first.extensions["sql"]["template"]["params"] == {"A": "1"}
+    assert second.divergence_status.value == "UNSUPPORTED"
+    assert "UNFILLED_PLACEHOLDER" in second.errors[0]["message"]
+    sql = second.extensions["sql"]
+    assert "template" not in sql
+    assert sql["emulation_artifacts"] == [] and sql["emulation_artifact_count"] == 0
+    assert "unreconciled_native_evidence" not in sql
+    assert sql["executed_reference_sql"] == "" and sql["translation_status"] == "NOT_RUN"
+    assert second.search.seed == 5
+
+
 def test_a_volatile_query_gets_an_unsupported_report_on_a_non_sqlite_engine(
     tmp_path: Path,
 ) -> None:
@@ -496,6 +546,7 @@ SQL_SETUPS = {
     "duckdb": ("duckdb", ["--engine", "duckdb"]),
     "duckdb-bigquery": ("duckdb", ["--dialect", "bigquery"]),
     "duckdb-presto": ("duckdb", ["--dialect", "presto"]),
+    "duckdb-trino": ("duckdb", ["--dialect", "trino"]),
 }
 
 
@@ -729,32 +780,124 @@ def test_agents_run_by_grade_and_policy(
 # --- what the CLI says about DuckDB's emulation follows the verification records -----------------
 
 
+def _emulated_case(case_id: str, kind: str, engine: str = "postgres 16") -> Any:
+    """An emulated counterexample whose finding carries the verification record of ``kind``:
+    ``confirmed``, ``different`` (another kind of disagreement), ``unchecked`` (not run natively)
+    or ``none`` (no record at all)."""
+    from isitright.core.evidence import FidelityRecord, VerificationRecord
+
+    base = make_case(case_id, DivergenceStatus.COUNTEREXAMPLE_FOUND)
+    status = {
+        "confirmed": "VERIFIED",
+        "different": "DIFFERENT_CATEGORY",
+        "unchecked": "NOT_VERIFIED",
+    }
+    record = VerificationRecord(status=status[kind], engine=engine) if kind in status else None
+    fidelity = FidelityRecord(
+        found_on="EMULATED",
+        verified_on="NATIVE_ISOLATED" if kind == "confirmed" else None,
+        verification=record,
+    )
+    finding = base.findings[0].model_copy(update={"fidelity": fidelity})
+    return make_case(
+        case_id, base.divergence_status, findings=[finding], execution_fidelity=fidelity
+    )
+
+
 @pytest.mark.parametrize(
-    ("dialect", "verified", "unverified", "says", "never"),
+    ("dialect", "kinds", "says", "never"),
     [
-        ("postgres", 0, 0, "no difference was found to check there", "have not been"),
-        ("postgres", 2, 0, "all 2 finding(s) were confirmed on PostgreSQL", "have not been"),
-        ("postgres", 0, 1, "1 finding(s) have not been checked on PostgreSQL", "were confirmed"),
-        ("postgres", 1, 2, "1 finding(s) were confirmed on PostgreSQL and 2", "(use --confirm)"),
-        ("bigquery", 0, 1, "have not been checked on BigQuery (use --confirm)", "were confirmed"),
-        ("bigquery", 1, 0, "all 1 finding(s) were confirmed on BigQuery", "(use --confirm)"),
+        (
+            "postgres",
+            ["confirmed"] * 2,
+            "all 2 finding(s) were confirmed on PostgreSQL",
+            "have not",
+        ),
+        (
+            "postgres",
+            ["unchecked"],
+            "1 finding(s) have not been checked on PostgreSQL",
+            "confirmed",
+        ),
+        ("postgres", ["none"], "1 finding(s) were not confirmed on PostgreSQL", "not been checked"),
+        (
+            "postgres",
+            ["different"],
+            "1 finding(s) were checked on PostgreSQL, which disagrees in a different way",
+            "not been checked",
+        ),
+        (
+            "postgres",
+            ["confirmed", "unchecked", "unchecked"],
+            "1 finding(s) were confirmed on PostgreSQL and 2 have not been checked there",
+            "(use --confirm)",
+        ),
+        (
+            "postgres",
+            ["confirmed", "different", "unchecked", "none"],
+            "1 finding(s) were confirmed on PostgreSQL and 1 were checked there, which "
+            "disagrees in a different way (not confirmed) and 1 have not been checked there "
+            "and 1 were not confirmed there",
+            "all",
+        ),
+        (
+            "bigquery",
+            ["unchecked"],
+            "have not been checked on BigQuery (use --confirm)",
+            "confirmed",
+        ),
+        (
+            "bigquery",
+            ["confirmed"],
+            "all 1 finding(s) were confirmed on BigQuery",
+            "(use --confirm)",
+        ),
+        (
+            "bigquery",
+            ["different"],
+            "were checked on BigQuery, which disagrees in a different way (not confirmed)",
+            "not been checked",
+        ),
     ],
 )
 def test_the_suite_emulation_line_is_derived_from_what_was_verified(
-    dialect: str, verified: int, unverified: int, says: str, never: str
+    dialect: str, kinds: list[str], says: str, never: str
 ) -> None:
     from isitright.cli import _emulation_line
 
-    cases = [
-        make_case(f"v{i}", DivergenceStatus.COUNTEREXAMPLE_FOUND, execution_fidelity=VERIFIED)
-        for i in range(verified)
-    ] + [
-        make_case(f"u{i}", DivergenceStatus.COUNTEREXAMPLE_FOUND, execution_fidelity=EMULATED)
-        for i in range(unverified)
-    ]
+    cases = [_emulated_case(f"c{i}", kind) for i, kind in enumerate(kinds)]
     cases.append(make_case("n", DivergenceStatus.NOT_FOUND_WITHIN_BUDGET))
     line = _emulation_line(cases, dialect)
     assert says in line and never not in line
+
+
+def test_a_suite_with_no_finding_does_not_say_a_comparison_succeeded() -> None:
+    from isitright.cli import _emulation_line
+
+    audited = [make_case("n", DivergenceStatus.NOT_FOUND_WITHIN_BUDGET)]
+    assert "no difference was found to check there" in _emulation_line(audited, "postgres")
+    unaudited = [
+        make_case("u", DivergenceStatus.UNSUPPORTED),
+        make_case("i", DivergenceStatus.INCONCLUSIVE),
+    ]
+    line = _emulation_line(unaudited, "postgres")
+    assert "no findings were available for native confirmation" in line
+    assert "no difference was found" not in line
+    assert "no findings were available" in _emulation_line([], "bigquery")
+
+
+def test_an_unaudited_duckdb_suite_through_the_cli_does_not_claim_a_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mock_sql(
+        monkeypatch,
+        make_case("u", DivergenceStatus.UNSUPPORTED),
+        make_case("i", DivergenceStatus.INCONCLUSIVE),
+    )
+    result = runner.invoke(app, _sql_args(tmp_path, "duckdb", "suite"))
+    assert result.exit_code == EXIT_UNAUDITED, result.output
+    assert "no findings were available for native confirmation" in result.output
+    assert "no difference was found" not in result.output
 
 
 def _verified_suite(tmp_path: Path, *extra: str) -> Any:

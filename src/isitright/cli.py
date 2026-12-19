@@ -23,6 +23,7 @@ from isitright.core.evidence import (
     ci_outcome,
     describe_graded_findings,
     domain_gate_warning,
+    nothing_audited,
 )
 from isitright.core.paths import UnsafePathError
 from isitright.core.record import (
@@ -938,8 +939,10 @@ def _engine_label(dialect: str) -> str:
 
 
 def _emulation_line(cases: Sequence[CaseReport], dialect: str) -> str:
-    """What DuckDB's emulation means for these findings, from what was verified: the findings
-    that a native engine confirmed, and those it did not."""
+    """What DuckDB's emulation means for these findings, from the verification records: the
+    findings a native engine confirmed, those it checked and found a different kind of
+    disagreement on, those that were never run natively (the record says so), and those with no
+    record at all (not confirmed, the reason unknown)."""
     label = _engine_label(dialect)
     found = [
         case
@@ -947,20 +950,46 @@ def _emulation_line(cases: Sequence[CaseReport], dialect: str) -> str:
         if case.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
         and case.execution_fidelity.found_on == "EMULATED"
     ]
-    verified = [case for case in found if case.execution_fidelity.verified_on]
-    unverified = len(found) - len(verified)
     prefix = f"DuckDB is an approximation of {label}; "
     if not found:
+        if nothing_audited(cases):
+            return prefix + "no findings were available for native confirmation."
         return prefix + "no difference was found to check there."
-    if not unverified:
-        return prefix + f"all {len(verified)} finding(s) were confirmed on {label}."
+    confirmed = different = unchecked = unknown = 0
+    for case in found:
+        record = case.findings[0].fidelity.verification if case.findings else None
+        if case.execution_fidelity.verified_on:
+            confirmed += 1
+        elif record is not None and record.status == "DIFFERENT_CATEGORY":
+            different += 1
+        elif record is not None and record.status == "NOT_VERIFIED":
+            unchecked += 1  # the record says the finding was not run natively
+        else:
+            unknown += 1
+    if confirmed == len(found):
+        return prefix + f"all {confirmed} finding(s) were confirmed on {label}."
     hint = "" if dialect == "postgres" else " (use --confirm)"
-    if not verified:
-        return prefix + f"{unverified} finding(s) have not been checked on {label}{hint}."
-    return (
-        prefix + f"{len(verified)} finding(s) were confirmed on {label} and {unverified} "
-        f"have not been checked there{hint}."
-    )
+    # (count, phrase after "N finding(s)", phrase after "N" once a count has been named)
+    parts = [
+        (confirmed, f"were confirmed on {label}", "were confirmed there"),
+        (
+            different,
+            f"were checked on {label}, which disagrees in a different way (not confirmed)",
+            "were checked there, which disagrees in a different way (not confirmed)",
+        ),
+        (
+            unchecked,
+            f"have not been checked on {label}{hint}",
+            f"have not been checked there{hint}",
+        ),
+        (unknown, f"were not confirmed on {label}{hint}", f"were not confirmed there{hint}"),
+    ]
+    named = [part for part in parts if part[0]]
+    phrases = [
+        f"{count} finding(s) {first}" if index == 0 else f"{count} {later}"
+        for index, (count, first, later) in enumerate(named)
+    ]
+    return prefix + " and ".join(phrases) + "."
 
 
 def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
