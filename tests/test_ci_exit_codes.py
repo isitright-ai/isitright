@@ -780,95 +780,143 @@ def test_agents_run_by_grade_and_policy(
 # --- what the CLI says about DuckDB's emulation follows the verification records -----------------
 
 
-def _emulated_case(case_id: str, kind: str, engine: str = "postgres 16") -> Any:
-    """An emulated counterexample whose finding carries the verification record of ``kind``:
-    ``confirmed``, ``different`` (another kind of disagreement), ``unchecked`` (not run natively)
-    or ``none`` (no record at all)."""
+NOT_VERIFIED_NOTES = {
+    "failed": "the native comparison failed after the finding was re-executed",
+    "unavailable": "no native host is configured",
+}
+
+
+def _emulated_case(
+    case_id: str, kind: str, engine: str = "postgres 16", dialect: str = "postgres"
+) -> Any:
+    """An emulated counterexample whose finding carries the verification evidence of ``kind``:
+    ``confirmed``, ``different`` (another kind of disagreement), ``failed`` (a native attempt that
+    failed: ``NOT_VERIFIED``), ``unavailable`` (no native host: ``NOT_VERIFIED``) or ``none`` (no
+    record at all)."""
     from isitright.core.evidence import FidelityRecord, VerificationRecord
 
     base = make_case(case_id, DivergenceStatus.COUNTEREXAMPLE_FOUND)
-    status = {
-        "confirmed": "VERIFIED",
-        "different": "DIFFERENT_CATEGORY",
-        "unchecked": "NOT_VERIFIED",
-    }
-    record = VerificationRecord(status=status[kind], engine=engine) if kind in status else None
+    record = None
+    if kind == "confirmed":
+        record = VerificationRecord(status="VERIFIED", engine=engine)
+    elif kind == "different":
+        record = VerificationRecord(status="DIFFERENT_CATEGORY", engine=engine)
+    elif kind in NOT_VERIFIED_NOTES:
+        record = VerificationRecord(status="NOT_VERIFIED", note=NOT_VERIFIED_NOTES[kind])
     fidelity = FidelityRecord(
         found_on="EMULATED",
         verified_on="NATIVE_ISOLATED" if kind == "confirmed" else None,
         verification=record,
     )
-    finding = base.findings[0].model_copy(update={"fidelity": fidelity})
+    divergence = {
+        "generator": "boundary",
+        "candidate_state": {"item": [{"id": 1}]},
+        "reference_result": {"rows": []},
+        "candidate_result": {"rows": []},
+    }
+    finding = base.findings[0].model_copy(update={"fidelity": fidelity, "divergence": divergence})
     return make_case(
-        case_id, base.divergence_status, findings=[finding], execution_fidelity=fidelity
+        case_id,
+        base.divergence_status,
+        findings=[finding],
+        execution_fidelity=fidelity,
+        extensions={"sql": {"target_dialect": dialect}},
     )
 
 
+NOT_CONFIRMED = ["failed", "unavailable", "none"]  # three origins, one meaning to the reader
+
+
+@pytest.mark.parametrize("kind", NOT_CONFIRMED)
 @pytest.mark.parametrize(
-    ("dialect", "kinds", "says", "never"),
+    ("dialect", "label", "hint"),
+    [("postgres", "PostgreSQL", ""), ("bigquery", "BigQuery", " (use --confirm)")],
+)
+def test_a_finding_that_was_not_confirmed_says_so_whatever_the_reason(
+    dialect: str, label: str, hint: str, kind: str
+) -> None:
+    from isitright.cli import _emulation_line
+
+    line = _emulation_line([_emulated_case("c", kind, dialect=dialect)], dialect)
+    assert f"1 finding(s) were not confirmed on {label}{hint}." in line
+    assert "checked" not in line and "never" not in line  # no claim about an attempt
+
+
+@pytest.mark.parametrize(
+    ("dialect", "kinds", "says"),
     [
-        (
-            "postgres",
-            ["confirmed"] * 2,
-            "all 2 finding(s) were confirmed on PostgreSQL",
-            "have not",
-        ),
-        (
-            "postgres",
-            ["unchecked"],
-            "1 finding(s) have not been checked on PostgreSQL",
-            "confirmed",
-        ),
-        ("postgres", ["none"], "1 finding(s) were not confirmed on PostgreSQL", "not been checked"),
+        ("postgres", ["confirmed"] * 2, "all 2 finding(s) were confirmed on PostgreSQL"),
         (
             "postgres",
             ["different"],
             "1 finding(s) were checked on PostgreSQL, which disagrees in a different way",
-            "not been checked",
         ),
         (
             "postgres",
-            ["confirmed", "unchecked", "unchecked"],
-            "1 finding(s) were confirmed on PostgreSQL and 2 have not been checked there",
-            "(use --confirm)",
+            ["confirmed", "failed", "unavailable", "none"],
+            "1 finding(s) were confirmed on PostgreSQL and 3 were not confirmed there",
         ),
         (
             "postgres",
-            ["confirmed", "different", "unchecked", "none"],
+            ["confirmed", "different", "failed", "none"],
             "1 finding(s) were confirmed on PostgreSQL and 1 were checked there, which "
-            "disagrees in a different way (not confirmed) and 1 have not been checked there "
-            "and 1 were not confirmed there",
-            "all",
+            "disagrees in a different way (not confirmed) and 2 were not confirmed there",
         ),
+        ("bigquery", ["confirmed"], "all 1 finding(s) were confirmed on BigQuery"),
         (
             "bigquery",
-            ["unchecked"],
-            "have not been checked on BigQuery (use --confirm)",
-            "confirmed",
-        ),
-        (
-            "bigquery",
-            ["confirmed"],
-            "all 1 finding(s) were confirmed on BigQuery",
-            "(use --confirm)",
-        ),
-        (
-            "bigquery",
-            ["different"],
-            "were checked on BigQuery, which disagrees in a different way (not confirmed)",
-            "not been checked",
+            ["different", "unavailable"],
+            "1 finding(s) were checked on BigQuery, which disagrees in a different way "
+            "(not confirmed) and 1 were not confirmed there (use --confirm)",
         ),
     ],
 )
-def test_the_suite_emulation_line_is_derived_from_what_was_verified(
-    dialect: str, kinds: list[str], says: str, never: str
+def test_the_suite_emulation_line_counts_the_three_states(
+    dialect: str, kinds: list[str], says: str
 ) -> None:
     from isitright.cli import _emulation_line
 
-    cases = [_emulated_case(f"c{i}", kind) for i, kind in enumerate(kinds)]
+    cases = [_emulated_case(f"c{i}", kind, dialect=dialect) for i, kind in enumerate(kinds)]
     cases.append(make_case("n", DivergenceStatus.NOT_FOUND_WITHIN_BUDGET))
     line = _emulation_line(cases, dialect)
-    assert says in line and never not in line
+    assert says in line
+    assert "not been checked" not in line and "never" not in line
+
+
+@pytest.mark.parametrize("kind", NOT_CONFIRMED)
+@pytest.mark.parametrize(
+    ("dialect", "label", "hint"),
+    [("postgres", "PostgreSQL", ""), ("bigquery", "BigQuery", " (use --confirm)")],
+)
+def test_a_single_check_does_not_claim_an_unconfirmed_finding_was_never_checked(
+    capsys: pytest.CaptureFixture[str], dialect: str, label: str, hint: str, kind: str
+) -> None:
+    from isitright.cli import _print_case_summary
+
+    _print_case_summary(_emulated_case("c", kind, dialect=dialect), Path("out"))
+    out = capsys.readouterr().out
+    assert f"this difference has not been confirmed on {label}" in out
+    assert ("(use --confirm)" in out) is bool(hint)
+    assert "not been checked" not in out and "Confirmed on" not in out
+
+
+@pytest.mark.parametrize(
+    ("dialect", "kind", "says"),
+    [
+        ("postgres", "confirmed", "Confirmed on postgres 16."),
+        ("bigquery", "confirmed", "Confirmed on postgres 16 with the state inlined."),
+        ("postgres", "different", "also disagrees on this world, but in another way"),
+        ("bigquery", "different", "also disagrees on this world, but in another way"),
+    ],
+)
+def test_a_single_check_keeps_confirmed_and_different_category_apart(
+    capsys: pytest.CaptureFixture[str], dialect: str, kind: str, says: str
+) -> None:
+    from isitright.cli import _print_case_summary
+
+    _print_case_summary(_emulated_case("c", kind, dialect=dialect), Path("out"))
+    out = capsys.readouterr().out
+    assert says in out and "has not been confirmed" not in out and "not been checked" not in out
 
 
 def test_a_suite_with_no_finding_does_not_say_a_comparison_succeeded() -> None:

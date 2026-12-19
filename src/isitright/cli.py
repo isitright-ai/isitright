@@ -939,10 +939,12 @@ def _engine_label(dialect: str) -> str:
 
 
 def _emulation_line(cases: Sequence[CaseReport], dialect: str) -> str:
-    """What DuckDB's emulation means for these findings, from the verification records: the
-    findings a native engine confirmed, those it checked and found a different kind of
-    disagreement on, those that were never run natively (the record says so), and those with no
-    record at all (not confirmed, the reason unknown)."""
+    """What DuckDB's emulation means for these findings, from the verification records, in three
+    states: confirmed on the native engine; checked there, where it disagrees in a different way;
+    and not confirmed. Not confirmed covers a ``NOT_VERIFIED`` record and a missing one alike: the
+    record does not say whether the native engine was reached (an unavailable host, verification
+    turned off, a timeout and a failed comparison are all ``NOT_VERIFIED``), so nothing here says
+    that it was not."""
     label = _engine_label(dialect)
     found = [
         case
@@ -955,17 +957,15 @@ def _emulation_line(cases: Sequence[CaseReport], dialect: str) -> str:
         if nothing_audited(cases):
             return prefix + "no findings were available for native confirmation."
         return prefix + "no difference was found to check there."
-    confirmed = different = unchecked = unknown = 0
+    confirmed = different = unconfirmed = 0
     for case in found:
         record = case.findings[0].fidelity.verification if case.findings else None
         if case.execution_fidelity.verified_on:
             confirmed += 1
         elif record is not None and record.status == "DIFFERENT_CATEGORY":
             different += 1
-        elif record is not None and record.status == "NOT_VERIFIED":
-            unchecked += 1  # the record says the finding was not run natively
         else:
-            unknown += 1
+            unconfirmed += 1  # a NOT_VERIFIED record or none: not confirmed, whatever the reason
     if confirmed == len(found):
         return prefix + f"all {confirmed} finding(s) were confirmed on {label}."
     hint = "" if dialect == "postgres" else " (use --confirm)"
@@ -977,12 +977,7 @@ def _emulation_line(cases: Sequence[CaseReport], dialect: str) -> str:
             f"were checked on {label}, which disagrees in a different way (not confirmed)",
             "were checked there, which disagrees in a different way (not confirmed)",
         ),
-        (
-            unchecked,
-            f"have not been checked on {label}{hint}",
-            f"have not been checked there{hint}",
-        ),
-        (unknown, f"were not confirmed on {label}{hint}", f"were not confirmed there{hint}"),
+        (unconfirmed, f"were not confirmed on {label}{hint}", f"were not confirmed there{hint}"),
     ]
     named = [part for part in parts if part[0]]
     phrases = [
@@ -1043,7 +1038,7 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
             )
         elif result.execution_fidelity.found_on == "EMULATED":
             typer.echo(
-                "DuckDB is an approximation; this difference has not been checked on PostgreSQL."
+                "DuckDB is an approximation; this difference has not been confirmed on PostgreSQL."
             )
         typer.echo(f"Reproduction: {output_dir / 'counterexample.sql'}")
     elif status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET:

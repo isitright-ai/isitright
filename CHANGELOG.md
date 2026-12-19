@@ -28,8 +28,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   The default is unchanged: they are left out. The summary lines about DuckDB now follow what was
   verified: a finding that PostgreSQL confirmed is no longer described as never checked, and a
   suite says how many findings were confirmed, how many the native engine checked and found a
-  different kind of disagreement on, and how many were not run natively. A suite in which no case
-  was audited no longer says that no difference was found.
+  different kind of disagreement on, and how many were not confirmed. "Not confirmed" covers a
+  finding with no native result for any reason (no host, verification turned off, a timeout or
+  a failed comparison): the report records it as not verified without saying whether the native
+  engine was reached, so the summary no longer says it was never checked. A suite in which no
+  case was audited no longer says that no difference was found.
 - **Docs.** The [CI guide](docs/guides/ci.md) covers all four packs, the exit codes by pack and status,
   and how each pack's policy names map to the same evidence. JUnit XML and renamed options are not part of 0.9.0.
 

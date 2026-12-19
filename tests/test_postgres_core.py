@@ -227,7 +227,7 @@ def test_cli_requires_fresh_output_directory(tmp_path: Path) -> None:
     assert "Found a difference on a boundary state" in result.output
     assert "Reference returned: []" in result.output
     assert "Candidate returned: [[" in result.output
-    assert "has not been checked on PostgreSQL" in result.output
+    assert "has not been confirmed on PostgreSQL" in result.output
     assert "counterexample.sql" in result.output
     report = json.loads((output / "case_report.json").read_text())
     assert report["cases"][0]["divergence_status"] == "COUNTEREXAMPLE_FOUND"

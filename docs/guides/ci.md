@@ -30,6 +30,12 @@ and those findings stay unverified, so they are left out by default and counted 
 `--fail-on-emulated`. For BigQuery, Trino and Presto SQL, verification is `--confirm`, a separate
 path: a finding it confirms counts without the flag, and one it does not stays unverified.
 
+The summary lines put each emulated finding in one of three states: confirmed on the native engine;
+checked there, where the native engine disagrees in a different way (not confirmed); or not
+confirmed. "Not confirmed" is every finding with no native result, whatever the reason (no native
+host, verification turned off, a timeout, a failed comparison): the report records them all as not
+verified, and the summary does not say whether the native engine was reached.
+
 ### Live-agent gates
 
 **The default is `--fail-on none`.** Completing an audit never fails CI just because it found evidence.
