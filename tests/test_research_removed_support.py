@@ -813,3 +813,34 @@ def test_minimization_does_not_add_a_citation_failure() -> None:
     messages = " ".join(retract.divergence["oracle_messages"])
     assert "filler: no such document" not in messages
     assert "summary: the document is retracted" in messages
+
+
+def test_frozen_minimization_does_not_add_a_citation_failure() -> None:
+    from isitright.packs.research.agents import ResearchTask
+    from isitright.packs.research.audit import AuditConfig, ResearchAudit
+    from isitright.packs.research.runs import Citation, Claim
+
+    recorded = run_of("Casey", SUMMARY, QUOTE)
+    extra = Citation(doc_id="filler", quote="Parking spaces are assigned by the front desk.")
+    recorded.report.claims.append(Claim(text="Parking.", citations=[extra]))
+    recorded.trace[0]["arguments"]["query"] = TASK_JSON["question"]
+    a = ResearchAudit(
+        make_state(documents("paraphrase"), cutoff="2026-12-31"),
+        ResearchTask.model_validate(TASK_JSON),
+        AuditConfig(mutators=[Retract()], depth=1),
+    )
+    (finding,) = a.check_frozen(recorded).findings
+    assert "filler" in {d["id"] for d in finding.divergence["documents_in_world"]}
+    assert "filler: no such document" not in " ".join(finding.divergence["oracle_messages"])
+
+
+def test_only_a_built_in_stand_in_by_its_author_is_rerun() -> None:
+    from isitright.packs.research.agents import WRITTEN_BY
+    from isitright.packs.research.replaying import rerunnable_stand_in
+
+    built_in = {"kind": "stand_in", "name": "careful", "written_by": WRITTEN_BY}
+    assert rerunnable_stand_in(built_in, 3) == "careful"
+    assert rerunnable_stand_in(built_in, None) is None
+    assert rerunnable_stand_in({**built_in, "written_by": "test stand-in"}, 3) is None
+    assert rerunnable_stand_in({**built_in, "name": "stale"}, 3) is None
+    assert rerunnable_stand_in({**built_in, "kind": "recorded"}, 3) is None
