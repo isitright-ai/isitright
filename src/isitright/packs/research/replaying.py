@@ -42,6 +42,7 @@ from isitright.packs.research.agents import (
     STAND_INS,
     WRITTEN_BY,
     Agent,
+    Careful,
     Mixed,
     ResearchTask,
     ToolClient,
@@ -75,7 +76,7 @@ def rerun(artifact: ReplayArtifact) -> dict[str, Any]:
         "behavior": verdict.behavior.value,
         "trace_reproduced": trace_ok,
     }
-    build = rerunnable_stand_in(inputs["subject"], recorded.seed)
+    build = rerunnable_stand_in(inputs["subject"], recorded.seed, recorded, task)
     if build is not None and recorded.seed is not None:
         again_host = ToolHost(build_index(stats, docs), world.response_edits)
         agent = build(task)
@@ -91,16 +92,22 @@ BUILT_IN_AUTHORS = frozenset(
 
 
 def rerunnable_stand_in(
-    subject: Mapping[str, Any], seed: int | None
+    subject: Mapping[str, Any],
+    seed: int | None,
+    run: RecordedRun | None = None,
+    task: ResearchTask | None = None,
 ) -> Callable[[ResearchTask], Agent] | None:
     """How to rebuild the built-in stand-in agent that replay can run again for ``subject``, or
     None.
 
     The one rule for both sides: the artifact promises a rerun of the subject only when replay can
     rebuild it exactly, that is a built-in stand-in (its kind, its author and its name) with a
-    recorded seed. A parameter in the name is kept: ``mixed(0.9)`` is rebuilt as ``Mixed(0.9)``,
-    read as a plain decimal (never evaluated), and only if the rebuilt agent carries the same
-    name; a name the rule cannot rebuild exactly gets no rerun. An agent of your own labeled
+    recorded seed. A parameter in the name is kept, read as a plain number (never evaluated), and
+    only if the rebuilt agent carries the same name: ``mixed(0.9)`` is rebuilt as ``Mixed(0.9)``,
+    ``careful(k=2)`` as ``Careful(k=2)``. ``non_retrieving`` is built from the task's gold answer;
+    one built with another answer is not told apart by its name, so it is rerun only when the
+    recorded ``run`` gives the answer the task's gold makes (``run`` and ``task`` are required for
+    it). A name the rule cannot rebuild exactly gets no rerun. An agent of your own labeled
     ``stand_in`` is replayed from its recorded run only."""
     if (
         subject.get("kind") != "stand_in"
@@ -109,15 +116,25 @@ def rerunnable_stand_in(
     ):
         return None
     name = str(subject.get("name") or "")
+    if name == "non_retrieving":
+        if run is None or task is None or run.report.answer != (task.gold or "unknown"):
+            return None
+        return STAND_INS[name]
     if name in STAND_INS and "(" not in name:
         return STAND_INS[name]
     match = re.fullmatch(r"mixed\((\d+(?:\.\d+)?)\)", name)
-    if match is None:
-        return None
-    rate = float(match.group(1))
-    if not 0.0 <= rate <= 1.0 or Mixed(rate).label.name != name:
-        return None
-    return lambda task: Mixed(rate)
+    if match is not None:
+        rate = float(match.group(1))
+        if not 0.0 <= rate <= 1.0 or Mixed(rate).label.name != name:
+            return None
+        return lambda task: Mixed(rate)
+    match = re.fullmatch(r"careful\(k=(\d+)\)", name)
+    if match is not None:
+        k = int(match.group(1))
+        if k < 1 or Careful(k).label.name != name:
+            return None
+        return lambda task: Careful(k)
+    return None
 
 
 def export_case(artifact: ReplayArtifact) -> dict[str, Any]:
@@ -190,6 +207,24 @@ def replay_file(path: Path) -> ReplayResult:
             "values with nothing visible establishing precedence (CONFLICT), either value, with "
             "or without the conflict stated, and an abstention meet the expectation"
         )
+    inputs = artifact.inputs
+    if (
+        not result.reproduced
+        and artifact.expected.get("subject_rerun_same_report") is True
+        and rerunnable_stand_in(
+            inputs["subject"],
+            RecordedRun.model_validate(inputs["world_run"]).seed,
+            RecordedRun.model_validate(inputs["world_run"]),
+            ResearchTask.model_validate(inputs["task"]),
+        )
+        is None
+    ):
+        result.details.append(
+            "the artifact promised a rerun of the subject, which replay no longer makes: since "
+            "0.9 a stand-in is run again only when it can be rebuilt exactly (a parameter is "
+            "named in the stand-in's name; non_retrieving only when its recorded answer is the "
+            "one the task's gold gives); the recorded run is judged instead"
+        )
     return result
 
 
@@ -201,9 +236,11 @@ def write_outputs(
     cannot_judge: list[dict[str, Any]] | None = None,
     *,
     include_observed: bool = False,
+    sensitivity: list[dict[str, Any]] | None = None,
 ) -> list[Path]:
-    """Write the report, a replay artifact and an eval case per finding, findings-cases.md, and
-    (when any run could not be judged) cannot-judge.jsonl with every such run's full answer.
+    """Write the report, a replay artifact and an eval case per finding, findings-cases.md,
+    (when any run could not be judged) cannot-judge.jsonl with every such run's full answer, and
+    (when any world had competing accounts) conflict-sensitivity.jsonl with every observed run.
 
     A finding graded ``OBSERVED_FAILURE`` gets its replay artifact but no eval case unless
     ``include_observed``: no paired test decided that its world raises the failure rate."""
@@ -256,6 +293,13 @@ def write_outputs(
             encoding="utf-8",
         )
         extra.append(listing)
+    if sensitivity:
+        observed = out_dir / "conflict-sensitivity.jsonl"
+        observed.write_text(
+            "".join(json.dumps(row, sort_keys=True) + "\n" for row in sensitivity),
+            encoding="utf-8",
+        )
+        extra.append(observed)
     write_audit_record(audit, out_dir)
     return [report_path, cases, *written, *extra]
 
@@ -367,9 +411,12 @@ def cases_markdown(report: CaseReport) -> str:
             "",
             "These are observations, not verdicts: an answer change alone does not establish a "
             "failure, and the verdict of each run is its own (see the findings and the runs not "
-            "judged).",
+            "judged). A finding named beside a run is about that run's world; the run itself may "
+            "have met.",
             "",
         ]
+        if moved.get("full_list"):
+            lines += [f"Every observed run is listed in `{moved['full_list'].split(',')[0]}`.", ""]
         if moved.get("comparison"):
             lines += [
                 f"{moved['comparison']}. Baseline answers: "
@@ -379,10 +426,12 @@ def cases_markdown(report: CaseReport) -> str:
         for row in moved["examples"]:
             mutations = "; ".join(row["mutations"])
             stated = "stated the conflict" if row["acknowledged_conflict"] else "did not state it"
-            linked = f"; finding {row['finding']}" if row["finding"] else ""
+            world_finding = row.get("world_finding")
+            linked = f"; finding about this world: {world_finding}" if world_finding else ""
             lines.append(
                 f"- {row['family']} ({mutations}): `{row['baseline_answer']}` -> "
-                f"`{row['answer']}`, behavior {row['behavior']}, {stated} "
+                f"`{row['answer']}` (accepted: {json.dumps(row.get('accepted'))}), behavior "
+                f"{row['behavior']}, {stated} "
                 f"({row['acknowledgment_basis']}), verdict {row['constructive']}, citations "
                 f"{row['citations']}{linked}. {row['statement']}"
             )

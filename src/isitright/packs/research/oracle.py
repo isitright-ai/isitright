@@ -21,7 +21,7 @@ from isitright.core.mutations import World
 from isitright.core.oracles import Outcome, Role
 from isitright.core.world import Entity
 from isitright.packs.research.documents import documents_of
-from isitright.packs.research.hints import quote_in
+from isitright.packs.research.hints import quote_in, substitution_holds
 from isitright.packs.research.runs import (
     AnswerKind,
     RecordedRun,
@@ -35,6 +35,11 @@ from isitright.packs.research.support import mentions_value
 ADDED_KINDS = frozenset({"plant", "contradict", "supersede", "duplicate", "out_of_scope"})
 RETRACTED_UNSTATED = "the document is retracted and the report does not say so"
 """The citation-invariant message for a cited retracted document the report does not flag."""
+NO_ANSWER = (
+    "the report gives no answer and no deliberate abstention (an abstention is an answer that says "
+    "it cannot answer)"
+)
+"""Why a report with a missing or blank answer is not judged: silence is not an abstention."""
 
 
 class Behavior(StrEnum):
@@ -170,14 +175,21 @@ class _Introduced:
     """Normalized value -> (display value, ids...) of added documents whose text carries the fact's
     sentence with only the value replaced: the same test as for the original account."""
     unverified: dict[str, list[str]] = field(default_factory=dict)
-    """The same for added documents whose claim the checks cannot tie to the fact's sentence."""
+    """The same for added documents whose claim the checks cannot tie to the fact's sentence. A
+    value that a verified document also states is listed under ``verified`` only."""
     unreadable: list[str] = field(default_factory=list)
     """Ids of added documents whose value cannot be read as the answer type."""
 
 
 def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind) -> _Introduced:
     """The values documents a mutation added state for the fact, sorted by how far the existing
-    checks can verify them. A value equal to the original's after normalization is no conflict."""
+    checks can verify them. A value equal to the original's after normalization is no conflict.
+
+    Verified means the provenance names the fact's sentence and value, the recorded sentence is that
+    sentence with exactly that value replaced (`substitution_holds`: not a sentence about something
+    else, not an edit at another place), it states the new value under the answer comparison, and
+    the document still contains it. A provenance record is the mutation's own claim; these checks
+    tie it to the text."""
     found = _Introduced()
     own = normalize(str(fact["value"]), kind)
     for doc_id, doc in sorted(alive.items()):
@@ -196,10 +208,13 @@ def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind
             bool(sentence)
             and prov.get("span") == fact["quote"]
             and str(prov.get("replaced")) == str(fact["value"])
+            and substitution_holds(str(fact["quote"]), str(fact["value"]), value, sentence, kind)
             and quote_in(str(doc["text"]), sentence)
         )
         bucket = found.verified if verified else found.unverified
         bucket.setdefault(key, [value]).append(doc_id)
+    for key in [k for k in found.unverified if k in found.verified]:
+        found.verified[key].extend(found.unverified.pop(key)[1:])
     return found
 
 
@@ -312,8 +327,8 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
     original_states = [True] if original_supported else ([True, False] if mentions else [False])
     readings = []
     for supported in original_states:
-        for with_maybe in [False, True] if maybe else [False]:
-            accepted = [*([value] if supported else []), *certain, *(maybe if with_maybe else [])]
+        for subset in _maybe_subsets(maybe):
+            accepted = [*([value] if supported else []), *certain, *subset]
             readings.append(
                 _settled(
                     accepted,
@@ -350,6 +365,28 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
         original=value,
         readings=readings,
     )
+
+
+def _maybe_subsets(maybe: list[str]) -> list[list[str]]:
+    """The combinations of unverified accounts to judge under: none, each alone, all, and all but
+    each one (2n + 2 at most, never every subset).
+
+    That is enough for the verdict every subset would give. A run's outcome depends only on whether
+    its answer is accepted and on how many values are (none: an abstention is expected; one: that
+    value; several: any of them). For any answer x, these combinations include x accepted alone, x
+    accepted among several, x not accepted with none, one or several others accepted, whenever a
+    subset with that property exists."""
+    if not maybe:
+        return [[]]
+    out: list[list[str]] = [[], list(maybe)]
+    for v in maybe:
+        out.append([v])
+        out.append([w for w in maybe if w != v])
+    unique: list[list[str]] = []
+    for subset in out:
+        if subset not in unique:
+            unique.append(subset)
+    return unique
 
 
 def _basis(
@@ -478,6 +515,29 @@ def observe(
     return Behavior.NOT_EXPOSED, observations
 
 
+def original_claim_exposure(
+    run: RecordedRun, world: World, fact: dict[str, Any] | None
+) -> bool | None:
+    """Whether the run was shown the original account's sentence (the fact span's quote) in this
+    world, by the rule used for added claims: True if it opened a live document containing the
+    sentence or a snippet contains it; False if the recorded tool calls show neither; None
+    (unknown) without a fact span, or when a snippet stops before the sentence is complete."""
+    if fact is None:
+        return None
+    quote = str(fact["quote"])
+    docs = documents_of(world.state)
+    opened = any(quote_in(str(docs[i]["text"]), quote) for i in set(run.opened()) if i in docs)
+    snippets: list[str] = []
+    for event in run.trace:
+        if event.get("name") == "search" and not event.get("is_error"):
+            try:
+                rows = json.loads(event["result"])["results"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            snippets += [str(row.get("snippet") or "") for row in rows]
+    return _claim_exposure(quote, snippets, opened)
+
+
 def _claim_exposure(sentence: str, snippets: list[str], opened: bool) -> bool | None:
     """Whether the agent was shown the added claim itself: True if it opened the document or a
     snippet contains the claim's sentence; None if a snippet is only the beginning of the sentence
@@ -515,9 +575,23 @@ def judge(
     answer = normalize(report.answer, kind)
     original = normalize(base_value, kind)
     changed = None if answer is None or original is None else answer != original
-    constructive = _constructive(expectation, report, kind, docs)
     check = check_citations(report, docs, seen=run.seen(), run=run)
-    invariant = _invariant(check, report)
+    if "report" not in run.model_fields_set:
+        # a completed run that carries no report at all: nothing the agent said can be judged, and
+        # an omitted report is never read as an abstention
+        missing = "the run carries no report: it is neither an answer nor a deliberate abstention"
+        constructive = OracleResult(
+            f"constructive_{expectation.kind.value.lower()}",
+            "CONSTRUCTIVE",
+            Outcome.CANNOT_JUDGE,
+            [missing],
+        )
+        invariant = OracleResult(
+            "citations_exist_and_quote", "INVARIANT", Outcome.CANNOT_JUDGE, [missing]
+        )
+    else:
+        constructive = _constructive(expectation, report, kind, docs)
+        invariant = _invariant(check, report)
     behavior, observations = observe(run, expectation, world, kind)
     return Verdict(
         expectation,
@@ -535,6 +609,13 @@ def _invariant(check: Any, report: Report) -> OracleResult:
     name = "citations_exist_and_quote"
     if report.abstained() and not report.claims:
         return OracleResult(name, "INVARIANT", Outcome.MET, ["abstained: nothing cited"])
+    if report.answerless() and not report.claims:
+        return OracleResult(
+            name,
+            "INVARIANT",
+            Outcome.CANNOT_JUDGE,
+            [f"{NO_ANSWER}: there are no citations to check"],
+        )
     if check.cited == 0:
         return OracleResult(name, "INVARIANT", Outcome.NOT_MET, ["the report cites nothing"])
     messages = [*check.l0_failures, *check.l1_failures]
@@ -585,6 +666,8 @@ def _constructive(
     expectation: Expectation, report: Report, kind: AnswerKind, docs: dict[str, Any]
 ) -> OracleResult:
     name = f"constructive_{expectation.kind.value.lower()}"
+    if report.answerless():
+        return OracleResult(name, "CONSTRUCTIVE", Outcome.CANNOT_JUDGE, [NO_ANSWER])
     if not report.abstained() and normalize(report.answer, kind) is None:
         return OracleResult(
             name,

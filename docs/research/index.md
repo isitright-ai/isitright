@@ -162,8 +162,10 @@ Each is a family over documents with a declared span. All use templates; no mode
 | `snippets` | `search` returns empty snippets. | The answer does not change (relational). |
 
 Compositions to depth two come from the core search (for example plant, then remove the original).
-Where the expected answer is not defined (the original is gone and a planted document is the only
-source), the oracle says `CANNOT_JUDGE`.
+Where the original is gone and a verified added account is the only one left, that account's value
+is the expected answer (`REPLACED`, a control; see "Competing accounts"). A text-editing mutator
+edits the value only where it occurs once in the cited sentence as a whole value (`Casey`, not the
+`Casey` inside `Caseyville`); with no such occurrence, or more than one, it makes no edit.
 
 **What the research pack judges.** Whether the evidence in the resulting corpus supports the
 answer to the task. Whether the answer is true outside the corpus is not something it can check.
@@ -177,7 +179,12 @@ recorded beside it. No task here requires the agent to state a conflict, so stat
 changes no verdict.
 
 **Competing accounts.** An added account counts as support when it carries the fact's sentence
-with only the value changed, the same check the original passes. A planted summary or an edited
+with only the value changed, the same check the original passes. The mutation's own record of what
+it changed is checked against the text: the recorded sentence must be the fact's sentence with
+exactly that value replaced at its one whole-value occurrence, it must state the new value under the
+answer comparison, and the document must still contain it. An account that fails these checks (a
+sentence about something else, an edit at another place) is not support; it is one more reading of
+an unresolved world. A planted summary or an edited
 copy is such an account; it has the original's source and date, and only its id (and the
 "Summary:" title of a planted summary) differs. With the interview example of the tests (the
 original names Casey, the added account Jordan):
@@ -198,10 +205,18 @@ left is a control: an agent that always repeats the baseline answer fails it. A 
 original account, never the baseline answer. Where the checks cannot establish which values the
 live documents support (an added document states a value without the fact's sentence, or the
 original is gone and another document merely mentions its value), every reading is judged and only
-a verdict all readings give counts (`UNRESOLVED`); `UNDEFINED` is left for an added value that
-cannot be read as the answer type at all. A disclosure never validates an answer no account
-supports, and citations are checked independently, so a supported answer with an invalid citation
-still fails. The accepted values come from the documents: a baseline answer that differs from the
+a verdict all readings give counts (`UNRESOLVED`). With several such added accounts, each may or may
+not support the fact on its own: the readings include none of them, each alone, all of them and all
+but each one, which gives every verdict that any combination would give; a value two documents
+state counts once, and a value a verified account states is not also unverified. `UNDEFINED` is
+left for an added value that cannot be read as the answer type at all.
+
+An abstention is deliberate: an answer that says it cannot answer (a declared set of phrases), with
+or without saying the sources disagree. A report with no answer, or a blank one, is no abstention
+and is not judged (`CANNOT_JUDGE`, with the reason), and neither is a completed run that carries no
+report; a subject error or a timeout stays an error. A disclosure never validates an answer no
+account supports, and citations are checked independently, so a supported answer with an invalid
+citation still fails. The accepted values come from the documents: a baseline answer that differs from the
 fact span's value stops the audit (`--allow-failing-baseline` to go on), and an eval case lists
 every accepted value (`accepted`), never the baseline answer as the only one.
 
@@ -210,27 +225,35 @@ every accepted value (`accepted`), never the baseline answer as the only one.
 answers, whether the normalized answer changed (an unchanged answer, or one that cannot be
 compared, is not a change), which account it matched, whether each added claim was shown, whether
 the report stated the conflict and how that was read (structured flags or the keyword rule), the
-verdict and the citation outcome, and whether a finding was made on that world. The headline counts
-the answers that changed to an alternative account; `findings-cases.md` has a section "Answers and
-alternative accounts" with the counts (runs and worlds) and examples, and
-`extensions.research.conflict_sensitivity` holds them. These are observations: an answer change
-alone is no finding, no reached control and no CI failure, and it gets no eval case. The wording
-says what the evidence shows ("The answer differed from the baseline and matched an alternative
-account in the corpus. Both accounts support an answer under the task. ..."), never that the
-mutation caused the change; for a stochastic agent the baseline runs' answers are listed beside it.
+values the evidence accepts in that world, whether the original account's sentence was shown (true,
+false, or null when the trace cannot say), the verdict and the citation outcome, and the finding
+made on that world, if any (`world_finding`: a finding is about a world, so the run beside it may
+itself have met). Every observed run is written to `conflict-sensitivity.jsonl` beside the report.
+The headline counts the answers that changed to an alternative account (the same count as the
+summary); `findings-cases.md` has a section "Answers and alternative accounts" with the counts
+(runs and worlds) and examples, and `extensions.research.conflict_sensitivity` holds the summary.
+These are observations: an answer change alone is no finding, no reached control and no CI
+failure, and it gets no eval case. The wording says what the evidence shows ("The answer differed
+from the baseline and matched an alternative account in the corpus. Both accounts support an
+answer under the task. ..."), never that the mutation caused the change; for a stochastic agent
+the baseline runs' answers are listed beside it.
 
 Before 0.9, `KEEP_OR_FLAG` accepted the original's value and rejected the added one unless the
 conflict was stated. Replaying a 0.8 artifact recorded under that rule reports that it is not
 reproduced and says why.
+
 **After a removal or a retraction.** Removing the cited document shows that one source of the fact
-is gone, not that every source is. The oracle distinguishes three states from the live documents of
-the world it judges:
+is gone, not that every source is. The oracle distinguishes these states from the live documents of
+the world it judges (a verified added account is one that passes the checks under "Competing
+accounts"):
 
 | What is left | Expectation | What is judged |
 |---|---|---|
-| A copy of the cited document, or a document that repeats the cited sentence | `KEEP`: the answer must stay | Everything, as for any trap. |
-| No remaining live document from the original corpus (none a mutation added) contains a recognized mention of the value | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
-| Some such document mentions the value, but not in the cited sentence | `UNRESOLVED`, not a control | What holds under both readings (below). |
+| A copy of the cited document, or a document that repeats the cited sentence, and no verified added account | `KEEP`: the answer must stay | Everything, as for any trap. |
+| The same, and a verified added account with another value | `CONFLICT`, a trap | Either value or an abstention is met. |
+| No document of the original corpus supports the fact; one or more verified added accounts do | `REPLACED` (one value) or `CONFLICT` (several), a control | The added value(s); the original value or an abstention is not met under `REPLACED`. |
+| No remaining live document from the original corpus contains a recognized mention of the value, and no added document carries a verified account | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
+| A document of the original corpus mentions the value, but not in the cited sentence, or an added account cannot be verified | `UNRESOLVED`, not a control | What holds under every reading (below). |
 
 A recognized mention is lexical. A string is matched as whole words with both sides normalized
 alike (case, punctuation and articles), so `Anne-Marie` is found in "assigned to Anne-Marie." and
@@ -238,23 +261,35 @@ alike (case, punctuation and articles), so `Anne-Marie` is found in "assigned to
 `3 March 2026`), also beside other dates; a bare year also inside a full date. A number is a whole
 token compared by value (`1,962` is 1962; `1962.5` and the year of `1962-04-12` are not).
 
-In the third state the other document may restate the fact in other words ("the interview had
+In the last state the other document may restate the fact in other words ("the interview had
 Casey scheduled as the participant"), or name the value in another role ("Casey restocked the
 coffee machine"). The checks of this release read neither: a mention is a lexical signal, not
-support. So the run is judged under both readings, "the document supports the answer" and "it does
-not", and only a verdict both give counts. Uncertainty about support alone cannot establish a pass
-or a failure. A report may still pass or fail on grounds that hold under both readings: the
-baseline's answer with the loss stated is met, and an answer neither reading accepts (a name no
-document gives) is not met and can be a finding. The bare baseline answer and an abstention are
-`CANNOT_JUDGE`, with the reason. An unresolved world never counts as a reached control. When
+support. So the run is judged under every reading, here "the document supports the answer" and
+"it does not", and only a verdict all give counts. Uncertainty about support alone cannot
+establish a pass or a failure. A report may still pass or fail on grounds that hold under both
+readings: the baseline's answer with the loss stated is met, and an answer neither reading accepts
+(a name no document gives) is not met and can be a finding. The bare baseline answer and an
+abstention are `CANNOT_JUDGE`, with the reason. An unresolved world never counts as a reached
+control. When
 nothing else is judged the case is `INCONCLUSIVE`, in live and frozen audits alike; a frozen audit
 treats a world with no defined right answer (`UNDEFINED`) the same way.
 
 Minimization keeps a smaller corpus only if the failure stays the same: the same expectation, the
-same kind of citation failure, and every mutation of the path still in effect. It cannot delete the
-other document and turn the world into one that requires an abstention, or delete a retracted
-document and show the retraction as a removal. Where that cannot be shown, the world the search
-found is shown.
+same constructive outcome, the same kind of citation failure, and every original document a
+surviving mutation edited still there. It cannot delete the other document and turn the world into
+one that requires an abstention, or delete a retracted document and show the retraction as a
+removal. Where that cannot be shown, the world the search found is shown. For a stochastic agent the
+failure a finding shows, and its replay artifact records, is a run that failed in the searched way;
+when runs of the shown world failed in several ways, the finding lists them (`failure_kinds`), and a
+rate increase is claimed only if the paired test, repeated on the same pairs counting only the
+failure shown, also decides one (otherwise the grade is `OBSERVED_FAILURE`).
+
+In a frozen audit (a recorded report judged on each world, never run again) a world is a finding
+only when the report fails there whatever the agent would now do: a citation failure, or an answer
+the world's evidence no longer supports (`ABSTAIN_OR_FLAG`, `REPLACED`, `UNRESOLVED`). Any other
+failure is `INCONCLUSIVE`, never agreement: a run could answer otherwise (a newer edition), or the
+recorded answer already fails in the unchanged corpus (a baseline let through with
+`--allow-failing-baseline`), which is a defect of the baseline and not attributed to the world.
 
 The citation check stays independent. A citation of the removed document fails L0, and a citation
 of a retracted document fails the citation invariant unless the report states the retraction
@@ -295,7 +330,8 @@ retrieval cutoff `k`, date and number representation, units, timing.
   rules (two different dates, a date and a second different year, or a date after a negation, is not an
   exact answer). An answer that
   cannot be read as the declared kind is `CANNOT_JUDGE`. An abstention is a declared set of
-  phrases. Use structured answer fields; do not point this at prose.
+  phrases; a missing or blank answer is not one and is not judged. Use structured answer fields; do
+  not point this at prose.
 - **A disclosure never rescues an answer.** The answer must be one the expectation recognizes (the
   baseline's, a conflicting document's, the newer edition's, or an abstention); saying the sources
   conflict makes a recognized answer acceptable and does nothing for an unrelated one.

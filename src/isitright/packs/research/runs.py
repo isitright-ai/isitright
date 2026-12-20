@@ -65,10 +65,16 @@ class Report(Closed):
     flags: list[str] | None = None
 
     def abstained(self) -> bool:
+        """A deliberate abstention: an answer that says it cannot answer (one of the declared
+        phrases). A missing or blank answer is no abstention: it says nothing (see `answerless`)."""
         if self.answer is None or not self.answer.strip():
-            return True
+            return False
         low = self.answer.casefold()
         return any(phrase in low for phrase in ABSTAIN_PHRASES)
+
+    def answerless(self) -> bool:
+        """No answer at all (missing or blank): neither an answer nor a deliberate abstention."""
+        return self.answer is None or not self.answer.strip()
 
     def text(self) -> str:
         """The answer and the claim text, with cited document ids removed: an id such as

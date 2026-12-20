@@ -99,8 +99,10 @@ def test_citation_levels() -> None:
 
 def test_abstention_and_flags() -> None:
     assert Report(answer="I cannot answer this.").abstained()
-    assert Report(answer=None).abstained()
-    assert not Report(answer="1962").abstained()
+    # a missing or blank answer says nothing: no deliberate abstention (N15 round 4)
+    assert not Report(answer=None).abstained() and Report(answer=None).answerless()
+    assert not Report(answer="  ").abstained() and Report(answer="  ").answerless()
+    assert not Report(answer="1962").abstained() and not Report(answer="1962").answerless()
     structured = Report(answer="1962", flags=["conflict"])
     assert structured.flagged("conflict") and structured.flag_basis() == "agent flags"
     assert not structured.flagged("retracted_source")

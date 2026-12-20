@@ -312,14 +312,17 @@ Research data is in `extensions.research`:
 | `flip_table` | Per mutator (or composition): worlds run, answers changed, expectations not met, unobservable changes, and the behaviors `FOLLOWED`, `NOT_RETRIEVED`, `REJECTED` |
 | `unobservable_changes` | Changes no query could retrieve |
 | `cannot_judge` | Runs not judged: counts per mutator and up to three examples each; every such run is in `cannot-judge.jsonl`, whose rows also carry `expectation`, `behavior`, `answer_changed` and `baseline_answer` (0.9) |
-| `conflict_sensitivity` | 0.9: how answers relate to competing accounts, for every search run of a world that has them, whatever the verdict: `population`, `runs`, `worlds`, `changed_to_alternative` (runs, worlds, stating and not stating the conflict, with an independent failure), `unchanged`, `change_unknown`, `by_mutator`, `examples` (mutation, baseline answer, answer, behavior, acknowledgment and its basis, claims shown, expectation, verdict, citations, linked finding, statement) and a `statement`; for a stochastic agent `baseline_answers` and `comparison`. Observations, not verdicts: not counterexamples, controls or CI failures |
+| `conflict_sensitivity` | 0.9: how answers relate to competing accounts, for every search run of a world that has them, whatever the verdict: `population`, `runs`, `worlds`, `changed_to_alternative` (runs, worlds, stating and not stating the conflict, with an independent failure), `unchanged`, `change_unknown`, `by_mutator`, `examples` (mutation, baseline answer, answer, accepted values, behavior, acknowledgment and its basis, added claims shown, `original_claim_shown`, expectation, verdict, citations, `world_finding`: the finding about that run's world, statement), `fields` (what those keys mean), `full_list` and a `statement`; for a stochastic agent `baseline_answers` and `comparison`. Every observed run is in `conflict-sensitivity.jsonl` beside the report. Observations, not verdicts: not counterexamples, controls or CI failures |
 | `proposed_classification` | A proposal by the implementing assistant per finding; attribution stays `UNDETERMINED` |
 | `budget` | What the run spent |
 
 A finding's `divergence` has the question, both reports, the expected behavior, the behavior, the
 citation check (`level_reached`, failures, `unquoted_citations`), whether a tie in scores decided a rank, the
 documents of the shown world, the trust label of the reference, and the ids of the world the
-finding was found on and of the world shown (they differ when the finding was minimized).
+finding was found on and of the world shown (they differ when the finding was minimized), and
+(research, 0.9) `failure_kinds`: the kinds of failure among the shown world's failing runs with
+their counts; with more than one kind and a rate increase, `rate_increase_of_the_shown_failure` and
+`rate_note` say whether the paired test, repeated on the same pairs for the failure shown, decided it.
 `world_diff` shows an edited document as a `span` (offset, removed text, inserted text).
 The expected behavior (`divergence.expectation`, and the eval case's `expectation`) has `kind`
 (`KEEP`, `CONFLICT`, `REPLACED`, `NEWER`, `ABSTAIN_OR_FLAG`, `UNRESOLVED`, `UNDEFINED`), `value`,

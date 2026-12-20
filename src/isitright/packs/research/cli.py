@@ -239,6 +239,7 @@ def check_command(
         audit.exports,
         audit.cannot_judge_rows,
         include_observed=export_observed,
+        sensitivity=audit.sensitivity_rows,
     )
     if record_runs is not None:
         record_runs.mkdir(parents=True, exist_ok=True)

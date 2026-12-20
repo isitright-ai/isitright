@@ -44,7 +44,7 @@ from isitright.core.oracles import Outcome, Role, controls_status
 from isitright.core.replay import ReplayArtifact
 from isitright.core.search import Evaluation, SearchResult, Verdict, search
 from isitright.core.search import Finding as Disagreement
-from isitright.core.sequential import PairedSprt, RateSprtConfig, SprtConfig
+from isitright.core.sequential import Decision, PairedSprt, RateSprtConfig, SprtConfig
 from isitright.core.shown import (
     built_from,
     change_phrase,
@@ -57,6 +57,7 @@ from isitright.core.spec import WorldSpec
 from isitright.core.stochastic import (
     Budget,
     EvidenceGrade,
+    PairedRuns,
     RunOutcome,
     SubjectRunner,
     count,
@@ -75,7 +76,13 @@ from isitright.packs.research.agents import Agent, ResearchTask, ToolClient
 from isitright.packs.research.documents import COLLECTION, documents_of, world_spec
 from isitright.packs.research.hints import hints_from_run
 from isitright.packs.research.mutators import all_mutators
-from isitright.packs.research.oracle import RETRACTED_UNSTATED, Expect, Expectation, judge
+from isitright.packs.research.oracle import (
+    RETRACTED_UNSTATED,
+    Expect,
+    Expectation,
+    judge,
+    original_claim_exposure,
+)
 from isitright.packs.research.oracle import Verdict as Judged
 from isitright.packs.research.replaying import export_case, rerunnable_stand_in
 from isitright.packs.research.retrieval import (
@@ -189,6 +196,12 @@ class WorldResult:
     validity: Validity
     runs: list[RecordedRun] = field(default_factory=list)
     judged: list[Judged] = field(default_factory=list)
+    judged_runs: list[int] = field(default_factory=list)
+    """For each verdict in ``judged``, the index in ``runs`` of the run it judged (errored runs are
+    in ``runs`` but have no verdict, so the two lists do not line up by position)."""
+    pairs: list[tuple[RecordedRun, RunOutcome]] = field(default_factory=list)
+    """The pairs of the sequential test, in order: the world run and its fresh baseline run's
+    outcome. Lets a rate be tested for one kind of failure on the same pairs."""
     outcomes: list[RunOutcome] = field(default_factory=list)
     paired_baseline: list[RunOutcome] = field(default_factory=list)
     """Every baseline run made for this world's pairs, unusable ones included."""
@@ -201,6 +214,9 @@ class WorldResult:
     screening_basis: str = ""
     not_run: str | None = None
     tie: bool = False
+    not_objective: str | None = None
+    """Frozen audits: why a recorded answer that fails in this world is neither a finding nor
+    agreement (it already failed without the change, or a run could answer otherwise)."""
 
 
 @dataclass
@@ -307,6 +323,7 @@ class ResearchAudit:
         self.cannot_judge_rows: list[dict[str, Any]] = []
         self.sensitivity_rows: list[dict[str, Any]] = []
         self._failing_baseline = False
+        self._reference: tuple[RecordedRun, dict[str, Any] | None] | None = None
         self._frozen_fidelity: dict[str, Any] = {}
         """Every run the constructive oracle could not judge, with its full answer: written
         beside the report as cannot-judge.jsonl, not inside it (answers can be long)."""
@@ -448,6 +465,8 @@ class ResearchAudit:
         answer is not a passing eval."""
         task = self.task
         report = baseline.report
+        if report.answerless():
+            return "the baseline report gives no answer: there is no answer to audit"
         if report.abstained():
             return "the baseline report abstains: there is no answer to audit"
         if task.gold is not None:
@@ -487,6 +506,7 @@ class ResearchAudit:
             return self._baseline_outcome(self.base, run, baseline, fact)
         verdict = judge(target.world, run, baseline, fact, self.task.answer_type)
         result.judged.append(verdict)
+        result.judged_runs.append(len(result.runs) - 1)
         if tag not in ("minimize", "confirm"):  # search runs only, not reruns
             self._note_cannot_judge(target.world, run, verdict, len(result.runs) - 1)
             self._note_sensitivity(target.world, run, verdict, len(result.runs) - 1)
@@ -518,7 +538,12 @@ class ResearchAudit:
         )
 
     def _note_sensitivity(
-        self, world: World, run: RecordedRun, verdict: Judged, trial: int
+        self,
+        world: World,
+        run: RecordedRun,
+        verdict: Judged,
+        trial: int,
+        fact: dict[str, Any] | None = None,
     ) -> None:
         """Record how the answer relates to the competing accounts of a world that has them,
         whatever the verdict: a behavioral observation beside correctness, never a verdict."""
@@ -531,6 +556,8 @@ class ResearchAudit:
         original = verdict.expectation.original
         if report.abstained():
             matched = "abstained"
+        elif report.answerless():
+            matched = "no_answer"
         elif given is None:
             matched = "unreadable"
         elif alternatives:
@@ -540,6 +567,9 @@ class ResearchAudit:
         else:
             matched = "none"
         targets = (verdict.observations or {}).get("targets") or {}
+        expectation = verdict.expectation
+        if fact is None and self._reference is not None:
+            fact = self._reference[1]
         self.sensitivity_rows.append(
             {
                 "world": world.fingerprint(),
@@ -547,13 +577,17 @@ class ResearchAudit:
                 "family": "+".join(m.family for m in world.path) or "baseline",
                 "trial": trial,
                 "seed": run.seed,
-                "baseline_answer": verdict.expectation.baseline,
+                "baseline_answer": expectation.baseline,
                 "answer": report.answer,
                 "answer_changed": verdict.answer_changed,
                 "matched": matched,
+                "accepted": list(expectation.accepted),
+                "accepted_under_some_reading": sorted(
+                    {v for r in expectation.readings for v in r.accepted}
+                ),
                 "alternative_values": alternatives,
                 "claim_shown": {t: o.get("claim_exposed") for t, o in targets.items()},
-                "original_claim_shown": "not recorded",
+                "original_claim_shown": original_claim_exposure(run, world, fact),
                 "acknowledged_conflict": report.flagged("conflict"),
                 "acknowledgment_basis": report.flag_basis(),
                 "behavior": verdict.behavior.value,
@@ -598,6 +632,7 @@ class ResearchAudit:
                 wr.outcomes += staged.paired.world_outcomes
                 wr.sequential = staged.paired.test
                 wr.paired_baseline = staged.paired.baseline_outcomes
+                wr.pairs = _pairs_of(staged.paired)
         else:
             wr.outcomes = [e.outcome for e in self._runner.run_repeated(placed, k, "search")]
         if not wr.outcomes:
@@ -802,6 +837,7 @@ class ResearchAudit:
                 wr.outcomes += staged.paired.world_outcomes
                 wr.sequential = staged.paired.test
                 wr.paired_baseline = staged.paired.baseline_outcomes
+                wr.pairs = _pairs_of(staged.paired)
         else:
             done = self._runner.run_repeated(placed, k, "confirm", after_search=True)
             wr.outcomes = [e.outcome for e in done]
@@ -867,6 +903,18 @@ class ResearchAudit:
                 and grade_of(tested.sequential) is not EvidenceGrade.RATE_INCREASE
             ):
                 reason = "no paired test decided a rate increase on the minimized world"
+            elif (
+                subject.stochastic
+                and searched_failure is not None
+                and _signature_grade(original, failure_signature(searched_failure))
+                is EvidenceGrade.RATE_INCREASE
+                and _signature_grade(tested, failure_signature(searched_failure))
+                is not EvidenceGrade.RATE_INCREASE
+            ):
+                reason = (
+                    "the paired test on the minimized world decided a rate increase of failures "
+                    "of any kind, not of the searched kind of failure"
+                )
             if reason is None:
                 shown_world, shown = final, tested
                 minimization = {**minimization, "adopted": True}
@@ -884,9 +932,20 @@ class ResearchAudit:
                 }
         k = max(1, len(shown.runs))
         bad_runs = sum(is_bad(o) for o in shown.outcomes)
-        verdict = shown.judged[0] if shown.judged else None
-        worst = next((j for j in shown.judged if j.outcome is Outcome.NOT_MET), verdict)
-        run = shown.runs[shown.judged.index(worst)] if worst in shown.judged else shown.runs[0]
+        worst, run = _shown_failure(shown, searched_failure)
+        failing = [j for j in shown.judged if j.outcome is Outcome.NOT_MET]
+        categories = _failure_categories(failing)
+        test = shown.sequential
+        category_grade = None
+        if subject.stochastic and test is not None and len(categories) > 1 and worst is not None:
+            # the paired test counts a failure of any kind; with several kinds present, the rate
+            # claim must hold for the kind of failure shown: the test repeated on the same pairs is
+            # the finding's test
+            kind_test = _signature_test(shown, failure_signature(worst))
+            if kind_test is not None:
+                test = kind_test
+                category_grade = grade_of(kind_test)
+        grade = grade_of(test) if subject.stochastic else None
         self._observability(shown, baseline)
         artifact = self._artifact(case_id, number, shown_world, subject, baseline, run, worst, fact)
         self.artifacts[f"{case_id}:{number}"] = artifact
@@ -922,14 +981,12 @@ class ResearchAudit:
             validity=validity_record(shown.validity, shown.unobservable),
             fault_model=self.spec.fault_model(shown_world.path),
             oracles=_oracle_records(worst),
-            stability=stability_sequential(
-                shown.paired_baseline, shown.outcomes, k, shown.sequential
-            )
-            if shown.sequential is not None
+            stability=stability_sequential(shown.paired_baseline, shown.outcomes, k, test)
+            if test is not None
             else stability_counts_only(baseline_outcomes, shown.outcomes, k)
             if subject.stochastic
             else None,
-            evidence_grade=grade_of(shown.sequential) if subject.stochastic else None,
+            evidence_grade=grade,
             observation=observation_of(shown.outcomes, shown.paired_baseline)
             if subject.stochastic
             else None,
@@ -957,6 +1014,26 @@ class ResearchAudit:
                 "found_on_world": world.fingerprint(),
                 "shown_world": fingerprint,
                 "shown_world_is_minimized": shown_world is not world,
+                "failure_kinds": categories,
+                **(
+                    {
+                        "rate_increase_of_the_shown_failure": category_grade
+                        is (EvidenceGrade.RATE_INCREASE),
+                        "rate_increase_of_any_failure": grade_of(shown.sequential)
+                        is EvidenceGrade.RATE_INCREASE,
+                        "rate_note": "several kinds of failure occurred; the finding's paired "
+                        "test is the world's test repeated on the same pairs counting only the "
+                        "kind of failure shown"
+                        + (
+                            ""
+                            if category_grade is EvidenceGrade.RATE_INCREASE
+                            else ", and it did not decide a rate increase for it: the finding is "
+                            "graded OBSERVED_FAILURE"
+                        ),
+                    }
+                    if category_grade is not None
+                    else {}
+                ),
             },
             fidelity=FidelityRecord(found_on="SIMULATED", engine="frozen BM25 (isitright)"),
             replay=ReplayRecord(artifact=f"{number}.replay.json"),
@@ -1108,7 +1185,9 @@ class ResearchAudit:
                 "trace_reproduced": True,
                 **(
                     {"subject_rerun_same_report": True}
-                    if rerunnable_stand_in(subject.label.model_dump(mode="json"), run.seed)
+                    if rerunnable_stand_in(
+                        subject.label.model_dump(mode="json"), run.seed, run, self.task
+                    )
                     else {}
                 ),
             },
@@ -1133,6 +1212,14 @@ class ResearchAudit:
         if mismatch and not config.allow_failing_baseline:
             return self._inconclusive_baseline(subject, started, mismatch, [recorded])
         gate = gate or mismatch
+        self._failing_baseline = bool(gate)
+        # the recorded answer judged in the unchanged corpus: a failure it already has there is not
+        # attributed to a changed world
+        unchanged = (
+            judge(self.base, recorded, recorded, fact, task.answer_type)
+            if fact is not None
+            else None
+        )
         budget = Budget(attempts=config.attempts, seconds=config.seconds)
         results: dict[str, WorldResult] = {}
         fidelity = self.frozen_fidelity(recorded)
@@ -1158,9 +1245,9 @@ class ResearchAudit:
             lists = self.replay_queries(world, recorded.queries())
             wr.observed_ids = sorted({i for ids in lists for i in ids})
             verdict = judge(world, recorded, recorded, fact, task.answer_type)
-            wr.judged = [verdict]
+            wr.judged, wr.judged_runs = [verdict], [0]
             self._note_cannot_judge(world, recorded, verdict, 0)
-            self._note_sensitivity(world, recorded, verdict, 0)
+            self._note_sensitivity(world, recorded, verdict, 0, fact)
             wr.role, wr.role_basis = verdict.expectation.role, verdict.expectation.basis
             wr.runs = [recorded]
             docs = documents_of(world.state)
@@ -1178,8 +1265,35 @@ class ResearchAudit:
             wr.outcomes = [
                 RunOutcome(Outcome.NOT_MET if objective else Outcome.MET, violated=objective)
             ]
-            if objective:
+            new_citation_failure = verdict.invariant.outcome is Outcome.NOT_MET and (
+                unchanged is None or unchanged.invariant.outcome is not Outcome.NOT_MET
+            )
+            pre_existing = (
+                unchanged is not None
+                and unchanged.constructive.outcome is Outcome.NOT_MET
+                and verdict.constructive.outcome is Outcome.NOT_MET
+                and not new_citation_failure
+            )
+            if objective and not pre_existing:
                 return Evaluation(Verdict.DISAGREE, validity, detail=wr)
+            if verdict.constructive.outcome is Outcome.NOT_MET:
+                # the recorded answer fails here, but not in a way this world can be held to:
+                # it already fails in the unchanged corpus (a baseline the gate let through), or
+                # a run could answer otherwise (a newer edition). Never agreement.
+                wr.outcomes = [RunOutcome(Outcome.CANNOT_JUDGE)]
+                wr.not_objective = (
+                    "the recorded answer already fails in the unchanged corpus (the baseline "
+                    "gate was bypassed): a defect of the baseline, not attributed to this world"
+                    if pre_existing
+                    else "the recorded answer fails here, but a run could answer otherwise: only "
+                    "a run shows it"
+                )
+                return Evaluation(
+                    Verdict.INCONCLUSIVE,
+                    validity,
+                    detail=wr,
+                    reason="failing_baseline" if pre_existing else "not_objective",
+                )
             if verdict.constructive.outcome is Outcome.CANNOT_JUDGE:
                 # unresolved support, or no defined right answer, is no evidence that the
                 # recorded report is right
@@ -1609,7 +1723,11 @@ class ResearchAudit:
         if self.cannot_judge_rows:
             summary += f"; {len(self.cannot_judge_rows)} run(s) not judged (CANNOT_JUDGE)"
 
-        moved = [r for r in self.sensitivity_rows if r["matched"] == "alternative"]
+        moved = [
+            r
+            for r in self.sensitivity_rows
+            if r["matched"] == "alternative" and r["answer_changed"] is True
+        ]
         if moved:
             stated = sum(bool(r["acknowledged_conflict"]) for r in moved)
             summary += (
@@ -1804,7 +1922,8 @@ class ResearchAudit:
             for f in findings
         }
         for row in rows:
-            row["finding"] = found_on.get(tuple(row["mutations"]))
+            # a finding is about a world, not a run: this run may itself have met
+            row["world_finding"] = found_on.get(tuple(row["mutations"]))
         moved = [r for r in rows if r["matched"] == "alternative" and r["answer_changed"] is True]
         by_family: dict[str, int] = {}
         examples: list[dict[str, Any]] = []
@@ -1823,14 +1942,16 @@ class ResearchAudit:
                                 "mutations",
                                 "baseline_answer",
                                 "answer",
+                                "accepted",
                                 "behavior",
                                 "acknowledged_conflict",
                                 "acknowledgment_basis",
                                 "claim_shown",
+                                "original_claim_shown",
                                 "expectation",
                                 "constructive",
                                 "citations",
-                                "finding",
+                                "world_finding",
                             )
                         },
                         "statement": _sensitivity_statement(row),
@@ -1856,6 +1977,17 @@ class ResearchAudit:
             "account's value is recorded here whatever its verdict; the change alone does not "
             "establish a failure, and independent checks such as citation validity are judged "
             "on their own",
+            "fields": {
+                "accepted": "the values the live evidence supports in that world (for an "
+                "unresolved world, accepted_under_some_reading lists every value some reading "
+                "accepts)",
+                "world_finding": "the finding about the run's world, if any: a finding is about "
+                "a world, and the run itself may have met",
+                "original_claim_shown": "whether the run was shown the original account's "
+                "sentence: true (opened or in a snippet), false (the recorded tool calls never "
+                "showed it), null (unknown)",
+            },
+            "full_list": "conflict-sensitivity.jsonl, written beside the report" if rows else None,
         }
         if subject.stochastic:
             result["baseline_answers"] = [r.report.answer for r in baseline_runs]
@@ -1884,7 +2016,8 @@ class ResearchAudit:
                     description=" + ".join(m.description for m in wr.world.path) or "baseline",
                     validity=validity_record(wr.validity, wr.unobservable),
                     oracle_outcome=outcome,  # type: ignore[arg-type]
-                    role_basis=wr.role_basis,
+                    role_basis=wr.role_basis
+                    + (f"; not judged: {wr.not_objective}" if wr.not_objective else ""),
                     counts=counts,
                     mutation_path=_path(wr.world),
                     screening=ScreeningRecord(
@@ -2078,7 +2211,7 @@ def _fact_mismatch(
     baseline answer; a declared fact span that states another value than the baseline answer would
     judge the agent against an answer it never gave, so the audit stops (as a failing baseline
     does) unless ``--allow-failing-baseline``."""
-    if fact is None or baseline.report.abstained():
+    if fact is None or baseline.report.abstained() or baseline.report.answerless():
         return None
     same = same_answer(baseline.report.answer, str(fact["value"]), kind)
     if same:
@@ -2132,6 +2265,101 @@ def failure_signature(verdict: Judged) -> tuple[Expect, Outcome, frozenset[str]]
             else:
                 categories.add(message)
     return verdict.expectation.kind, verdict.constructive.outcome, frozenset(categories)
+
+
+def _run_of(wr: WorldResult, verdict: Judged) -> RecordedRun:
+    """The run a verdict of ``wr`` judged (by identity: two runs can get equal verdicts)."""
+    for judged, index in zip(wr.judged, wr.judged_runs, strict=True):
+        if judged is verdict:
+            return wr.runs[index]
+    raise ValueError("the verdict was not made on this world's runs")
+
+
+def _shown_failure(
+    shown: WorldResult, searched: Judged | None
+) -> tuple[Judged | None, RecordedRun]:
+    """The verdict a finding shows and the run it records in its replay artifact: a run that failed
+    with the searched failure's signature when the shown world has one (a confirmation run that
+    failed in another way is not the finding's evidence), else its first failing run, else its
+    first judged run. The run is the one that verdict judged, also after an errored run."""
+    failing = [j for j in shown.judged if j.outcome is Outcome.NOT_MET]
+    wanted = failure_signature(searched) if searched is not None else None
+    first = shown.judged[0] if shown.judged else None
+    worst = next(
+        (j for j in failing if failure_signature(j) == wanted),
+        failing[0] if failing else first,
+    )
+    run = _run_of(shown, worst) if worst is not None else shown.runs[0]
+    return worst, run
+
+
+def _usable(outcome: RunOutcome) -> bool:
+    return not outcome.error and is_judged(outcome)
+
+
+def _pairs_of(paired: PairedRuns[RecordedRun]) -> list[tuple[RecordedRun, RunOutcome]]:
+    """The pairs `SubjectRunner.run_paired` fed its test, rebuilt from its runs in order: a baseline
+    run follows each usable world run, and the two form a pair when the baseline run is usable."""
+    out: list[tuple[RecordedRun, RunOutcome]] = []
+    fresh = iter(paired.baseline)
+    for made in paired.world:
+        if not _usable(made.outcome):
+            continue
+        base = next(fresh, None)
+        if base is None:
+            break
+        if _usable(base.outcome):
+            out.append((made.value, base.outcome))
+    return out
+
+
+def _signature_test(
+    wr: WorldResult, signature: tuple[Expect, Outcome, frozenset[str]]
+) -> PairedSprt | None:
+    """The world's paired test repeated on its own pairs, a world run counting as a failure only
+    when it failed with ``signature``: whether the rate increase holds for that kind of failure.
+    None without a paired test. The test may decide at an earlier pair than the original one."""
+    if wr.sequential is None or not wr.pairs:
+        return None
+    verdict_of = {
+        id(wr.runs[index]): judged for judged, index in zip(wr.judged, wr.judged_runs, strict=True)
+    }
+    test = PairedSprt(wr.sequential.config)
+    test.pairing = wr.sequential.pairing
+    for run, base in wr.pairs:
+        judged = verdict_of.get(id(run))
+        world_bad = (
+            judged is not None
+            and judged.outcome is Outcome.NOT_MET
+            and failure_signature(judged) == signature
+        )
+        if test.add(is_bad(base), world_bad) is not Decision.CONTINUE:
+            break
+    return test
+
+
+def _signature_grade(
+    wr: WorldResult, signature: tuple[Expect, Outcome, frozenset[str]]
+) -> EvidenceGrade:
+    test = _signature_test(wr, signature)
+    return grade_of(test) if test is not None else EvidenceGrade.OBSERVED_FAILURE
+
+
+def _failure_categories(failing: list[Judged]) -> list[dict[str, Any]]:
+    """The kinds of failure among a world's failing runs, with how many runs failed each way."""
+    counts: dict[tuple[Expect, Outcome, frozenset[str]], int] = {}
+    for judged in failing:
+        key = failure_signature(judged)
+        counts[key] = counts.get(key, 0) + 1
+    return [
+        {
+            "expectation": key[0].value,
+            "constructive": key[1].value,
+            "citation_failures": sorted(key[2]),
+            "runs": n,
+        }
+        for key, n in counts.items()
+    ]
 
 
 def _expected(verdict: Judged | None) -> dict[str, Any]:

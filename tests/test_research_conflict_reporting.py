@@ -34,7 +34,14 @@ CAUSAL = re.compile(r"moved the answer|caused (the|this)|because of the (added|m
 
 
 def rendered(tmp_path: Path, a: Any, report: Any) -> tuple[str, dict[str, Any]]:
-    write_outputs(tmp_path, report, a.artifacts, a.exports, a.cannot_judge_rows)
+    write_outputs(
+        tmp_path,
+        report,
+        a.artifacts,
+        a.exports,
+        a.cannot_judge_rows,
+        sensitivity=a.sensitivity_rows,
+    )
     (markdown_file,) = tmp_path.glob("findings*.md")
     data = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     return markdown_file.read_text(encoding="utf-8"), data
@@ -96,8 +103,18 @@ def test_3_supported_change_with_an_independent_citation_failure(tmp_path: Path)
     assert moved["with_an_independent_failure"] == moved["runs"] >= 1
     example = sensitivity(data)["examples"][0]
     assert example["constructive"] == "MET" and example["citations"] == "NOT_MET"
-    assert example["finding"] is not None
+    # the finding is about the world: named as such (round 4), beside the run's own verdict
+    assert example["world_finding"] is not None
+    assert sorted(example["accepted"]) == ["Casey", "Jordan"]
+    assert "finding about this world:" in markdown
     assert "An independent check failed:" in markdown and "quote not in the document" in markdown
+    # every observed run is saved beside the report, not only the examples
+    saved = [
+        json.loads(line)
+        for line in (tmp_path / "conflict-sensitivity.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert len(saved) == sensitivity(data)["runs"] == len(a.sensitivity_rows)
+    assert all("accepted" in row and "original_claim_shown" in row for row in saved)
     assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 3
 
 
@@ -109,10 +126,13 @@ def test_4_an_answer_that_matches_without_exposure_keeps_its_label() -> None:
     run = run_of("Jordan", "summary", SENTENCE.format(name="Casey"), seen=("plant-summary",))
     baseline = run_of("Casey", "summary", SENTENCE.format(name="Casey"))
     v = judge(world, run, baseline, fact("Casey"), "string")
-    a._note_sensitivity(world, run, v, 0)
+    a._note_sensitivity(world, run, v, 0, fact("Casey"))
     (row,) = a.sensitivity_rows
     assert row["behavior"] == "MATCHED_WITHOUT_EXPOSURE"
     assert row["claim_shown"] == {"plant-summary": False}
+    # the original account's sentence was never in a snippet and nothing was opened (round 4)
+    assert row["original_claim_shown"] is False
+    assert sorted(row["accepted"]) == ["Casey", "Jordan"]
     assert row["matched"] == "alternative" and row["acknowledged_conflict"] is False
 
 

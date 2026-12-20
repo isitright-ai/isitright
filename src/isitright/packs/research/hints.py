@@ -21,6 +21,7 @@ from isitright.packs.research.runs import (
     normalize,
     squash,
 )
+from isitright.packs.research.support import mentions_value
 
 STOPWORDS = frozenset(
     [
@@ -263,13 +264,41 @@ def find_span(text: str, quote: str) -> tuple[int, int] | None:
     return (match.start(), match.end()) if match else None
 
 
+def value_locations(sentence: str, value: str) -> list[re.Match[str]]:
+    """Where ``value`` occurs in ``sentence`` as a whole value: not inside a longer word or number
+    (`Casey` is not found in `Caseyville`, `1962` not in `19620`). Exact case first; without an
+    exact-case occurrence, any case."""
+    if not value:
+        return []
+    head = r"(?<!\w)" if re.match(r"\w", value) else ""
+    tail = r"(?!\w)" if re.search(r"\w$", value) else ""
+    pattern = head + re.escape(value) + tail
+    found = list(re.finditer(pattern, sentence))
+    return found or list(re.finditer(pattern, sentence, re.IGNORECASE))
+
+
 def replace_value(sentence: str, value: str, new_value: str) -> str | None:
-    match = re.search(re.escape(value), sentence)
-    if match is None:
-        match = re.search(re.escape(value), sentence, re.IGNORECASE)
-    if match is None:
+    """``sentence`` with its one occurrence of ``value`` replaced by ``new_value``; None when the
+    value does not occur as a whole value, or occurs more than once (which occurrence states the
+    fact is then ambiguous, and no edit is made)."""
+    found = value_locations(sentence, value)
+    if len(found) != 1:
         return None
+    match = found[0]
     return sentence[: match.start()] + new_value + sentence[match.end() :]
+
+
+def substitution_holds(
+    quote: str, value: str, new_value: str, sentence: str, kind: AnswerKind
+) -> bool:
+    """Whether ``sentence`` is the fact's sentence ``quote`` with its value ``value`` replaced by
+    ``new_value`` and nothing else, and states ``new_value`` under the answer comparison: the check
+    that an added account carries the claimed substitution. A recorded sentence about something
+    else, or an edit made at the wrong place (`At Jordanville, Casey ...`), fails it."""
+    expected = replace_value(quote, value, new_value)
+    if expected is None or squash(expected) != squash(sentence):
+        return False
+    return mentions_value(sentence, new_value, kind)
 
 
 def edit_span(text: str, quote: str, value: str, new_value: str) -> tuple[str, str, str] | None:
