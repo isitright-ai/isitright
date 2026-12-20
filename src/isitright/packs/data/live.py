@@ -71,7 +71,7 @@ from isitright.core.stochastic import (
 )
 from isitright.core.subjects import Cost, SubjectKind
 from isitright.core.world import diff_states
-from isitright.packs.data.adapters import AgentRun, DataAgent
+from isitright.packs.data.adapters import AgentRun, DataAgent, SubprocessAgent
 from isitright.packs.data.audit import DataAudit, _path, validity_record
 from isitright.packs.data.comparison import undefined_answer
 from isitright.packs.data.hints import harvest_program_hints
@@ -844,12 +844,7 @@ def _report(
                             ),
                             "max_rows": audit.config.max_rows or audit.task.max_rows,
                         },
-                        # Names only: no values, and none of the factory's keyword arguments.
-                        "agent": {
-                            "name": agent.name,
-                            "timeout_seconds": getattr(agent, "timeout_seconds", None),
-                            "pass_env": sorted(getattr(agent, "pass_env", ())),
-                        },
+                        "agent": _agent_provenance(agent),
                         "budget_limits": budget.to_json()["limits"],
                     },
                     dependencies={
@@ -864,6 +859,19 @@ def _report(
             }
         },
     )
+
+
+def _agent_provenance(agent: DataAgent) -> dict[str, Any]:
+    """The agent's name and, for the subprocess adapter only, its timeout and the names of the
+    variables it receives: never values, the factory's keyword arguments or another agent's
+    attributes, which the `DataAgent` protocol does not define."""
+    if isinstance(agent, SubprocessAgent):
+        return {
+            "name": agent.name,
+            "timeout_seconds": agent.timeout_seconds,
+            "pass_env": sorted(agent.pass_env),
+        }
+    return {"name": agent.name, "timeout_seconds": None, "pass_env": []}
 
 
 NOT_MET: Literal["NOT_MET"] = "NOT_MET"

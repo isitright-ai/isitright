@@ -59,6 +59,7 @@ def write_case_report(
     """Write requested formats plus the fixture and replay artifact; return the paths. The audit
     record of the case is written too (``record=False`` inside a suite, which has one record), and
     is not among the paths."""
+    _require_one_finding(result)
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -89,6 +90,8 @@ def write_suite_report(
     output_dir: str | Path,
     report_format: ReportFormat = ReportFormat.BOTH,
 ) -> list[Path]:
+    for case in result.cases:
+        _require_one_finding(case)
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     prepared: list[CaseReport] = []
@@ -119,6 +122,14 @@ def write_suite_report(
     written.extend(case_files)
     write_audit_record(report, destination)
     return written
+
+
+def _require_one_finding(case: CaseReport) -> None:
+    if len(case.findings) > 1:
+        raise ValueError(
+            f"case {case.case_id!r} has {len(case.findings)} findings; the SQL report writer "
+            "supports one finding per case and writes one replay artifact per case"
+        )
 
 
 def _suite_relative(case: CaseReport, folder: Path, destination: Path) -> CaseReport:

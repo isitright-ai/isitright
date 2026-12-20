@@ -389,6 +389,7 @@ def test_sql_suite_report_names_artifacts_relative_to_the_suite_report(tmp_path:
         artifact = tmp_path / replay["artifact"]
         assert artifact.is_file(), replay["artifact"]
         assert replay["artifact_sha256"] == _sha256_of(artifact)
+        assert json.loads(artifact.read_text(encoding="utf-8"))["case_id"] == case["case_id"]
         artifacts.append(replay["artifact"])
     assert artifacts[0] != artifacts[1]
     assert all(name.startswith("cases/") for name in artifacts)
@@ -424,3 +425,45 @@ def test_research_frozen_subject_records_one_run_and_no_paired_test() -> None:
     )
     assert live["runs"] == 4 and live["sprt"] is not None
     assert frozen["runs"] == 1 and frozen["sprt"] is None
+
+
+def test_sql_writer_refuses_a_case_with_several_findings(tmp_path: Path) -> None:
+    from isitright.packs.sql.reports import write_case_report, write_suite_report
+    from tests.factories import make_audit
+
+    case = _counterexample_case("many", generated=False)
+    case.findings.append(case.findings[0].model_copy(update={"finding_id": "many:2"}))
+    with pytest.raises(ValueError, match="one finding per case"):
+        write_case_report(case, tmp_path / "case")
+    with pytest.raises(ValueError, match="one finding per case"):
+        write_suite_report(make_audit(case), tmp_path / "suite")
+    assert not (tmp_path / "case").exists() and not (tmp_path / "suite").exists()
+
+
+def test_live_data_agent_provenance_reads_only_the_subprocess_adapter() -> None:
+    from isitright.packs.data.adapters import SubprocessAgent
+    from isitright.packs.data.live import _agent_provenance
+
+    class Custom:
+        name = "custom"
+        model = ""
+        pass_env = ("API_KEY=secret",)
+        timeout_seconds = 5
+
+    class Broken(Custom):
+        pass_env = None  # type: ignore[assignment]
+
+    assert _agent_provenance(Custom()) == {  # type: ignore[arg-type]
+        "name": "custom",
+        "timeout_seconds": None,
+        "pass_env": [],
+    }
+    assert _agent_provenance(Broken())["pass_env"] == []  # type: ignore[arg-type]
+    known = SubprocessAgent("m:f", pass_env=("B", "A"), timeout_seconds=7.0, name="n")
+    assert _agent_provenance(known) == {"name": "n", "timeout_seconds": 7.0, "pass_env": ["A", "B"]}
+
+
+def test_agents_run_seed_help_states_the_seed_boundary() -> None:
+    result = CliRunner().invoke(app, ["agents", "run", "--help"], terminal_width=200)
+    text = " ".join(result.output.replace("\u2502", " ").split())
+    assert "Not passed to the external agent" in text
