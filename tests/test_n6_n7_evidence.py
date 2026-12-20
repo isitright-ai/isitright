@@ -464,6 +464,9 @@ def test_live_data_agent_provenance_reads_only_the_subprocess_adapter() -> None:
 
 
 def test_agents_run_seed_help_states_the_seed_boundary() -> None:
-    result = CliRunner().invoke(app, ["agents", "run", "--help"], terminal_width=200)
-    text = " ".join(result.output.replace("\u2502", " ").split())
-    assert "Not passed to the external agent" in text
+    import typer.main
+
+    group = typer.main.get_command(app)
+    option = next(p for p in group.commands["agents"].commands["run"].params if p.name == "seed")  # type: ignore[attr-defined]
+    assert option.help is not None
+    assert "Not passed to the external agent" in option.help
