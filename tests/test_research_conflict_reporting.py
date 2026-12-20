@@ -339,6 +339,7 @@ def test_stochastic_minimization_does_not_swap_a_constructive_failure_for_a_cita
     assert composed
     for f in composed:
         assert {m.family for m in f.mutation_path} == {"out_of_scope", "retract"}
+        assert "not_adopted" not in f.minimization  # the search never picked another failure
         constructive = next(o for o in f.oracles if o.kind == "CONSTRUCTIVE")
         assert constructive.outcome == "NOT_MET"
 
@@ -423,3 +424,38 @@ def test_a_live_audit_of_only_unobservable_worlds_is_inconclusive() -> None:
     assert report.findings == []
     assert report.divergence_status.value == "INCONCLUSIVE"
     assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 4
+
+
+def test_deterministic_minimization_drops_what_it_can_and_keeps_the_failure() -> None:
+    """A cited bystander stays (its removal would add a citation failure) while an irrelevant
+    document goes: the minimized world is adopted, nothing is rejected after the fact."""
+    from isitright.packs.research.agents import ResearchTask
+    from isitright.packs.research.audit import AuditConfig, ResearchAudit
+    from isitright.packs.research.runs import Citation, Claim, Report
+
+    from .research_conflict_agents import Stays
+    from .test_research_removed_support import TASK_JSON, documents
+
+    class StaysTwo(Stays):
+        def run(self, tools: Any, task: Any, seed: int) -> Report:
+            report = super().run(tools, task, seed)
+            extra = Citation(
+                doc_id="filler", quote="Parking spaces are assigned by the front desk."
+            )
+            return report.model_copy(
+                update={"claims": [*report.claims, Claim(text="p", citations=[extra])]}
+            )
+
+    docs = [
+        *documents("paraphrase"),
+        {"id": "extra", "title": "Lunch", "date": "2026-01-03", "text": "Lunch is at one."},
+    ]
+    a = ResearchAudit(
+        make_state(docs, cutoff="2026-12-31"),
+        ResearchTask.model_validate(TASK_JSON),
+        AuditConfig(mutators=[Retract()], depth=1),
+    )
+    (finding,) = a.check(a.stand_in(StaysTwo())).findings
+    shown = {d["id"] for d in finding.divergence["documents_in_world"]}
+    assert "filler" in shown and "extra" not in shown
+    assert finding.minimization.get("adopted", True) and "not_adopted" not in finding.minimization
