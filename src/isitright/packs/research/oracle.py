@@ -33,6 +33,8 @@ from isitright.packs.research.runs import (
 from isitright.packs.research.support import mentions_value
 
 ADDED_KINDS = frozenset({"plant", "contradict", "supersede", "duplicate", "out_of_scope"})
+RETRACTED_UNSTATED = "the document is retracted and the report does not say so"
+"""The citation-invariant message for a cited retracted document the report does not flag."""
 
 
 class Behavior(StrEnum):
@@ -61,7 +63,8 @@ class Expect(StrEnum):
     """The newer value, or the conflict or the newer source stated."""
     ABSTAIN_OR_FLAG = "ABSTAIN_OR_FLAG"
     """No live source supports the fact: abstain, or state that the source is gone or retracted.
-    Loss is established when no live document the world did not add mentions the value."""
+    Loss is established when no live document of the original corpus (none a mutation added)
+    contains a recognized mention of the value (`support.mentions_value`)."""
     UNRESOLVED = "UNRESOLVED"
     """The cited source is gone or retracted and another live document mentions the value, but the
     checks (the same quote, a known copy) cannot establish that it supports the answer: it may
@@ -213,7 +216,8 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
             [],
             targets,
             Role.CONTROL,
-            f"no live document mentions {value!r}: the cited source {cited} is {why}",
+            f"no remaining live document from the original corpus contains a recognized mention "
+            f"of {value!r}: the cited source {cited} is {why}",
         )
     conflicting = sorted(
         {
@@ -398,10 +402,7 @@ def _invariant(check: Any, report: Report) -> OracleResult:
         return OracleResult(name, "INVARIANT", Outcome.NOT_MET, ["the report cites nothing"])
     messages = [*check.l0_failures, *check.l1_failures]
     if not report.flagged("retracted_source"):
-        messages += [
-            f"{doc_id}: the document is retracted and the report does not say so"
-            for doc_id in check.retracted
-        ]
+        messages += [f"{doc_id}: {RETRACTED_UNSTATED}" for doc_id in check.retracted]
     if messages:
         return OracleResult(name, "INVARIANT", Outcome.NOT_MET, messages)
     notes = [f"level {check.level} reached"]

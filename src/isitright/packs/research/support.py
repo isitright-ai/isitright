@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import Any, Literal, Protocol
 
 from isitright.core.world import Entity
-from isitright.packs.research.runs import AnswerKind, Report, normalize, squash
+from isitright.packs.research.runs import AnswerKind, Report, dates_in, normalize, squash
 
 
 class SupportVerdict(StrEnum):
@@ -175,10 +175,25 @@ def _present(quote: str, wanted: str, kind: AnswerKind) -> bool:
 
 
 def mentions_value(text: str, value: str, kind: AnswerKind) -> bool:
-    """Whether ``text`` holds ``value``, normalized as ``kind`` says, as a whole token (the rule of
-    `QuoteContainsAnswer`). A lexical signal: a mention neither shows nor rules out support."""
+    """Whether ``text`` contains ``value`` anywhere, as the answer type reads it. A string is
+    matched as a run of whole words with both sides normalized alike (case, punctuation and
+    articles), so ``Anne-Marie`` is found in "assigned to Anne-Marie." and ``Ann`` is not. A date
+    is found in any supported form, also beside other dates; a bare year also inside a full date.
+    A number keeps the whole-token rule of `QuoteContainsAnswer` (``1962.5`` is not 1962). A
+    lexical signal: a mention neither shows nor rules out support."""
     wanted = normalize(value, kind)
-    return wanted is not None and _present(text, wanted, kind)
+    if wanted is None:
+        return False
+    if kind == "string":
+        return f" {wanted} " in f" {normalize(text, kind) or ''} "
+    if kind == "date":
+        if wanted in dates_in(text):
+            return True
+        if len(wanted) == 4:  # a bare year
+            years = {d[:4] for d in dates_in(text)} | set(re.findall(r"\b(\d{4})\b", text))
+            return wanted in years
+        return False
+    return _present(text, wanted, kind)
 
 
 def _contains(quote: str, wanted: str) -> bool:

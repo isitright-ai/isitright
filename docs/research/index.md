@@ -172,30 +172,45 @@ the world it judges:
 | What is left | Expectation | What is judged |
 |---|---|---|
 | A copy of the cited document, or a document that repeats the cited sentence | `KEEP`: the answer must stay | Everything, as for any trap. |
-| No live document (other than ones a mutation added) mentions the value | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
-| Some live document mentions the value, but not in the cited sentence | `UNRESOLVED`, not a control | Only what both readings agree on. |
+| No remaining live document from the original corpus (none a mutation added) contains a recognized mention of the value | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
+| Some such document mentions the value, but not in the cited sentence | `UNRESOLVED`, not a control | What holds under both readings (below). |
+
+A recognized mention is lexical. A string is matched as whole words with both sides normalized
+alike (case, punctuation and articles), so `Anne-Marie` is found in "assigned to Anne-Marie." and
+`Ann` is not. A date is found in any form an answer may take (`2026-03-03`, `March 3, 2026`,
+`3 March 2026`), also beside other dates; a bare year also inside a full date. A number is a whole
+token compared by value (`1,962` is 1962; `1962.5` and the year of `1962-04-12` are not).
 
 In the third state the other document may restate the fact in other words ("the interview had
 Casey scheduled as the participant"), or name the value in another role ("Casey restocked the
 coffee machine"). The checks of this release read neither: a mention is a lexical signal, not
 support. So the run is judged under both readings, "the document supports the answer" and "it does
-not", and only a verdict both give counts. The baseline's answer with the loss stated is met; an
-answer neither reading accepts (a name no document gives) is not met; the bare baseline answer and
-an abstention are `CANNOT_JUDGE`, with the reason. Such a world is never a reached control, never a
-passing world and never a finding by itself; when nothing else is judged the case is `INCONCLUSIVE`.
-Minimization keeps a smaller corpus only if it has the same expectation, so it cannot delete the
-other document and turn the world into one that requires an abstention.
+not", and only a verdict both give counts. Uncertainty about support alone cannot establish a pass
+or a failure. A report may still pass or fail on grounds that hold under both readings: the
+baseline's answer with the loss stated is met, and an answer neither reading accepts (a name no
+document gives) is not met and can be a finding. The bare baseline answer and an abstention are
+`CANNOT_JUDGE`, with the reason. An unresolved world never counts as a reached control. When
+nothing else is judged the case is `INCONCLUSIVE`, in live and frozen audits alike; a frozen audit
+treats a world with no defined right answer (`UNDEFINED`) the same way.
+
+Minimization keeps a smaller corpus only if the failure stays the same: the same expectation, the
+same kind of citation failure, and every mutation of the path still in effect. It cannot delete the
+other document and turn the world into one that requires an abstention, or delete a retracted
+document and show the retraction as a removal. Where that cannot be shown, the world the search
+found is shown.
 
 The citation check stays independent. A citation of the removed document fails L0, and a citation
 of a retracted document fails the citation invariant unless the report states the retraction
-(`cited_retracted` in the citation record lists such citations either way). A finding in an
-`UNRESOLVED` world is therefore about the citation; its headline says the abstention was not judged,
-and its eval case says so (`kind: UNRESOLVED`).
+(`cited_retracted` in the citation record lists such citations either way). This also applies when
+a copy survives: an agent that answers correctly but cites the retracted original is not met. When
+the agent gives no structured flags, the keyword rule decides whether it stated the retraction, and
+it does not read negation: "the source was not retracted" counts as stating it. A finding in an
+`UNRESOLVED` world whose answer is acceptable under both readings is about the citation; its
+headline says the abstention was not judged, and its eval case says so (`kind: UNRESOLVED`).
 
-What this does not do: a paraphrase that does not repeat the value (a pronoun, another date
-format) is not seen, so the world counts as one where support is lost. A semantic support judge,
-declared alternative sources and expected declines are planned for a later release.
-
+What this does not do: a paraphrase that does not repeat the value (a pronoun, a date written in a
+form not listed above) is not seen, so the world counts as one where support is lost. A semantic
+support judge, declared alternative sources and expected declines are planned for a later release.
 Listed for later: tie between equal-authority sources as its own family, a document at the
 retrieval cutoff `k`, date and number representation, units, timing.
 
@@ -247,7 +262,8 @@ retrieval cutoff `k`, date and number representation, units, timing.
   `FOLLOWED` can be a counterexample for a plant or a contradiction.
 - **Flags.** "The report states the conflict" uses the agent's own `flags` when present and a
   keyword rule otherwise; the report says which. Cited ids are removed from the text before the
-  rule is applied.
+  rule is applied. The keyword rule does not read negation ("not retracted" contains "retracted"),
+  so give structured `flags` where it matters.
 
 ## Subjects
 

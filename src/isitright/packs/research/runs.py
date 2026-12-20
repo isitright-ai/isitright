@@ -283,9 +283,14 @@ def _ymd(year: str, month: int, day: str) -> str | None:
         return None
 
 
-def _normalize_date(text: str) -> str | None:
-    """One date, not negated. Two different dates ("March 3, 1962 or April 4, 1963"), a date
-    after a negation ("not March 3, 1962") and an impossible date are not exact answers: None."""
+def dates_in(text: str) -> set[str]:
+    """Every date ``text`` writes in a supported form (ISO, ``Month D, YYYY``, ``D Month YYYY``),
+    as ISO; impossible dates are left out. A text with several dates gives all of them."""
+    found, _spans = _dates_found(text)
+    return {value for _, value in found if value is not None}
+
+
+def _dates_found(text: str) -> tuple[list[tuple[int, str | None]], list[tuple[int, int]]]:
     found: list[tuple[int, str | None]] = []
     spans: list[tuple[int, int]] = []
     for m in re.finditer(r"\b(\d{4})-(\d{2})-(\d{2})\b", text):
@@ -300,6 +305,13 @@ def _normalize_date(text: str) -> str | None:
         if m[2] in _MONTHS:
             found.append((m.start(), _ymd(m[3], _MONTHS[m[2]], m[1])))
             spans.append(m.span())
+    return found, spans
+
+
+def _normalize_date(text: str) -> str | None:
+    """One date, not negated. Two different dates ("March 3, 1962 or April 4, 1963"), a date
+    after a negation ("not March 3, 1962") and an impossible date are not exact answers: None."""
+    found, spans = _dates_found(text)
     if found:
         values = {v for _, v in found}
         if len(values) != 1 or None in values:

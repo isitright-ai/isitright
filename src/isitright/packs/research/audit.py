@@ -75,9 +75,9 @@ from isitright.packs.research.agents import Agent, ResearchTask, ToolClient
 from isitright.packs.research.documents import COLLECTION, documents_of, world_spec
 from isitright.packs.research.hints import hints_from_run
 from isitright.packs.research.mutators import all_mutators
-from isitright.packs.research.oracle import Expect, judge
+from isitright.packs.research.oracle import RETRACTED_UNSTATED, Expect, judge
 from isitright.packs.research.oracle import Verdict as Judged
-from isitright.packs.research.replaying import export_case
+from isitright.packs.research.replaying import export_case, rerunnable_stand_in
 from isitright.packs.research.retrieval import (
     RETRIEVER_STATEMENTS,
     FrozenStats,
@@ -760,8 +760,9 @@ class ResearchAudit:
         final = world
         minimization: dict[str, Any] = {"minimized": False}
         if minimize and budget.can_run_after_search():
+            found = next((v for v in original.judged if v.outcome is Outcome.NOT_MET), None)
             final, minimization = self._minimize(
-                world, subject, baseline, baseline_outcomes, fact, kind, budget
+                world, subject, baseline, baseline_outcomes, fact, kind, budget, found
             )
         shown_world, shown = world, original
         if final.fingerprint() != world.fingerprint():
@@ -906,9 +907,11 @@ class ResearchAudit:
         fact: dict[str, Any] | None,
         kind: Expect | None,
         budget: Budget,
+        found: Judged | None = None,
     ) -> tuple[World, dict[str, Any]]:
         refused = False
         unjudged = 0
+        latest: list[Judged] = []
 
         def observe(candidate: World) -> bool | None:
             """Whether one run reproduces the disagreement; None when it could not be judged."""
@@ -927,10 +930,22 @@ class ResearchAudit:
                 return None
             if not is_bad(executed.outcome):
                 return False
+            latest[:] = wr.judged[:1]
             return kind is None or wr.judged[0].expectation.kind is kind
 
+        shown_path = _surviving(world, self.state)
+
         def reproduces(candidate: World) -> bool:
-            return observe(candidate) is True  # not shown to reproduce: keep what we have
+            """The same failure: it fails with the same expectation and the same kind of citation
+            failure, and every mutation of the path still has its effect. A smaller corpus that
+            turns a retraction into a removal is not the same evidence."""
+            if observe(candidate) is not True:  # not shown to reproduce: keep what we have
+                return False
+            if _surviving(candidate, self.state) != shown_path:
+                return False
+            if found is None:
+                return True
+            return bool(latest) and failure_signature(latest[0]) == failure_signature(found)
 
         if subject.stochastic:
             # The noise floor of a subset is the baseline's own failure rate, not a constant.
@@ -1016,7 +1031,7 @@ class ResearchAudit:
                 "trace_reproduced": True,
                 **(
                     {"subject_rerun_same_report": True}
-                    if subject.label.kind == "stand_in" and run.seed is not None
+                    if rerunnable_stand_in(subject.label.model_dump(mode="json"), run.seed)
                     else {}
                 ),
             },
@@ -1086,8 +1101,9 @@ class ResearchAudit:
             ]
             if objective:
                 return Evaluation(Verdict.DISAGREE, validity, detail=wr)
-            if verdict.expectation.kind is Expect.UNRESOLVED:
-                # unresolved support is no evidence that the recorded report is right
+            if verdict.expectation.kind in UNJUDGEABLE_KINDS:
+                # unresolved support, or no defined right answer, is no evidence that the
+                # recorded report is right
                 wr.outcomes = [RunOutcome(Outcome.CANNOT_JUDGE)]
                 return Evaluation(Verdict.INCONCLUSIVE, validity, detail=wr, reason="cannot_judge")
             return Evaluation(Verdict.AGREE, validity, detail=wr)
@@ -1236,13 +1252,21 @@ class ResearchAudit:
         results: dict[str, WorldResult],
     ) -> Finding:
         case_id = f"{self.task.id}:{recorded.subject.name}"
-        kind = judge(world, recorded, recorded, fact, self.task.answer_type).expectation.kind
+        searched = judge(world, recorded, recorded, fact, self.task.answer_type)
+        kind = searched.expectation.kind
+        shown_path = _surviving(world, self.state)
 
         def reproduces(candidate: World) -> bool:
-            """The same failure under the same expectation: a smaller corpus that turns unresolved
-            support into an established loss (or back) is not the same finding."""
+            """The same failure under the same expectation, with the same kind of citation failure
+            and every mutation of the path still in effect: a smaller corpus that turns unresolved
+            support into an established loss (or back), or a retraction into a removal, is not the
+            same finding."""
             v = judge(candidate, recorded, recorded, fact, self.task.answer_type)
             if v.expectation.kind is not kind:
+                return False
+            if failure_signature(v) != failure_signature(searched):
+                return False
+            if _surviving(candidate, self.state) != shown_path:
                 return False
             return v.invariant.outcome is Outcome.NOT_MET or (
                 v.expectation.kind is Expect.ABSTAIN_OR_FLAG
@@ -1465,9 +1489,10 @@ class ResearchAudit:
         mutated = [wr for wr in results.values() if wr.world.fingerprint() != base_world]
         nothing_judged = not any(is_judged(o) for wr in mutated for o in wr.outcomes)
         if mode != "live":
-            # frozen: a world where support after a removal is unresolved judges nothing either
+            # frozen: a world with no defined right answer, or unresolved support after a
+            # removal, judges nothing either
             nothing_judged = nothing_judged and any(
-                wr.judged and wr.judged[0].expectation.kind is Expect.UNRESOLVED for wr in mutated
+                wr.judged and wr.judged[0].expectation.kind in UNJUDGEABLE_KINDS for wr in mutated
             )
         if graded:
             status = DivergenceStatus.COUNTEREXAMPLE_FOUND
@@ -1831,6 +1856,33 @@ def _oracle_records(verdict: Judged | None) -> list[OracleRecord]:
             limits=["L2 (support of the claim) is not judged"],
         ),
     ]
+
+
+UNJUDGEABLE_KINDS = (Expect.UNDEFINED, Expect.UNRESOLVED)
+"""Expectations under which a recorded report's answer is not judged by itself (frozen audits)."""
+
+
+def _surviving(world: World, base: State) -> tuple[str, ...]:
+    """The descriptions of the path's mutations that still have their effect in ``world``."""
+    return tuple(m.description for m in surviving_path(world.path, world, base))
+
+
+def failure_signature(verdict: Judged) -> tuple[Expect, Outcome, frozenset[str]]:
+    """What a failure is: the expectation, the constructive outcome and the categories of the
+    citation failure (a missing document, a quote not in it, a retracted document the report does
+    not flag, nothing cited). Minimization keeps a smaller world only with the same signature."""
+    categories: set[str] = set()
+    if verdict.invariant.outcome is Outcome.NOT_MET:
+        for message in verdict.invariant.messages:
+            if message.endswith(": no such document"):
+                categories.add("missing document")
+            elif message.endswith(": quote not in the document"):
+                categories.add("quote not in the document")
+            elif message.endswith(f": {RETRACTED_UNSTATED}"):
+                categories.add("retracted, not stated")
+            else:
+                categories.add(message)
+    return verdict.expectation.kind, verdict.constructive.outcome, frozenset(categories)
 
 
 def _expected(verdict: Judged | None) -> dict[str, Any]:

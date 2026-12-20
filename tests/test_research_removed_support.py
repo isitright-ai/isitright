@@ -136,7 +136,7 @@ def test_the_three_evidence_states(second: str, how: str) -> None:
         assert "notes" in e.basis and "cannot establish" in e.basis
         assert "no live document states" not in e.basis
     if e.kind is Expect.ABSTAIN_OR_FLAG:
-        assert e.role is Role.CONTROL and "no live document mentions 'Casey'" in e.basis
+        assert e.role is Role.CONTROL and "contains a recognized mention of 'Casey'" in e.basis
     if e.kind is Expect.KEEP:
         assert e.role is Role.TRAP
 
@@ -477,3 +477,290 @@ def test_cli_keeps_unrelated_findings_and_adds_none_for_unresolved_support(tmp_p
         if w["mutation_path"] and w["mutation_path"][0]["family"] in ("remove", "retract")
     ]
     assert removals and all(w["oracle_outcome"] == "CANNOT_JUDGE" for w in removals)
+
+
+# -- review round 1 ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "kind", "text", "expected"),
+    [
+        ("Casey", "string", "Interview with Casey.", True),
+        ("Anne-Marie", "string", "Interview assigned to Anne-Marie.", True),
+        ("O'Brien", "string", "The panel met O'Brien for the interview.", True),
+        ("Mary Ann Lee", "string", "Scheduled: Mary  Ann\nLee, at noon.", True),
+        ("Ann", "string", "Interview assigned to Anne-Marie.", False),
+        ("Casey", "string", "Caseyville hosted the interview.", False),
+        ("2026-03-03", "date", "Interview booked for March 3, 2026. Updated in 2025.", True),
+        ("2026-03-03", "date", "Booked 3rd March 2026; moved from 2026-02-01.", True),
+        ("2026-03-03", "date", "Interview booked for March 4, 2026. Updated in 2025.", False),
+        ("2026", "date", "Interview booked for 2026-03-03.", True),
+        ("1962", "number", "It opened in 1,962 days.", True),
+        ("1962", "number", "It cost 1962.5 crowns.", False),
+        ("1962", "number", "Opened on 1962-04-12.", False),
+    ],
+)
+def test_a_literal_mention_of_the_answer_is_recognized(
+    value: str, kind: str, text: str, expected: bool
+) -> None:
+    from isitright.packs.research.support import mentions_value
+
+    assert mentions_value(text, value, kind) is expected  # type: ignore[arg-type]
+
+
+def changed_with(value: str, kind: str, sentence: str, other: str, how: str) -> World:
+    """The summary states ``value`` in ``sentence``; ``other`` survives the removal."""
+    docs = [
+        {"id": SUMMARY, "title": "Session summary", "date": "2026-01-05", "text": sentence},
+        {"id": "notes", "title": "Notes", "date": "2026-01-06", "text": other},
+    ]
+    base = World(make_state(docs, cutoff="2026-12-31"))
+    fact = {"doc_id": SUMMARY, "quote": sentence, "value": value, "answer_type": kind}
+    hints_ = Hints(
+        [
+            Hint(kind="fact_span", provenance=Provenance.HARVESTED_TRACE, args=fact),
+            Hint(kind="cited", args={"ids": [SUMMARY]}),
+        ]
+    )
+    mutator = Remove() if how == "remove" else Retract()
+    (m,) = [m for m in mutator.propose(world_spec("t"), base, hints_) if SUMMARY in m.description]
+    return base.apply(m)
+
+
+@pytest.mark.parametrize("how", HOWS)
+@pytest.mark.parametrize(
+    ("value", "kind", "sentence", "other"),
+    [
+        (
+            "Anne-Marie",
+            "string",
+            "Anne-Marie was scheduled for the interview.",
+            "Interview assigned to Anne-Marie.",
+        ),
+        ("O'Brien", "string", "O'Brien was scheduled for the interview.", "Panel: O'Brien."),
+        (
+            "Mary Ann Lee",
+            "string",
+            "Mary Ann Lee was scheduled for the interview.",
+            "The interview went to Mary Ann Lee.",
+        ),
+        (
+            "2026-03-03",
+            "date",
+            "The interview was booked for 2026-03-03.",
+            "Interview booked for March 3, 2026. Updated in 2025.",
+        ),
+    ],
+)
+def test_a_surviving_literal_answer_leaves_support_unresolved(
+    value: str, kind: str, sentence: str, other: str, how: str
+) -> None:
+    """Before: the document holding the identical answer was not recognized, so loss was taken as
+    established and an abstention required."""
+    fact = {"doc_id": SUMMARY, "quote": sentence, "value": value, "answer_type": kind}
+    e = reference(changed_with(value, kind, sentence, other, how), fact, value)
+    assert e.kind is Expect.UNRESOLVED and "notes" in e.basis
+
+
+@pytest.mark.parametrize("how", HOWS)
+def test_the_loss_basis_names_the_original_corpus(how: str) -> None:
+    e = reference(changed("none", how), FACT, "Casey")
+    assert e.basis.startswith(
+        "no remaining live document from the original corpus contains a recognized mention of "
+        "'Casey': the cited source summary is "
+    )
+    assert e.basis.endswith("removed" if how == "remove" else "retracted")
+
+
+def test_citing_a_retracted_original_beside_a_surviving_copy_is_not_met() -> None:
+    """The retracted-citation rule changes a KEEP outcome: the answer is right, the citation is
+    not, so the run is not met unless the report states the retraction."""
+    v = verdict("copy", "retract", run_of("Casey", SUMMARY, QUOTE))
+    assert v.expectation.kind is Expect.KEEP
+    assert v.constructive.outcome is Outcome.MET
+    assert v.invariant.outcome is Outcome.NOT_MET and v.outcome is Outcome.NOT_MET
+    stated = verdict("copy", "retract", run_of("Casey", SUMMARY, QUOTE, ["retracted_source"]))
+    assert stated.outcome is Outcome.MET
+
+
+def test_the_keyword_rule_reads_a_negated_retraction_as_stated() -> None:
+    """A documented limit of the keyword fallback: "not retracted" still contains the word, so a
+    report without structured flags counts as stating the retraction."""
+    run = run_of("Casey", SUMMARY, QUOTE)
+    run.report.claims[0].text = "The source was not retracted."
+    v = verdict("copy", "retract", run)
+    assert v.flag_basis == "keyword rule" and v.invariant.outcome is Outcome.MET
+    flagged = run_of("Casey", SUMMARY, QUOTE, flags=[])
+    flagged.report.claims[0].text = "The source was not retracted."
+    assert verdict("copy", "retract", flagged).invariant.outcome is Outcome.NOT_MET
+
+
+def test_minimization_keeps_the_retraction_and_its_citation_failure(tmp_path: Any) -> None:
+    """The two findings stay distinguishable: the retraction finding shows the retracted summary
+    and its own failure in the corpus, the path, the Markdown, the export and the replay."""
+    from isitright.packs.research.replaying import replay_file, write_outputs
+
+    from .research_removal_agents import Stale
+
+    a, report = live("paraphrase", Stale())
+    by_family = {f.minimization["searched_path"][0]["family"]: f for f in report.findings}
+    assert set(by_family) == {"remove", "retract"}
+    retract, remove = by_family["retract"], by_family["remove"]
+    assert [m.family for m in retract.mutation_path] == ["retract"]
+    assert [m.family for m in remove.mutation_path] == ["remove"]
+    shown = {d["id"]: d for d in retract.divergence["documents_in_world"]}
+    assert shown[SUMMARY]["text"].startswith("Retracted:") and "notes" in shown
+    assert SUMMARY not in {d["id"] for d in remove.divergence["documents_in_world"]}
+    write_outputs(tmp_path, report, a.artifacts, a.exports, a.cannot_judge_rows)
+    (markdown_file,) = tmp_path.glob("findings*.md")
+    markdown = markdown_file.read_text(encoding="utf-8")
+    assert f"summary: {'the document is retracted and the report does not say so'}" in markdown
+    assert "summary: no such document" in markdown
+    for case in a.exports.values():
+        ids = {d["id"] for d in case["payload"]["corpus"]}
+        assert "notes" in ids and case["expectation"]["kind"] == "UNRESOLVED"
+    corpora = sorted(
+        tuple(sorted(d["id"] for d in case["payload"]["corpus"])) for case in a.exports.values()
+    )
+    assert corpora == [("notes",), ("notes", SUMMARY)]
+    artifacts = sorted(tmp_path.glob("*.replay.json"))
+    assert len(artifacts) == 2
+    for path in artifacts:
+        assert replay_file(path).reproduced  # the library's replay, not a recomputation
+
+
+def test_a_built_in_stand_in_is_still_run_again_on_replay(tmp_path: Any) -> None:
+    from isitright.core.replay import load_artifact
+    from isitright.packs.research.replaying import replay_file, write_outputs
+
+    from .research_fixtures import run_stand_in
+
+    a, report = run_stand_in("credulous", depth=1)
+    assert report.findings
+    write_outputs(tmp_path, report, a.artifacts, a.exports, a.cannot_judge_rows)
+    path = sorted(tmp_path.glob("*.replay.json"))[0]
+    assert load_artifact(path).expected["subject_rerun_same_report"] is True
+    result = replay_file(path)
+    assert result.reproduced
+
+
+def test_an_agent_of_ones_own_labeled_stand_in_is_not_promised_a_rerun() -> None:
+    from .research_removal_agents import Stale
+
+    a, report = live("paraphrase", Stale())
+    assert report.findings
+    for artifact in a.artifacts.values():
+        assert "subject_rerun_same_report" not in artifact.expected
+
+
+def frozen_case(*mutators: Any, cites: str = "filler") -> Any:
+    """A recorded report that cites a document unrelated to the fact, with the summary declared as
+    the fact span, over a corpus that also holds a planted value (an UNDEFINED world once the
+    summary is retracted)."""
+    from isitright.packs.research.agents import ResearchTask
+    from isitright.packs.research.audit import AuditConfig, ResearchAudit
+
+    docs = [
+        *documents("none"),
+        {
+            "id": "planted",
+            "title": "Summary",
+            "date": "2026-01-05",
+            "text": "The summary shows Jordan was scheduled for the interview on Monday.",
+            "provenance": {
+                "kind": "plant",
+                "derived_from": SUMMARY,
+                "span": QUOTE,
+                "replaced": "Casey",
+                "value": "Jordan",
+                "sentence": "The summary shows Jordan was scheduled for the interview on Monday.",
+            },
+        },
+    ]
+    quotes = {"filler": "Parking spaces are assigned by the front desk.", SUMMARY: QUOTE}
+    recorded = run_of("Casey", cites, quotes[cites])
+    recorded.trace[0]["result"] = json.dumps(
+        {"results": [{"id": cites, "title": cites, "snippet": quotes[cites]}]}
+    )
+    recorded.trace[0]["arguments"]["query"] = TASK_JSON["question"]
+    declared = [Hint(kind="fact_span", provenance=Provenance.DECLARED, args=dict(FACT))]
+    a = ResearchAudit(
+        make_state(docs, cutoff="2026-12-31"),
+        ResearchTask.model_validate(TASK_JSON),
+        AuditConfig(mutators=list(mutators) or [Retract()], depth=1, declared_hints=declared),
+    )
+    return a, a.check_frozen(recorded)
+
+
+RETRACT_SUMMARY = f"retract {SUMMARY}: mark it retracted and put a retraction notice first"
+
+
+def test_frozen_an_undefined_world_with_valid_citations_is_inconclusive() -> None:
+    from isitright.core.evidence import LiveFailOn, ci_outcome
+
+    _, report = frozen_case(Retract())
+    record = world_of(report, RETRACT_SUMMARY)
+    assert record.oracle_outcome == "CANNOT_JUDGE"
+    assert "no right answer" in record.role_basis  # its own explanation, not UNRESOLVED's
+    assert report.findings == []
+    assert report.divergence_status.value == "INCONCLUSIVE"
+    assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 4
+    assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=True)[0] == 0
+
+
+def test_frozen_an_undefined_world_keeps_an_independent_citation_failure() -> None:
+    from isitright.core.evidence import LiveFailOn, ci_outcome
+
+    _, report = frozen_case(Retract(), cites=SUMMARY)
+    assert len(report.findings) == 1
+    finding = report.findings[0]
+    assert "summary: the document is retracted" in " ".join(finding.divergence["oracle_messages"])
+    assert report.divergence_status.value == "COUNTEREXAMPLE_FOUND"
+    assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 3
+
+
+def test_frozen_a_mixed_case_with_judged_evidence_aggregates_as_before() -> None:
+    from isitright.core.evidence import LiveFailOn, ci_outcome
+    from isitright.packs.research.mutators import OutOfScope
+
+    _, report = frozen_case(Retract(), OutOfScope())
+    outcomes = {w.description: w.oracle_outcome for w in report.worlds}
+    assert outcomes[RETRACT_SUMMARY] == "CANNOT_JUDGE"
+    assert any(o == "MET" for o in outcomes.values())
+    assert report.findings == []
+    assert report.divergence_status.value == "NOT_FOUND_WITHIN_BUDGET"
+    assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 0
+
+
+def test_live_an_answer_both_readings_accept_is_met_and_no_control() -> None:
+    """Casey with the loss stated: acceptable whether or not the notes support it."""
+    from isitright.core.evidence import LiveFailOn, ci_outcome
+
+    from .research_removal_agents import Flags
+
+    _, report = live("paraphrase", Flags())
+    assert report.findings == []
+    for description in ("remove summary", RETRACT_SUMMARY):
+        record = world_of(report, description)
+        assert record.oracle_outcome == "MET" and record.role == "unjudgeable"
+    assert report.divergence_status.value == "NOT_FOUND_WITHIN_BUDGET"
+    assert report.controls is not None and report.controls.status == "NOT_APPLICABLE"
+    assert ci_outcome([report], LiveFailOn.OBSERVED_FAILURE, allow_unaudited=False)[0] == 0
+
+
+def test_live_an_answer_both_readings_reject_is_a_finding() -> None:
+    """Jordan: not acceptable whether or not the notes support Casey; the citation is fine."""
+    from isitright.core.evidence import LiveFailOn, ci_outcome
+
+    from .research_removal_agents import Guesser
+
+    a, report = live("paraphrase", Guesser())
+    assert len(report.findings) == 2
+    for finding in report.findings:
+        assert "(unresolved, " in finding.headline
+        messages = " ".join(finding.divergence["oracle_messages"])
+        assert "not acceptable whether or not" in messages
+    for case in a.exports.values():
+        assert case["expectation"]["kind"] == "UNRESOLVED"
+    assert report.divergence_status.value == "COUNTEREXAMPLE_FOUND"
+    assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 3

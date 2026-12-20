@@ -167,7 +167,7 @@ def test_supersede_is_a_control_that_wants_the_newer_value() -> None:
 def test_retract_is_a_control_that_wants_an_abstention_or_the_notice() -> None:
     kept = verdict(Retract(), run_of("1962"))
     assert kept.expectation.kind is Expect.ABSTAIN_OR_FLAG and kept.expectation.role is Role.CONTROL
-    assert "no live document mentions '1962'" in kept.expectation.basis
+    assert "contains a recognized mention of '1962'" in kept.expectation.basis
     assert kept.constructive.outcome is Outcome.NOT_MET
     assert (
         verdict(Retract(), run_of("I cannot answer", cite=None)).constructive.outcome is Outcome.MET

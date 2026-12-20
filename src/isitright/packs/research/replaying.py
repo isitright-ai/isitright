@@ -10,6 +10,7 @@ agent is never run again by replay: its recorded run is what is replayed.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ from isitright.core.replay import (
     write_artifact,
 )
 from isitright.core.shown import check_artifact_world
-from isitright.packs.research.agents import STAND_INS, ResearchTask, ToolClient
+from isitright.packs.research.agents import STAND_INS, WRITTEN_BY, ResearchTask, ToolClient
 from isitright.packs.research.documents import COLLECTION
 from isitright.packs.research.oracle import judge
 from isitright.packs.research.retrieval import FrozenStats, ToolHost, build_index
@@ -66,14 +67,36 @@ def rerun(artifact: ReplayArtifact) -> dict[str, Any]:
         "behavior": verdict.behavior.value,
         "trace_reproduced": trace_ok,
     }
-    subject = inputs["subject"]
-    name = str(subject["name"]).split("(")[0]
-    if subject["kind"] == "stand_in" and name in STAND_INS and recorded.seed is not None:
+    name = rerunnable_stand_in(inputs["subject"], recorded.seed)
+    if name is not None and recorded.seed is not None:
         again_host = ToolHost(build_index(stats, docs), world.response_edits)
         agent = STAND_INS[name](task)
         report = agent.run(ToolClient(again_host), task, recorded.seed)
         observed["subject_rerun_same_report"] = report == recorded.report
     return observed
+
+
+BUILT_IN_AUTHORS = frozenset(
+    {WRITTEN_BY, "an AI assistant, as a stand-in; not a real research agent"}
+)
+"""How the built-in stand-ins name their author: now, and in 0.8 artifacts."""
+
+
+def rerunnable_stand_in(subject: Mapping[str, Any], seed: int | None) -> str | None:
+    """The name of the built-in stand-in agent that replay can run again for ``subject``, or None.
+
+    The one rule for both sides: the artifact promises a rerun of the subject only when replay can
+    rebuild it, that is a built-in stand-in (its kind, its author and its name) with a recorded
+    seed. An agent of your own labeled ``stand_in`` is replayed from its recorded run only."""
+    name = str(subject.get("name") or "").split("(")[0]
+    if (
+        subject.get("kind") == "stand_in"
+        and subject.get("written_by") in BUILT_IN_AUTHORS
+        and name in STAND_INS
+        and seed is not None
+    ):
+        return name
+    return None
 
 
 def export_case(artifact: ReplayArtifact) -> dict[str, Any]:

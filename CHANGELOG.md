@@ -11,21 +11,28 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 
 - Removing or retracting the cited document no longer makes "abstain or state the loss" the
   expected behavior by itself. The oracle now tells three states apart from the live documents: the
-  cited sentence survives (the answer must stay), no live document mentions the value (abstain or
-  state the loss, a control, as before), or another document mentions the value in other words or
-  in another role (`UNRESOLVED`). Before, an answer supported by a differently worded passage was a
-  counterexample, and an abstention there counted as a reached control.
+  cited sentence survives (the answer must stay), no remaining document of the original corpus
+  contains a recognized mention of the value (abstain or state the loss, a control, as before), or
+  another document mentions the value in other words or in another role (`UNRESOLVED`). Before, an
+  answer supported by a differently worded passage was a counterexample, and an abstention there
+  counted as a reached control.
+- A mention is recognized with both sides normalized alike: a hyphenated or apostrophized name, and
+  a date written in any supported form beside other dates, are found.
 - In an `UNRESOLVED` world a run is judged under both readings (the remaining documents support
-  the answer, or they do not) and only a verdict both give counts; otherwise it is `CANNOT_JUDGE`
-  with the reason. Such a world is never a control, a passing world or a finding by itself, in live
-  and frozen audits; a frozen audit with nothing else judged is `INCONCLUSIVE`. `--screen` no
-  longer screens such a world out.
+  the answer, or they do not) and only a verdict both give counts: the answer with the loss stated
+  is met, an answer neither reading accepts is not met, the rest is `CANNOT_JUDGE` with the reason.
+  Such a world is never a reached control. A frozen audit treats it, and a world with no defined
+  right answer (`UNDEFINED`), as not judged unless a citation fails, and a frozen case with nothing
+  else judged is `INCONCLUSIVE`. `--screen` no longer screens such a world out.
 - A citation of a retracted document fails the citation invariant unless the report states the
-  retraction; `cited_retracted` in the citation record lists such citations.
-- Frozen minimization keeps a smaller corpus only if it has the same expectation, as live
-  minimization already did, so it cannot delete the alternative document.
-- The expectation basis for an established loss says "no live document mentions" the value.
-
+  retraction, also when a copy survives and the answer is right (that run is now not met);
+  `cited_retracted` in the citation record lists such citations. The keyword rule used without
+  structured flags does not read negation.
+- Minimization (live and frozen) keeps a smaller corpus only if the failure stays the same: the
+  expectation, the kind of citation failure and every mutation of the path. A retraction finding no
+  longer shows an empty mutation path after its retracted document was dropped.
+- `research replay` runs the subject again only for a built-in stand-in agent, and the replay
+  artifact promises that rerun only then: an agent of your own labeled `stand_in` replays.
 ### N6 and N7: artifacts and reproducibility
 
 - Data reports no longer retain a replay path or hash when no artifact was written, and record the
