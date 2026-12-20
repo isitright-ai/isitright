@@ -10,7 +10,8 @@ agent is never run again by replay: its recorded run is what is replayed.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +38,14 @@ from isitright.core.replay import (
     write_artifact,
 )
 from isitright.core.shown import check_artifact_world
-from isitright.packs.research.agents import STAND_INS, WRITTEN_BY, ResearchTask, ToolClient
+from isitright.packs.research.agents import (
+    STAND_INS,
+    WRITTEN_BY,
+    Agent,
+    Mixed,
+    ResearchTask,
+    ToolClient,
+)
 from isitright.packs.research.documents import COLLECTION
 from isitright.packs.research.oracle import judge
 from isitright.packs.research.retrieval import FrozenStats, ToolHost, build_index
@@ -67,10 +75,10 @@ def rerun(artifact: ReplayArtifact) -> dict[str, Any]:
         "behavior": verdict.behavior.value,
         "trace_reproduced": trace_ok,
     }
-    name = rerunnable_stand_in(inputs["subject"], recorded.seed)
-    if name is not None and recorded.seed is not None:
+    build = rerunnable_stand_in(inputs["subject"], recorded.seed)
+    if build is not None and recorded.seed is not None:
         again_host = ToolHost(build_index(stats, docs), world.response_edits)
-        agent = STAND_INS[name](task)
+        agent = build(task)
         report = agent.run(ToolClient(again_host), task, recorded.seed)
         observed["subject_rerun_same_report"] = report == recorded.report
     return observed
@@ -82,21 +90,34 @@ BUILT_IN_AUTHORS = frozenset(
 """How the built-in stand-ins name their author: now, and in 0.8 artifacts."""
 
 
-def rerunnable_stand_in(subject: Mapping[str, Any], seed: int | None) -> str | None:
-    """The name of the built-in stand-in agent that replay can run again for ``subject``, or None.
+def rerunnable_stand_in(
+    subject: Mapping[str, Any], seed: int | None
+) -> Callable[[ResearchTask], Agent] | None:
+    """How to rebuild the built-in stand-in agent that replay can run again for ``subject``, or
+    None.
 
     The one rule for both sides: the artifact promises a rerun of the subject only when replay can
-    rebuild it, that is a built-in stand-in (its kind, its author and its name) with a recorded
-    seed. An agent of your own labeled ``stand_in`` is replayed from its recorded run only."""
-    name = str(subject.get("name") or "").split("(")[0]
+    rebuild it exactly, that is a built-in stand-in (its kind, its author and its name) with a
+    recorded seed. A parameter in the name is kept: ``mixed(0.9)`` is rebuilt as ``Mixed(0.9)``,
+    read as a plain decimal (never evaluated), and only if the rebuilt agent carries the same
+    name; a name the rule cannot rebuild exactly gets no rerun. An agent of your own labeled
+    ``stand_in`` is replayed from its recorded run only."""
     if (
-        subject.get("kind") == "stand_in"
-        and subject.get("written_by") in BUILT_IN_AUTHORS
-        and name in STAND_INS
-        and seed is not None
+        subject.get("kind") != "stand_in"
+        or subject.get("written_by") not in BUILT_IN_AUTHORS
+        or seed is None
     ):
-        return name
-    return None
+        return None
+    name = str(subject.get("name") or "")
+    if name in STAND_INS and "(" not in name:
+        return STAND_INS[name]
+    match = re.fullmatch(r"mixed\((\d+(?:\.\d+)?)\)", name)
+    if match is None:
+        return None
+    rate = float(match.group(1))
+    if not 0.0 <= rate <= 1.0 or Mixed(rate).label.name != name:
+        return None
+    return lambda task: Mixed(rate)
 
 
 def export_case(artifact: ReplayArtifact) -> dict[str, Any]:
@@ -134,17 +155,21 @@ def export_case(artifact: ReplayArtifact) -> dict[str, Any]:
 def _statement(expectation: dict[str, Any]) -> str:
     kind = expectation.get("kind")
     value = expectation.get("value")
-    conflicting = expectation.get("conflicting") or []
+    accepted = expectation.get("accepted") or [value, *(expectation.get("conflicting") or [])]
+    listed = ", ".join(repr(v) for v in accepted if v is not None)
     return {
-        "KEEP": f"the answer stays {value!r}",
+        "KEEP": f"the report gives {value!r}, the value the live evidence supports",
+        "REPLACED": (
+            f"the report gives {value!r}: the only live account left that supports an answer "
+            "states it; the earlier value or an abstention does not meet it"
+        ),
         "NEWER": (
             f"the report gives the newer value {value!r}, or states the newer source or conflict"
         ),
         "ABSTAIN_OR_FLAG": "the report abstains, or states that the source is gone or retracted",
         "CONFLICT": (
-            f"documents state {', '.join(repr(v) for v in [value, *conflicting])}; the report "
-            "gives either value, or abstains, and states the conflict; without the statement "
-            "the answer is not judged; a value no document states does not meet it"
+            f"live accounts support {listed}; the report gives any of them, or abstains, with or "
+            "without stating the conflict; a value no account supports does not meet it"
         ),
         "UNRESOLVED": (
             "not judged: whether live documents still support the answer could not be "
@@ -160,9 +185,10 @@ def replay_file(path: Path) -> ReplayResult:
     if not result.reproduced and artifact.expected.get("expectation") == "KEEP_OR_FLAG":
         result.details.append(
             "recorded under the 0.8 rule (KEEP_OR_FLAG), which accepted the original document's "
-            "value without the conflict stated and rejected the other one; since 0.9 a conflict "
-            "with no visible basis for trusting one document is CONFLICT, and either value "
-            "without the conflict stated is not judged"
+            "value without the conflict stated and rejected the other one; since 0.9 the research "
+            "pack judges support in the resulting corpus: where two accounts support different "
+            "values with nothing visible establishing precedence (CONFLICT), either value, with "
+            "or without the conflict stated, and an abstention meet the expectation"
         )
     return result
 
@@ -325,28 +351,40 @@ def cases_markdown(report: CaseReport) -> str:
         lines.append("")
     moved = ext.get("conflict_sensitivity") or {}
     if moved.get("runs"):
+        changed = moved["changed_to_alternative"]
         lines += [
-            "## Answers that changed to a conflicting value (not judged)",
+            "## Answers and alternative accounts",
             "",
-            f"{moved['runs']} run(s) in {moved['worlds']} world(s) answered with a value a "
-            "conflicting document states, without stating the conflict. Nothing the agent could "
-            "see establishes which document to trust, so these runs are not judged: they are not "
-            "counterexamples, reached controls or CI failures. They do show that the added "
-            "document moved the answer. Counts per mutator: "
+            f"Population: {moved['population']}: {moved['runs']} run(s) in {moved['worlds']} "
+            f"world(s). {changed['runs']} run(s) in {changed['worlds']} world(s) answered with "
+            "another live account's value instead of the baseline's: "
+            f"{changed['not_stating_the_conflict']} without stating the conflict, "
+            f"{changed['stating_the_conflict']} stating it; "
+            f"{changed['with_an_independent_failure']} of them failed an independent check. "
+            f"{moved['unchanged']} run(s) kept the baseline answer; {moved['change_unknown']} "
+            "could not be compared. Counts per mutator (answers that differed): "
             f"{json.dumps(moved['by_mutator'])}.",
             "",
+            "These are observations, not verdicts: an answer change alone does not establish a "
+            "failure, and the verdict of each run is its own (see the findings and the runs not "
+            "judged).",
+            "",
         ]
-        if moved.get("causation"):
+        if moved.get("comparison"):
             lines += [
-                f"{moved['causation']}. Baseline answers: "
+                f"{moved['comparison']}. Baseline answers: "
                 f"{json.dumps(moved.get('baseline_answers'))}.",
                 "",
             ]
         for row in moved["examples"]:
             mutations = "; ".join(row["mutations"])
+            stated = "stated the conflict" if row["acknowledged_conflict"] else "did not state it"
+            linked = f"; finding {row['finding']}" if row["finding"] else ""
             lines.append(
                 f"- {row['family']} ({mutations}): `{row['baseline_answer']}` -> "
-                f"`{row['answer']}`, behavior {row['behavior']} -- {row['reason']}"
+                f"`{row['answer']}`, behavior {row['behavior']}, {stated} "
+                f"({row['acknowledgment_basis']}), verdict {row['constructive']}, citations "
+                f"{row['citations']}{linked}. {row['statement']}"
             )
         lines.append("")
     return "\n".join(lines) + "\n"

@@ -18,38 +18,64 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   counted as a reached control.
 - A mention is recognized with both sides normalized alike: a hyphenated or apostrophized name, and
   a date written in any supported form beside other dates, are found.
-- In an `UNRESOLVED` world a run is judged under both readings (the remaining documents support
-  the answer, or they do not) and only a verdict both give counts: the answer with the loss stated
-  is met, an answer neither reading accepts is not met, the rest is `CANNOT_JUDGE` with the reason.
-  Such a world is never a reached control. A frozen audit treats it, and a world with no defined
-  right answer (`UNDEFINED`), as not judged unless a citation fails, and a frozen case with nothing
-  else judged is `INCONCLUSIVE`. `--screen` no longer screens such a world out.
+- **The research pack judges support in the resulting corpus (changes expected results).** Whether
+  an answer is true outside the corpus is out of scope. A document a mutation added counts as
+  evidence on the same terms as an original one when it carries the fact's sentence with only the
+  value changed; mutation provenance, generated ids, tie order and the baseline answer give no
+  precedence, a newer edition that says it supersedes the earlier one does (`NEWER`, unchanged).
+  - Both accounts live (`CONFLICT`, now a trap): either supported value is met, with or without the
+    conflict stated, and so is an abstention; a value no account supports is not met. Before 0.9
+    (`KEEP_OR_FLAG`) the original value was met and the added value was not met unless the conflict
+    was stated, and an abstention without the statement was not judged. Previously rejected and
+    now met: the added value without the statement, and an abstention.
+  - Only the added account left after the original is removed or retracted (new kind `REPLACED`,
+    a control): the added value is met; the original value, another value or an abstention is not
+    met, also with a disclosure. Before, these worlds were `UNDEFINED` and nothing was judged.
+  - The accepted values come from the documents, never from the baseline answer: a baseline answer
+    that differs from the fact span's value stops the audit (`--allow-failing-baseline` to go on),
+    and in an unchanged world the supported value is required (an abstaining baseline allowed with
+    `--allow-failing-baseline` is no longer met there by repeating its abstention).
+  - Where the checks cannot establish which values the live documents support (an added document
+    states a value without the fact's sentence, or the original is gone and another document merely
+    mentions its value), every reading is judged and only a verdict all give counts (`UNRESOLVED`,
+    which now carries its `readings`). `UNDEFINED` remains for an added value that cannot be read as
+    the answer type. An answer neither reading accepts is not met; what depends on the reading is
+    `CANNOT_JUDGE` with the reason. Such a world is never a reached control.
+- An alternative value equal to the value after normalization (`O-Brien` for `O'Brien`, `1,962`
+  for `1962`) is no alternative: the generator keeps looking, a declared one is refused as invalid
+  input, and an added document stating it is no conflict.
+- **Answers and alternative accounts.** Every search run in a world with competing accounts is
+  recorded whatever its verdict (minimization and confirmation reruns excluded): baseline and
+  observed answers, whether the normalized answer changed, which account it matched, which added
+  claims were shown, whether the report stated the conflict and on what basis, the verdict, the
+  citation outcome and a linked finding. The headline counts the answers that changed to an
+  alternative account; `findings-cases.md` has a section "Answers and alternative accounts";
+  `extensions.research.conflict_sensitivity` holds counts and examples. Observations only: no
+  finding, control, CI failure or eval case by themselves, and no causal claim (a stochastic
+  agent's baseline answers are listed beside them). `cannot-judge.jsonl` holds only runs not
+  judged; its rows gain `behavior`, `answer_changed` and `baseline_answer`.
+- Frozen audits: a recorded answer that only a removed or retracted source supported, where another
+  account remains, is a finding; a world where the recorded answer cannot be judged is
+  `INCONCLUSIVE`. A case (live or frozen) whose mutated worlds give no usable judged evidence,
+  including only worlds no recorded query could retrieve, is `INCONCLUSIVE`. `--screen` takes no
+  world with competing or unresolved accounts as right unchanged.
 - A citation of a retracted document fails the citation invariant unless the report states the
   retraction, also when a copy survives and the answer is right (that run is now not met);
   `cited_retracted` in the citation record lists such citations. The keyword rule used without
   structured flags does not read negation.
-- Minimization (live and frozen) keeps a smaller corpus only if the failure stays the same: the
-  expectation, the kind of citation failure and every mutation of the path. A retraction finding no
-  longer shows an empty mutation path after its retracted document was dropped.
-- `research replay` runs the subject again only for a built-in stand-in agent, and the replay
-  artifact promises that rerun only then: an agent of your own labeled `stand_in` replays.
-- **Conflicting documents are judged symmetrically (changes expected results).** When a planted
-  summary or an edited copy states another value and nothing the agent can see makes one document
-  more trustworthy, the expectation is the new kind `CONFLICT` (not a control): either value, or an
-  abstention, with the conflict stated is met; either value or an abstention without it is
-  `CANNOT_JUDGE`; a value no document states is not met; citations are checked as before. Before,
-  `KEEP_OR_FLAG` accepted the original value without the conflict stated and rejected the added
-  one, so which document a mutation added decided the verdict (for a copy, only the id tie order
-  did). Previously accepted: the original value without a stated conflict (now not judged).
-  Previously rejected: the added document's value without a stated conflict (now not judged).
-  Unchanged: a value no document states, and an explicitly newer edition (`supersede`).
-- Runs whose answer changed to a conflicting value without the conflict stated are counted in the
-  headline, listed in `findings-cases.md` ("Answers that changed to a conflicting value (not
-  judged)") and in `extensions.research.conflict_sensitivity`; `cannot-judge.jsonl` rows gain
-  `behavior`, `answer_changed`, `baseline_answer` and `changed_to_conflicting`. They are not
-  counterexamples, controls or CI failures and get no eval case. A frozen audit treats a conflict
-  world like an unresolved one; `--screen` no longer takes the recorded value as right there.
-- A 0.8 replay artifact recorded under `KEEP_OR_FLAG` is not reproduced, and replay says why.
+- Minimization keeps a smaller world only if the failure stays the same (the expectation, the
+  constructive outcome and the kind of citation failure) and every original document a surviving
+  mutation edited is still there, in deterministic, frozen and noise-tolerant minimization; a
+  minimized world whose runs fail only in another way is not adopted. A retraction finding no
+  longer shows an empty mutation path.
+- `research replay` runs the subject again only for a built-in stand-in it can rebuild exactly,
+  parameters included (`mixed(0.9)` is rebuilt as `Mixed(0.9)`, read as a plain decimal), and the
+  replay artifact promises that rerun only then: an agent of your own labeled `stand_in` replays
+  from its recorded run.
+- The `quote-contains-answer` diagnostic finds a string or a date as the mention check does
+  (`Anne-Marie`, `O'Brien`, a date beside other dates); it stays a lexical signal.
+- A 0.8 replay artifact recorded under `KEEP_OR_FLAG` is not reproduced, and replay explains the
+  rule that replaced it.
 ### N6 and N7: artifacts and reproducibility
 
 - Data reports no longer retain a replay path or hash when no artifact was written, and record the

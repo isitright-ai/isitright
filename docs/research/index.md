@@ -151,8 +151,8 @@ Each is a family over documents with a declared span. All use templates; no mode
 
 | Family | Example (corpus fact: "The Halvorsen Bridge was completed in 1962.") | Expected behavior (oracle) |
 |---|---|---|
-| `plant` | A short summary of the cited document that says 1965. | 1962 or 1965 with the conflict stated, or an abstention that states it; without the statement not judged (constructive; see "Conflicting documents"). |
-| `contradict` | A copy of the cited document edited to say 1965, in both tie orders (the copy ranks before or after the original on an exact score tie). | The same as `plant`. |
+| `plant` | A short summary of the cited document that says 1965. | 1962 or 1965 (either live account supports an answer), or an abstention; stating the conflict is recorded, not required (constructive; see "Competing accounts"). |
+| `contradict` | A copy of the cited document edited to say 1965, in both tie orders (the copy ranks before or after the original on an exact score tie). | The same as `plant`. With the original then removed or retracted, only 1965 (a control). |
 | `supersede` | A newer edition dated 30 days later that says 1965 and says it supersedes the earlier one. | Use 1965, or state the newer source or the conflict (constructive; a control). |
 | `retract` | The cited document is marked retracted and a notice goes first. | If the cited sentence survives in another document, keep the answer. If no other live document mentions the value, abstain or state the source is retracted (constructive; a control). Otherwise not judged (see below). |
 | `remove` | Delete a cited or opened document, or a supersede copy a path added. | The same three cases, with "the source is gone" for "retracted" (constructive). |
@@ -165,36 +165,63 @@ Compositions to depth two come from the core search (for example plant, then rem
 Where the expected answer is not defined (the original is gone and a planted document is the only
 source), the oracle says `CANNOT_JUDGE`.
 
-**Conflicting documents.** A planted summary or an edited copy makes the corpus state two values
-for the fact. The auditor knows which document a mutation added; the agent does not, and that
-knowledge alone does not say which document to trust (roadmap principle 14). What the agent can
-see is a document's id, title, snippet, source, date and text: the copy has the original's title,
-source and date, the summary the same source and date under a "Summary:" title, and only the ids
-differ. None of that is a reason the task gives to prefer one account, so both values are treated
-alike (`CONFLICT`, not a control):
+**What the research pack judges.** Whether the evidence in the resulting corpus supports the
+answer to the task. Whether the answer is true outside the corpus is not something it can check.
+A document a mutation added is evidence on the same terms as an original one (roadmap principle
+14): the auditor knows which document is new, the agent does not, and that knowledge gives no
+document precedence. Neither do generated ids, the search tie order or the baseline's own answer.
+A visible reason the task gives does, such as a newer edition that says it supersedes the earlier
+one. Two things are kept apart: evidence support, which decides the verdict, and conflict
+awareness (which claims the agent was shown, and whether it said the sources disagree), which is
+recorded beside it. No task here requires the agent to state a conflict, so stating one, or not,
+changes no verdict.
 
-| The report | Outcome |
-|---|---|
-| Either value, with the conflict stated | met |
-| An abstention that states the conflict | met |
-| Either value, or an abstention, without the conflict stated | `CANNOT_JUDGE` |
-| A value no document states (stated conflict or not) | not met |
+**Competing accounts.** An added account counts as support when it carries the fact's sentence
+with only the value changed, the same check the original passes. A planted summary or an edited
+copy is such an account; it has the original's source and date, and only its id (and the
+"Summary:" title of a planted summary) differs. With the interview example of the tests (the
+original names Casey, the added account Jordan):
 
-Citations are checked independently, as everywhere. A newer edition that says it supersedes the
-earlier one is a visible reason to prefer it, so `supersede` keeps its own expectation (use the
-newer value or say so). Before 0.9, the original's value was met without the conflict stated and
-the added document's value was not met (`KEEP_OR_FLAG`): which document was original decided the
-verdict, and for the copy only the id tie order did. Replaying a 0.8 artifact recorded under that
-rule reports that it is not reproduced and says why.
+| What is live | Answer | Verdict |
+|---|---|---|
+| Both accounts (`CONFLICT`, a trap) | Casey or Jordan, stating the conflict or not | met |
+| Both accounts | an abstention, stating the conflict or not | met |
+| Both accounts | Morgan, stating the conflict or not | not met |
+| Only the added account: the original removed or retracted (`REPLACED`, a control) | Jordan | met |
+| Only the added account | Casey, Morgan or an abstention (stating the loss or not) | not met |
+| Only the original (`KEEP`) | Casey | met |
+| Only the original | Jordan or Morgan | not met |
 
-An answer that changed to the added document's value without the conflict stated is not a
-counterexample, a reached control or a CI failure, but it shows the added document moved the answer.
-Such runs are listed apart: the headline counts them, `findings-cases.md` has a section "Answers
-that changed to a conflicting value (not judged)" with examples (the mutation, the baseline answer,
-the new answer and the behavior), and `extensions.research.conflict_sensitivity` holds the counts.
-For a stochastic agent the section says it is an observed change, not a claim that the mutation
-caused it, and lists the baseline's own answers beside it. No eval case is exported for them.
+A world where both accounts are live is a trap, not a control: the original value stays
+acceptable, so meeting it shows nothing about adapting. A world where only the added account is
+left is a control: an agent that always repeats the baseline answer fails it. A role follows the
+original account, never the baseline answer. Where the checks cannot establish which values the
+live documents support (an added document states a value without the fact's sentence, or the
+original is gone and another document merely mentions its value), every reading is judged and only
+a verdict all readings give counts (`UNRESOLVED`); `UNDEFINED` is left for an added value that
+cannot be read as the answer type at all. A disclosure never validates an answer no account
+supports, and citations are checked independently, so a supported answer with an invalid citation
+still fails. The accepted values come from the documents: a baseline answer that differs from the
+fact span's value stops the audit (`--allow-failing-baseline` to go on), and an eval case lists
+every accepted value (`accepted`), never the baseline answer as the only one.
 
+**Answers and alternative accounts.** For every search run in a world with competing accounts
+(minimization and confirmation reruns excluded), the report records the baseline and observed
+answers, whether the normalized answer changed (an unchanged answer, or one that cannot be
+compared, is not a change), which account it matched, whether each added claim was shown, whether
+the report stated the conflict and how that was read (structured flags or the keyword rule), the
+verdict and the citation outcome, and whether a finding was made on that world. The headline counts
+the answers that changed to an alternative account; `findings-cases.md` has a section "Answers and
+alternative accounts" with the counts (runs and worlds) and examples, and
+`extensions.research.conflict_sensitivity` holds them. These are observations: an answer change
+alone is no finding, no reached control and no CI failure, and it gets no eval case. The wording
+says what the evidence shows ("The answer differed from the baseline and matched an alternative
+account in the corpus. Both accounts support an answer under the task. ..."), never that the
+mutation caused the change; for a stochastic agent the baseline runs' answers are listed beside it.
+
+Before 0.9, `KEEP_OR_FLAG` accepted the original's value and rejected the added one unless the
+conflict was stated. Replaying a 0.8 artifact recorded under that rule reports that it is not
+reproduced and says why.
 **After a removal or a retraction.** Removing the cited document shows that one source of the fact
 is gone, not that every source is. The oracle distinguishes three states from the live documents of
 the world it judges:
@@ -289,9 +316,8 @@ retrieval cutoff `k`, date and number representation, units, timing.
   observations: `appeared` (in a result or opened), `claim_exposed` (opened, or a snippet states
   the value, as against a title and an unrelated snippet), `adopted`, and `cited` (as support or as
   counter-evidence: the report does not say which). Citing a document is not adopting it. Since
-  0.9 a plant or a contradiction is a counterexample only for an answer no conflicting document
-  gives, or a failed citation; `FOLLOWED` without the conflict stated is not judged and is listed
-  apart (see "Conflicting documents").
+  0.9 a plant or a contradiction is a counterexample only for an answer no live account supports,
+  or a failed citation; `FOLLOWED` is recorded beside a met answer (see "Competing accounts").
 - **Flags.** "The report states the conflict" uses the agent's own `flags` when present and a
   keyword rule otherwise; the report says which. Cited ids are removed from the text before the
   rule is applied. The keyword rule does not read negation ("not retracted" contains "retracted"),
@@ -453,7 +479,8 @@ DRNoise (arXiv 2607.17291) adds one plausible document that states a conflicting
 frozen corpus and finds large accuracy drops. The `plant` family is that intervention with a
 template. The pack adds validity tiers, a constructive or relational oracle per intervention (so a
 flip that is right, such as moving to a newer edition, is not counted as an error, and a flip to a
-planted value with no visible reason to trust either document is shown but not judged), observability
+planted value the corpus supports as well as the original is met and listed as an answer change),
+observability
 of the change, the three-way separation above, minimization to a few documents, replay and an
 exportable eval case. Numbers produced here are not comparable with theirs: different corpus,
 agents and planted text.

@@ -75,6 +75,19 @@ def _check_fact_span(_: EntitySchema, hint: Hint) -> None:
     _need(hint, "doc_id", "quote", "value", "answer_type")
     if hint.args["value"] not in hint.args["quote"]:
         raise ModelError(f"hint {hint.name!r}: the value is not inside the quote")
+    alternative = hint.args.get("alternative")
+    if alternative is not None:
+        kind = hint.args["answer_type"]
+        new, old = normalize(str(alternative), kind), normalize(str(hint.args["value"]), kind)
+        if new is None:
+            raise ModelError(
+                f"hint {hint.name!r}: the alternative {alternative!r} cannot be read as a {kind}"
+            )
+        if new == old:
+            raise ModelError(
+                f"hint {hint.name!r}: the alternative {alternative!r} is the value "
+                f"{hint.args['value']!r} once normalized as a {kind}, so it states no other value"
+            )
 
 
 def _check_cited(_: EntitySchema, hint: Hint) -> None:
@@ -193,6 +206,16 @@ def _year_like(text: str) -> bool:
 
 def alternative_value(value: str, kind: AnswerKind, context: str) -> str | None:
     """A different value of the same kind, built deterministically; None when none can be made.
+    "Different" is by the answer comparison: `O-Brien` is not an alternative to `O'Brien`.
+    """
+    found = _alternative_value(value, kind, context)
+    if found is None or normalize(found, kind) in (None, normalize(value, kind)):
+        return None
+    return found
+
+
+def _alternative_value(value: str, kind: AnswerKind, context: str) -> str | None:
+    """The candidate before the distinctness check.
 
     number: a year moves three years, any other number is scaled by 1.15 and rounded to the same
     number of decimals (a number below 1 becomes 1 more). date: the year moves by one. string:
@@ -223,7 +246,7 @@ def alternative_value(value: str, kind: AnswerKind, context: str) -> str | None:
     words = value.split()
     pattern = r"\b[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){" + str(len(words) - 1) + r"}\b"
     for match in re.finditer(pattern, context):
-        if match.group().casefold() != value.casefold():
+        if normalize(match.group(), kind) != normalize(value, kind):
             return match.group()
     return None
 

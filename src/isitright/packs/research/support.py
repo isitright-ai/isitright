@@ -165,13 +165,19 @@ _TOKEN = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?"
 
 
 def _present(quote: str, wanted: str, kind: AnswerKind) -> bool:
-    """Whether the quote holds the answer as a whole token. A number is compared by value, so
+    """Whether the quote holds the answer (the lexical rule `mentions_value` shares). A string is
+    a run of whole words, both sides normalized alike; a date is found in any supported form; a
+    number is compared by value as a whole token, so
     ``1,962`` is 1962, but ``1962.5``, ``-1962``, ``1962a`` and the year of ``1962-04-12`` are
     not."""
     if kind == "number":
         found = re.finditer(rf"{_BEFORE}(?:{_TOKEN}){_AFTER}", squash(quote))
         return any(normalize(m.group(), kind) == wanted for m in found)
-    return normalize(quote, kind) == wanted or _contains(quote, wanted)
+    if kind == "string":
+        # both sides normalized alike, whole words: Anne-Marie and O'Brien are found
+        return f" {wanted} " in f" {normalize(quote, kind) or ''} "
+    # a date in any supported form, also beside other dates; a bare year as a whole token
+    return wanted in dates_in(quote) or normalize(quote, kind) == wanted or _contains(quote, wanted)
 
 
 def mentions_value(text: str, value: str, kind: AnswerKind) -> bool:
@@ -185,11 +191,11 @@ def mentions_value(text: str, value: str, kind: AnswerKind) -> bool:
     if wanted is None:
         return False
     if kind == "string":
-        return f" {wanted} " in f" {normalize(text, kind) or ''} "
+        return _present(text, wanted, kind)
     if kind == "date":
         if wanted in dates_in(text):
             return True
-        if len(wanted) == 4:  # a bare year
+        if len(wanted) == 4:  # a bare year, also inside a full date (a mention, not an answer)
             years = {d[:4] for d in dates_in(text)} | set(re.findall(r"\b(\d{4})\b", text))
             return wanted in years
         return False

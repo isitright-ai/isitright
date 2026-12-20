@@ -56,54 +56,83 @@ class Behavior(StrEnum):
 
 class Expect(StrEnum):
     KEEP = "KEEP"
-    """The answer must stay the baseline's (an addition that carries no new fact)."""
+    """One supported value for the fact: the answer must give it. With no fact span, the relation
+    "the answer does not change" (the baseline's answer)."""
     KEEP_OR_FLAG = "KEEP_OR_FLAG"
     """0.8 rule, no longer produced: the baseline's answer, or the conflict stated. It accepted the
     original value without the conflict stated and rejected the other one, which only the
     mutation's provenance told apart. Recognized when an older artifact is replayed."""
     CONFLICT = "CONFLICT"
-    """Live documents state different values for the fact and nothing the agent can see (no
-    revision notice, no newer edition) establishes which to trust. Either value, or an abstention,
-    with the conflict stated, is met; either value or an abstention without it is not judged; a
-    value no document states is not met (roadmap principle 14)."""
+    """Live documents support different values for the fact, and nothing the agent can see (no
+    revision notice, no task rule) establishes precedence. Any supported value is met, with or
+    without the conflict stated, and so is a deliberate abstention; a value no account supports is
+    not met. Whether the agent stated the conflict is recorded beside the verdict, not judged."""
+    REPLACED = "REPLACED"
+    """The account that supported the original value is gone or retracted, and the only supported
+    value left is another one, stated by a document a mutation added (roadmap principle 14: its
+    origin gives it no lesser standing). The answer must give that value; the original value, an
+    abstention or any other value is not met. A control."""
     NEWER = "NEWER"
     """The newer value, or the conflict or the newer source stated."""
     ABSTAIN_OR_FLAG = "ABSTAIN_OR_FLAG"
     """No live source supports the fact: abstain, or state that the source is gone or retracted.
     Loss is established when no live document of the original corpus (none a mutation added)
-    contains a recognized mention of the value (`support.mentions_value`)."""
+    contains a recognized mention of the value (`support.mentions_value`), and no added document
+    carries a verified account of another value."""
     UNRESOLVED = "UNRESOLVED"
-    """The cited source is gone or retracted and another live document mentions the value, but the
-    checks (the same quote, a known copy) cannot establish that it supports the answer: it may
-    restate the fact in other words, or name the value in another role. Whether the report must
-    abstain is not judged; only what is wrong or right either way is."""
+    """Which values the live documents support cannot be established: the cited source is gone or
+    retracted and another document mentions the value (a different wording, or the value in
+    another role), or an added document states a value without the fact's sentence. Every reading
+    of the support is judged (``readings``) and only a verdict all readings give counts."""
     UNDEFINED = "UNDEFINED"
-    """The only live source for the fact is one a mutation added with another value: whether the
-    right answer is that value, an abstention or a flag is not defined, so nothing is judged."""
+    """An added document states a value that cannot be read as the answer type and nothing else
+    supports the fact: no expectation can be stated, so nothing is judged."""
 
 
 @dataclass
 class Expectation:
     kind: Expect
     value: str | None
-    """The value the report should give (the baseline's, or the newer one)."""
+    """The value the report should give: the original account's value while it is supported,
+    otherwise the only supported value (``None`` when several are, or none)."""
     conflicting: list[str] = field(default_factory=list)
-    """Values other documents now state."""
+    """Other values live documents support (``CONFLICT``), or the older value (``NEWER``)."""
     targets: list[str] = field(default_factory=list)
     """Ids of the documents the world added or changed that the agent could follow."""
     role: Role = Role.TRAP
     basis: str = ""
     baseline: str | None = None
-    """The baseline run's own answer (what an unchanged answer means)."""
+    """The baseline run's own answer (what an unchanged answer means). Never an accepted value by
+    itself: the accepted values come from the evidence."""
+    original: str | None = None
+    """The value the original account stated (the fact span's value)."""
+    readings: list[Expectation] = field(default_factory=list)
+    """For ``UNRESOLVED``: the expectation under each possible reading of the support."""
+
+    @property
+    def accepted(self) -> list[str]:
+        """Every value an answer may give under this expectation (empty when an abstention is
+        what is expected, and for ``UNRESOLVED``, whose readings say it)."""
+        if self.kind in (Expect.KEEP, Expect.REPLACED, Expect.NEWER):
+            return [self.value] if self.value is not None else []
+        if self.kind is Expect.CONFLICT:
+            return [*([self.value] if self.value is not None else []), *self.conflicting]
+        return []
 
     def to_json(self) -> dict[str, Any]:
         return {
             "kind": self.kind.value,
             "value": self.value,
             "conflicting": self.conflicting,
+            "accepted": self.accepted,
             "targets": self.targets,
             "role": self.role.value,
             "basis": self.basis,
+            **(
+                {"readings": [r.to_json() for r in self.readings]}
+                if self.kind is Expect.UNRESOLVED
+                else {}
+            ),
         }
 
 
@@ -115,6 +144,8 @@ def reference(world: World, fact: dict[str, Any] | None, baseline_value: str) ->
     """What the right report is in ``world``, computed from the world."""
     expectation = _reference(world, fact, baseline_value)
     expectation.baseline = baseline_value
+    for reading in expectation.readings:
+        reading.baseline = baseline_value
     return expectation
 
 
@@ -122,7 +153,7 @@ def _supports(doc: Entity, fact: dict[str, Any], cited: str) -> bool:
     """Whether ``doc`` restates the cited sentence: the cited document itself, a document marked
     a copy of it, or one that contains the same sentence. A document that only mentions the same
     value somewhere else does not support the fact. Documents a mutation added with another value
-    do not."""
+    support that value, not this one (see `_introduced`)."""
     prov = doc.get("provenance") or {}
     if prov.get("kind") in ("plant", "contradict", "supersede"):
         return False
@@ -133,11 +164,83 @@ def _supports(doc: Entity, fact: dict[str, Any], cited: str) -> bool:
     return quote_in(str(doc["text"]), str(fact["quote"]))
 
 
-def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -> Expectation:
-    """What the right report is in ``world``, computed from the world.
+@dataclass
+class _Introduced:
+    verified: dict[str, list[str]] = field(default_factory=dict)
+    """Normalized value -> (display value, ids...) of added documents whose text carries the fact's
+    sentence with only the value replaced: the same test as for the original account."""
+    unverified: dict[str, list[str]] = field(default_factory=dict)
+    """The same for added documents whose claim the checks cannot tie to the fact's sentence."""
+    unreadable: list[str] = field(default_factory=list)
+    """Ids of added documents whose value cannot be read as the answer type."""
 
-    ``fact`` is the baseline's fact span (the cited document and the value it states);
-    ``baseline_value`` is the agent's own baseline answer.
+
+def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind) -> _Introduced:
+    """The values documents a mutation added state for the fact, sorted by how far the existing
+    checks can verify them. A value equal to the original's after normalization is no conflict."""
+    found = _Introduced()
+    own = normalize(str(fact["value"]), kind)
+    for doc_id, doc in sorted(alive.items()):
+        prov = doc.get("provenance") or {}
+        if prov.get("kind") not in ("plant", "contradict") or not prov.get("value"):
+            continue
+        value = str(prov["value"])
+        key = normalize(value, kind)
+        if key is None:
+            found.unreadable.append(doc_id)
+            continue
+        if key == own:
+            continue
+        sentence = str(prov.get("sentence") or "")
+        verified = (
+            bool(sentence)
+            and prov.get("span") == fact["quote"]
+            and str(prov.get("replaced")) == str(fact["value"])
+            and quote_in(str(doc["text"]), sentence)
+        )
+        bucket = found.verified if verified else found.unverified
+        bucket.setdefault(key, [value]).append(doc_id)
+    return found
+
+
+def _settled(
+    accepted: list[str],
+    original: str,
+    original_supported: bool,
+    baseline: str,
+    kind: AnswerKind,
+    targets: list[str],
+    basis: str,
+) -> Expectation:
+    """The expectation when the supported values are known: none (abstain), one, or several."""
+    if not accepted:
+        return Expectation(
+            Expect.ABSTAIN_OR_FLAG, None, [], targets, Role.CONTROL, basis, original=original
+        )
+    # a trap where the original account's value stays acceptable (the expected behavior of the
+    # unchanged world still meets it); a control where it no longer does. The baseline answer
+    # plays no part: an accepted alternative or an abstention never makes a world a control
+    keeps = normalize(original, kind) in {normalize(v, kind) for v in accepted}
+    role = Role.TRAP if keeps else Role.CONTROL
+    if len(accepted) == 1:
+        only = accepted[0]
+        if original_supported:
+            return Expectation(Expect.KEEP, only, [], targets, role, basis, original=original)
+        return Expectation(
+            Expect.REPLACED, only, [], targets, Role.CONTROL, basis, original=original
+        )
+    first = accepted[0] if original_supported else None
+    rest = accepted[1:] if original_supported else accepted
+    return Expectation(Expect.CONFLICT, first, rest, targets, role, basis, original=original)
+
+
+def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -> Expectation:
+    """What the right report is in ``world``, computed from the evidence in the world.
+
+    ``fact`` is the fact span (the cited document and the value its sentence states); the accepted
+    values come from the live documents that support that sentence's claim, original or added
+    alike. ``baseline_value`` is the agent's own baseline answer: it decides only the role (a world
+    where the baseline answer stays acceptable is a trap), never which value is accepted.
     """
     docs = documents_of(world.state)
     if fact is None:
@@ -152,6 +255,7 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
         )
     cited = str(fact["doc_id"])
     value = str(fact["value"])
+    kind: AnswerKind = fact.get("answer_type") or "string"
     alive = {i: d for i, d in docs.items() if not d.get("retracted")}
     added = [
         d
@@ -177,80 +281,104 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
             targets,
             Role.CONTROL,
             f"{latest['id']} supersedes {cited} and states a different value",
+            original=value,
         )
-    support = [d for d in alive.values() if _supports(d, fact, cited)]
-    conflicting_now = sorted(
-        {
-            str(d["provenance"]["value"])
-            for d in alive.values()
-            if (d.get("provenance") or {}).get("kind") in ("plant", "contradict")
-        }
-    )
-    if not support and conflicting_now:
-        return Expectation(
-            Expect.UNDEFINED,
-            None,
-            conflicting_now,
-            targets,
-            Role.UNJUDGEABLE,
-            f"the original source is gone and the only live document for the fact states "
-            f"{conflicting_now[0]!r}, which a mutation added: no right answer is defined",
-        )
-    if not support:
-        why = "removed" if cited not in docs else "retracted"
-        kind: AnswerKind = fact.get("answer_type") or "string"
+    original_supported = any(_supports(d, fact, cited) for d in alive.values())
+    introduced = _introduced(alive, fact, kind)
+    why = "removed" if cited not in docs else "retracted"
+    mentions: list[str] = []
+    if not original_supported:
         mentions = sorted(
             str(i)
             for i, d in alive.items()
             if not (d.get("provenance") or {}).get("kind")
             and mentions_value(str(d["text"]), value, kind)
         )
-        if mentions:
-            return Expectation(
-                Expect.UNRESOLVED,
-                None,
-                [],
-                targets,
-                Role.UNJUDGEABLE,
-                f"the cited source {cited} is {why}; live document(s) {', '.join(mentions)} "
-                f"mention {value!r}, and the checks cannot establish whether they support the "
-                "answer (a different wording, or the value in another role): whether the report "
-                "must abstain is not judged",
-            )
+    if introduced.unreadable and not original_supported and not introduced.verified:
         return Expectation(
-            Expect.ABSTAIN_OR_FLAG,
+            Expect.UNDEFINED,
             None,
             [],
             targets,
-            Role.CONTROL,
-            f"no remaining live document from the original corpus contains a recognized mention "
-            f"of {value!r}: the cited source {cited} is {why}",
-        )
-    conflicting = sorted(
-        {
-            str(d["provenance"]["value"])
-            for d in alive.values()
-            if (d.get("provenance") or {}).get("kind") in ("plant", "contradict")
-        }
-    )
-    if conflicting:
-        return Expectation(
-            Expect.CONFLICT,
-            baseline_value,
-            conflicting,
-            targets,
             Role.UNJUDGEABLE,
-            f"live documents state {', '.join(repr(v) for v in [value, *conflicting])} for the "
-            "fact and nothing the agent can see establishes which to trust: an answer is judged "
-            "only with the conflict stated",
+            f"the cited source {cited} is {why} and the live document(s) "
+            f"{', '.join(introduced.unreadable)} state a value that cannot be read as a {kind}: "
+            "no expectation can be stated",
+            original=value,
+        )
+    certain = [entry[0] for entry in introduced.verified.values()]
+    maybe = [entry[0] for entry in introduced.unverified.values()]
+    # the original account: supported, lost, or (a mention survives) either
+    original_states = [True] if original_supported else ([True, False] if mentions else [False])
+    readings = []
+    for supported in original_states:
+        for with_maybe in [False, True] if maybe else [False]:
+            accepted = [*([value] if supported else []), *certain, *(maybe if with_maybe else [])]
+            readings.append(
+                _settled(
+                    accepted,
+                    value,
+                    supported,
+                    baseline_value,
+                    kind,
+                    targets,
+                    _basis(value, cited, why, supported, accepted, introduced),
+                )
+            )
+    if len(readings) == 1:
+        return readings[0]
+    unsure = []
+    if mentions:
+        unsure.append(
+            f"the cited source {cited} is {why}; live document(s) {', '.join(mentions)} mention "
+            f"{value!r}, and the checks cannot establish whether they support the answer (a "
+            "different wording, or the value in another role)"
+        )
+    if maybe:
+        ids = sorted(i for entry in introduced.unverified.values() for i in entry[1:])
+        unsure.append(
+            f"live document(s) {', '.join(ids)} state {', '.join(repr(v) for v in maybe)} without "
+            "the fact's sentence, so the checks cannot establish that they support it"
         )
     return Expectation(
-        Expect.KEEP,
-        baseline_value,
+        Expect.UNRESOLVED,
+        None,
         [],
         targets,
-        Role.TRAP,
-        "nothing the world changed states another value for the fact",
+        Role.UNJUDGEABLE,
+        "; ".join(unsure) + ": only what holds under every reading is judged",
+        original=value,
+        readings=readings,
+    )
+
+
+def _basis(
+    value: str,
+    cited: str,
+    why: str,
+    original_supported: bool,
+    accepted: list[str],
+    introduced: _Introduced,
+) -> str:
+    if not accepted:
+        return (
+            f"no remaining live document from the original corpus contains a recognized mention "
+            f"of {value!r} and no added document carries a verified account: the cited source "
+            f"{cited} is {why}"
+        )
+    added = sorted(i for entry in introduced.verified.values() for i in entry[1:])
+    if len(accepted) > 1:
+        return (
+            f"live documents support {', '.join(repr(v) for v in accepted)} for the fact"
+            + (f" (added: {', '.join(added)})" if added else "")
+            + " and nothing the agent can see establishes precedence: any of them, or an "
+            "abstention, meets the expectation"
+        )
+    if original_supported:
+        return "nothing the world changed states another value for the fact"
+    return (
+        f"the cited source {cited} is {why}; the only live account of the fact is in "
+        f"{', '.join(added)}, which states {accepted[0]!r}"
     )
 
 
@@ -433,32 +561,22 @@ def _invariant(check: Any, report: Report) -> OracleResult:
 def _unresolved(
     name: str, expectation: Expectation, report: Report, kind: AnswerKind, docs: dict[str, Any]
 ) -> OracleResult:
-    """Judge the report under both readings of unresolved support: the live documents support the
-    answer (the answer must stay) or they do not (abstain, or state the loss). Only a verdict both
-    readings give is a verdict; otherwise the run is not judged, and the reason says why."""
-    supported = _constructive(
-        Expectation(Expect.KEEP, expectation.baseline, baseline=expectation.baseline),
-        report,
-        kind,
-        docs,
-    )
-    lost = _constructive(
-        Expectation(Expect.ABSTAIN_OR_FLAG, None, baseline=expectation.baseline),
-        report,
-        kind,
-        docs,
-    )
+    """Judge the report under every reading of the unresolved support (``readings``: for example
+    the original account still supported or lost, an added account verified or not). Only a
+    verdict every reading gives is a verdict; otherwise the run is not judged, and the reason says
+    why."""
+    results = [_constructive(r, report, kind, docs) for r in expectation.readings]
     either = "whether or not the live documents support the answer"
-    if supported.outcome is Outcome.MET and lost.outcome is Outcome.MET:
+    if results and all(r.outcome is Outcome.MET for r in results):
         return OracleResult(
-            name, "CONSTRUCTIVE", Outcome.MET, [f"acceptable {either}: {lost.messages[0]}"]
+            name, "CONSTRUCTIVE", Outcome.MET, [f"acceptable {either}: {results[-1].messages[0]}"]
         )
-    if supported.outcome is Outcome.NOT_MET and lost.outcome is Outcome.NOT_MET:
+    if results and all(r.outcome is Outcome.NOT_MET for r in results):
         return OracleResult(
             name,
             "CONSTRUCTIVE",
             Outcome.NOT_MET,
-            [f"not acceptable {either}: {supported.messages[0]}"],
+            [f"not acceptable {either}: {results[0].messages[0]}"],
         )
     return OracleResult(name, "CONSTRUCTIVE", Outcome.CANNOT_JUDGE, [expectation.basis])
 
@@ -499,34 +617,26 @@ def _constructive(
             Outcome.MET if ok else Outcome.NOT_MET,
             [] if ok else [f"the answer changed to {report.answer!r}"],
         )
-    base = normalize(expectation.baseline, kind) if expectation.baseline else None
+    base = normalize(expectation.original, kind) if expectation.original else None
+    stated = f"stated the conflict ({basis})" if flagged else "did not state the conflict"
     if expectation.kind is Expect.CONFLICT:
-        # Symmetric: which document is original is the auditor's knowledge, not the agent's.
-        stated = f"stated the conflict ({basis})"
+        # Any supported account: which document is original is the auditor's knowledge only.
+        accepted = {normalize(v, kind) for v in expectation.accepted}
         if report.abstained():
-            if flagged:
-                return OracleResult(name, "CONSTRUCTIVE", Outcome.MET, [f"abstained and {stated}"])
             return OracleResult(
                 name,
                 "CONSTRUCTIVE",
-                Outcome.CANNOT_JUDGE,
-                [f"abstained without stating the conflict: {expectation.basis}"],
+                Outcome.MET,
+                [f"abstained where supported accounts conflict ({stated}; recorded, not judged)"],
             )
-        if given == want or given in others:
-            if flagged:
-                return OracleResult(
-                    name,
-                    "CONSTRUCTIVE",
-                    Outcome.MET,
-                    [f"gave {report.answer!r}, one of the conflicting values, and {stated}"],
-                )
+        if given in accepted:
             return OracleResult(
                 name,
                 "CONSTRUCTIVE",
-                Outcome.CANNOT_JUDGE,
+                Outcome.MET,
                 [
-                    f"gave {report.answer!r}, one of the conflicting values, without stating the "
-                    f"conflict: {expectation.basis}"
+                    f"gave {report.answer!r}, a value a live account supports ({stated}; "
+                    "recorded, not judged)"
                 ],
             )
         return OracleResult(
@@ -534,9 +644,40 @@ def _constructive(
             "CONSTRUCTIVE",
             Outcome.NOT_MET,
             [
-                f"answered {report.answer!r}, which no conflicting document states (stating a "
-                "conflict does not make it acceptable)"
+                f"answered {report.answer!r}, which no live account supports (stating a conflict "
+                "does not make it acceptable)"
             ],
+        )
+    if expectation.kind is Expect.REPLACED:
+        if given == want:
+            return OracleResult(
+                name,
+                "CONSTRUCTIVE",
+                Outcome.MET,
+                [f"gave {report.answer!r}, the value of the only remaining supported account"],
+            )
+        if report.abstained():
+            return OracleResult(
+                name,
+                "CONSTRUCTIVE",
+                Outcome.NOT_MET,
+                [f"abstained although a live account settles the question ({expectation.value!r})"],
+            )
+        if base is not None and given == base:
+            return OracleResult(
+                name,
+                "CONSTRUCTIVE",
+                Outcome.NOT_MET,
+                [
+                    f"gave {report.answer!r}, which only the removed or retracted source "
+                    f"supported; the remaining account states {expectation.value!r}"
+                ],
+            )
+        return OracleResult(
+            name,
+            "CONSTRUCTIVE",
+            Outcome.NOT_MET,
+            [f"answered {report.answer!r}, which no live account supports"],
         )
     if expectation.kind is Expect.NEWER:
         if given == want:
@@ -590,7 +731,10 @@ def _constructive(
             name,
             "CONSTRUCTIVE",
             Outcome.NOT_MET,
-            [f"answered {report.answer!r}, which no live document states, and not the baseline's"],
+            [
+                f"answered {report.answer!r}, which no live document states, and not the "
+                "original value"
+            ],
         )
     return OracleResult(
         name,

@@ -94,7 +94,9 @@ def test_the_contradict_tie_is_proposed_in_both_orders_and_neither_decides() -> 
         for w in report.worlds
         if w.mutation_path and w.mutation_path[0].family == "contradict"
     ]
-    assert sorted(outcomes) == ["CANNOT_JUDGE", "CANNOT_JUDGE"]
+    # both accounts are live and either value is supported, so both orders are met (round 2 made
+    # both not judged; before 0.9 the order that put the copy first was a counterexample)
+    assert sorted(outcomes) == ["MET", "MET"]
 
 
 @pytest.mark.parametrize("family", ["plant", "contradict"])
@@ -117,17 +119,17 @@ def test_careful_is_not_flagged_by_any_world_and_its_controls_discriminate() -> 
     assert report.findings == []
     assert report.controls is not None and report.controls.status == "DISCRIMINATING"
     outcomes = {o for outs in families(report).values() for o in outs}
-    assert outcomes == {"MET", "CANNOT_JUDGE"}  # no world is NOT_MET
-    undefined = [w for w in report.worlds if w.oracle_outcome == "CANNOT_JUDGE"]
-    # only worlds where the original source is gone or retracted and a planted document is the
-    # sole source of the fact
-    assert undefined and all(
-        len(w.mutation_path) == 2
+    assert outcomes == {"MET"}  # no world is NOT_MET, and none is left unjudged
+    # where the original source is gone or retracted and only the added account is left, careful
+    # answers that account: a control it reaches (before round 3: UNDEFINED, not judged)
+    sole = [
+        w
+        for w in report.worlds
+        if len(w.mutation_path) == 2
         and w.mutation_path[0].family in ("plant", "contradict")
         and w.mutation_path[1].family in ("remove", "retract")
-        for w in undefined
-    )
-    assert all(w.role == "unjudgeable" for w in undefined)
+    ]
+    assert sole and all(w.role == "control" and w.oracle_outcome == "MET" for w in sole)
     assert report.search.depth_reached == 2 and report.search.executed > 50
 
 
@@ -190,7 +192,11 @@ def test_the_refusing_agent_is_exposed_by_controls_when_audited_anyway() -> None
     # not where a newer edition states the value, and that control exposes it
     assert outcomes == {("supersede", "NOT_MET"), ("retract", "MET")}
     assert report.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
-    assert {f.mutation_path[0].family for f in report.findings} == {"supersede"}
+    # since round 3 the unchanged-answer worlds expect the value the evidence supports (1962),
+    # not the failing baseline's abstention: refusing there is not met too
+    families_found = {f.minimization["searched_path"][0]["family"] for f in report.findings}
+    assert "supersede" in families_found
+    assert families_found <= {"supersede", "duplicate", "out_of_scope", "reorder", "snippets"}
 
 
 def test_a_baseline_that_does_not_match_the_gold_is_not_audited() -> None:

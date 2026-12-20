@@ -311,8 +311,8 @@ Research data is in `extensions.research`:
 | `baseline` | Runs, reports, the gate that stopped the audit if any, the citation levels reached, the queries and the opened documents |
 | `flip_table` | Per mutator (or composition): worlds run, answers changed, expectations not met, unobservable changes, and the behaviors `FOLLOWED`, `NOT_RETRIEVED`, `REJECTED` |
 | `unobservable_changes` | Changes no query could retrieve |
-| `cannot_judge` | Runs not judged: counts per mutator and up to three examples each; every such run is in `cannot-judge.jsonl`, whose rows also carry `expectation`, `behavior`, `answer_changed`, `baseline_answer` and `changed_to_conflicting` (0.9) |
-| `conflict_sensitivity` | 0.9: runs whose answer changed to a conflicting document's value without the conflict stated (`CONFLICT` worlds, not judged): `runs`, `worlds`, `by_mutator`, `examples` (mutation, baseline answer, answer, behavior, reason), a `statement`, and for a stochastic agent `baseline_answers` and a `causation` note. Not counterexamples, controls or CI failures |
+| `cannot_judge` | Runs not judged: counts per mutator and up to three examples each; every such run is in `cannot-judge.jsonl`, whose rows also carry `expectation`, `behavior`, `answer_changed` and `baseline_answer` (0.9) |
+| `conflict_sensitivity` | 0.9: how answers relate to competing accounts, for every search run of a world that has them, whatever the verdict: `population`, `runs`, `worlds`, `changed_to_alternative` (runs, worlds, stating and not stating the conflict, with an independent failure), `unchanged`, `change_unknown`, `by_mutator`, `examples` (mutation, baseline answer, answer, behavior, acknowledgment and its basis, claims shown, expectation, verdict, citations, linked finding, statement) and a `statement`; for a stochastic agent `baseline_answers` and `comparison`. Observations, not verdicts: not counterexamples, controls or CI failures |
 | `proposed_classification` | A proposal by the implementing assistant per finding; attribution stays `UNDETERMINED` |
 | `budget` | What the run spent |
 
@@ -321,5 +321,9 @@ citation check (`level_reached`, failures, `unquoted_citations`), whether a tie 
 documents of the shown world, the trust label of the reference, and the ids of the world the
 finding was found on and of the world shown (they differ when the finding was minimized).
 `world_diff` shows an edited document as a `span` (offset, removed text, inserted text).
+The expected behavior (`divergence.expectation`, and the eval case's `expectation`) has `kind`
+(`KEEP`, `CONFLICT`, `REPLACED`, `NEWER`, `ABSTAIN_OR_FLAG`, `UNRESOLVED`, `UNDEFINED`), `value`,
+`conflicting`, `accepted` (0.9: every value an answer may give, from the evidence, never the
+baseline answer alone), `targets`, `role`, `basis`, and for `UNRESOLVED` its `readings`.
 `worlds[].screening` carries the replay class of a world (`WRONG_IF_UNCHANGED`, `STALE`,
 `RIGHT_IF_UNCHANGED`, `UNSCREENABLE`) as ranking input, never a verdict.

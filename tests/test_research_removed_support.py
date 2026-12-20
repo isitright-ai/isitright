@@ -327,7 +327,8 @@ def test_live_a_stale_citation_with_a_paraphrase_left_is_a_citation_finding(
     markdown = markdown_file.read_text(encoding="utf-8")
     assert '"kind": "UNRESOLVED"' in markdown and "cannot establish" in markdown
     assert "summary: no such document" in markdown
-    assert "ABSTAIN_OR_FLAG" not in markdown
+    # the readings of the unresolved expectation are shown, but no exported case requires one
+    assert all(c["expectation"]["kind"] == "UNRESOLVED" for c in a.exports.values())
     cannot_judge = (tmp_path / "cannot-judge.jsonl").read_text(encoding="utf-8")
     assert "UNRESOLVED" in cannot_judge
 
@@ -567,7 +568,7 @@ def test_the_loss_basis_names_the_original_corpus(how: str) -> None:
     e = reference(changed("none", how), FACT, "Casey")
     assert e.basis.startswith(
         "no remaining live document from the original corpus contains a recognized mention of "
-        "'Casey': the cited source summary is "
+        "'Casey' and no added document carries a verified account: the cited source summary is "
     )
     assert e.basis.endswith("removed" if how == "remove" else "retracted")
 
@@ -695,17 +696,19 @@ def frozen_case(*mutators: Any, cites: str = "filler") -> Any:
 RETRACT_SUMMARY = f"retract {SUMMARY}: mark it retracted and put a retraction notice first"
 
 
-def test_frozen_an_undefined_world_with_valid_citations_is_inconclusive() -> None:
+def test_frozen_a_recorded_answer_only_a_retracted_source_supported_is_a_finding() -> None:
+    """Round 3: the corpus carries a verified added account (Jordan); retracting the summary leaves
+    it as the only support, so the recorded Casey answer is not met whatever the agent would now
+    do (before: UNDEFINED, inconclusive). Frozen controls stay not applicable."""
     from isitright.core.evidence import LiveFailOn, ci_outcome
 
     _, report = frozen_case(Retract())
     record = world_of(report, RETRACT_SUMMARY)
-    assert record.oracle_outcome == "CANNOT_JUDGE"
-    assert "no right answer" in record.role_basis  # its own explanation, not UNRESOLVED's
-    assert report.findings == []
-    assert report.divergence_status.value == "INCONCLUSIVE"
-    assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 4
-    assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=True)[0] == 0
+    assert record.oracle_outcome == "NOT_MET" and record.role == "control"
+    assert "only live account" in record.role_basis
+    assert len(report.findings) == 1
+    assert report.controls is not None and report.controls.status == "NOT_APPLICABLE"
+    assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 3
 
 
 def test_frozen_an_undefined_world_keeps_an_independent_citation_failure() -> None:
@@ -856,7 +859,9 @@ def test_only_a_built_in_stand_in_by_its_author_is_rerun() -> None:
     from isitright.packs.research.replaying import rerunnable_stand_in
 
     built_in = {"kind": "stand_in", "name": "careful", "written_by": WRITTEN_BY}
-    assert rerunnable_stand_in(built_in, 3) == "careful"
+    from isitright.packs.research.agents import STAND_INS
+
+    assert rerunnable_stand_in(built_in, 3) is STAND_INS["careful"]
     assert rerunnable_stand_in(built_in, None) is None
     assert rerunnable_stand_in({**built_in, "written_by": "test stand-in"}, 3) is None
     assert rerunnable_stand_in({**built_in, "name": "stale"}, 3) is None
