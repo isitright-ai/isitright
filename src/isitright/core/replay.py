@@ -39,7 +39,7 @@ class ReplayResult:
 def write_artifact(path: Path, artifact: ReplayArtifact) -> str:
     """Write the artifact deterministically and return its SHA-256."""
     text = json.dumps(artifact.model_dump(mode="json"), indent=2, sort_keys=True) + "\n"
-    path.write_text(text, encoding="utf-8")
+    path.write_bytes(text.encode("utf-8"))  # no newline translation: the digest is of these bytes
     return sha256_text(text)
 
 

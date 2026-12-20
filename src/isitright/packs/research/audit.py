@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, TypeVar
 
 from isitright.core.constraints import Validity, ValidityStatus, ValidityTier
@@ -32,7 +32,9 @@ from isitright.core.evidence import (
     SearchRecord,
     ValidityRecord,
     WorldRecord,
+    dependency_versions,
     headline_for,
+    provenance,
     summarize_validity,
 )
 from isitright.core.hints import Hint, Hints
@@ -1329,6 +1331,44 @@ class ResearchAudit:
             subject, started, DivergenceStatus.INCONCLUSIVE, reason, runs, search_result=None
         )
 
+    def _provenance_config(self, subject: Subject, *, frozen: bool) -> dict[str, Any]:
+        """The resolved settings of this audit, field by field: a field added to `AuditConfig`
+        is recorded only when it is listed here."""
+        config = self.config
+        return {
+            "seed": config.seed,
+            "attempts": config.attempts,
+            "depth": config.depth,
+            "runs": 1 if frozen else config.runs or (4 if subject.stochastic else 1),
+            "sequential": config.sequential,
+            "max_pairs": config.max_pairs,
+            "sprt": (
+                asdict(SprtConfig(min_pairs=min(4, config.max_pairs), max_pairs=config.max_pairs))
+                if not frozen
+                and subject.stochastic
+                and config.sequential
+                and (config.runs or 4) > 1
+                and config.max_pairs >= 1
+                else None
+            ),
+            "minimize": config.minimize,
+            "minimized_findings": config.minimized_findings,
+            "minimization_max_attempts": config.minimization_max_attempts,
+            "max_findings": config.max_findings,
+            "allow_failing_baseline": config.allow_failing_baseline,
+            "screen": config.screen,
+            "seconds": config.seconds,
+            "money": config.money,
+            "max_runs": config.max_runs,
+            "k_search": config.k_search,
+            "retriever": config.retriever,
+            "mutators": [
+                mutator.family
+                for mutator in (config.mutators if config.mutators is not None else all_mutators())
+            ],
+            "declared_hints": [hint.model_dump(mode="json") for hint in config.declared_hints],
+        }
+
     def _shell(
         self,
         subject: Subject,
@@ -1356,6 +1396,13 @@ class ResearchAudit:
             elapsed_seconds=time.monotonic() - started,
             extensions={
                 PACK: {
+                    "provenance": provenance(
+                        seed=self.config.seed,
+                        config=self._provenance_config(
+                            subject, frozen=subject.kind is SubjectKind.FROZEN_ARTIFACT
+                        ),
+                        dependencies=dependency_versions("hypothesis"),
+                    ),
                     "mode": "baseline",
                     "subject": subject.label.model_dump(mode="json"),
                     "reason": reason,
@@ -1532,6 +1579,11 @@ class ResearchAudit:
             elapsed_seconds=time.monotonic() - started,
             extensions={
                 PACK: {
+                    "provenance": provenance(
+                        seed=self.config.seed,
+                        config=self._provenance_config(subject, frozen=mode == "frozen"),
+                        dependencies=dependency_versions("hypothesis"),
+                    ),
                     "mode": mode,
                     "subject": subject.label.model_dump(mode="json"),
                     "subject_statement": _subject_statement(subject.label, mode),

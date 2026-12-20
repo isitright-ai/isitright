@@ -12,7 +12,7 @@ import importlib.util
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -36,8 +36,10 @@ from isitright.core.evidence import (
     SearchRecord,
     ValidityRecord,
     WorldRecord,
+    dependency_versions,
     describe_graded_findings,
     describe_validity,
+    provenance,
     safe_detail,
     safe_name,
     summarize_validity,
@@ -617,6 +619,26 @@ def run_scenario(
             generated=generated,
             sprt=config if sequential else None,
             seed=seed,
+            settings={
+                "worlds": worlds,
+                "trials": k,
+                "baseline_trials": baseline_k,
+                "timeout_seconds": timeout_seconds,
+                "attempts": attempts,
+                "max_worlds": max_worlds,
+                "only": only,
+                "ranking": ranking,
+                "sequential": sequential,
+                "max_trials": max_trials,
+                "minimize": minimize,
+                "minimize_max_runs": minimize_max_runs,
+                "trust_code": trust_code,
+                "hints_file": str(hints_file) if hints_file is not None else None,
+                "budget_limits": budget.to_json()["limits"],
+                "stopping_rules": asdict(rules),
+                "sprt": asdict(config) if sequential else None,
+                "pass_env": list(pass_env),
+            },
             extra_runs=[run for e in extra for run in e.runs],
         ),
     )
@@ -861,6 +883,7 @@ class ReportContext:
     generated: list[RunWorld] = field(default_factory=list)
     sprt: SprtConfig | None = None
     seed: int = 0
+    settings: dict[str, Any] = field(default_factory=dict)
     extra_runs: list[dict[str, Any]] = field(default_factory=list)
     """Runs made to minimize a path: kept for replay, not worlds of the report."""
 
@@ -1102,7 +1125,15 @@ def build_report(
         cases=[case],
         totals=totals_of([case]),
         elapsed_seconds=elapsed,
-        metadata={"seed": 0, "trial_count_per_world": k},
+        metadata={
+            "seed": context.seed,
+            "trial_count_per_world": k,
+            "provenance": provenance(
+                seed=context.seed,
+                config={"trials": k, **context.settings},
+                dependencies=dependency_versions("mcp", "hypothesis"),
+            ),
+        },
     )
 
 
@@ -1357,7 +1388,7 @@ def _search_record(
         record["budget"] = {**record.get("budget", {}), "runs": budget.to_json()}
         return SearchRecord(**record, **extra)
     return SearchRecord(
-        seed=0,
+        seed=context.seed,
         attempts=0,
         valid_candidates=0,
         executed=runs,

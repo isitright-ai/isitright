@@ -9,8 +9,7 @@ between pre-1.0 releases.
 
 ## Compatibility
 
-Schema `0.9` replaces `0.8`. Reports written as `0.4`, `0.5`, `0.6` or `0.8` still load: `replay` and
-`export` read them, because every field added since is optional. Older schemas are removed.
+Schema `0.9` replaces `0.8`. Reports written as `0.4`, `0.5`, `0.6` or `0.8` still load because every field added since is optional. Supported older non-SQL evidence can be replayed and exported. SQL reports, replay artifacts and exported cases written before 0.9 cannot be replayed or exported: they do not contain the evidence needed for tie and cut-row comparison. Run the SQL audit again. Older schemas are removed.
 0.9 adds four counts to `stability.sequential` (`world_runs`, `baseline_runs`, `excluded_errored`,
 `excluded_unjudged`, default 0, so older reports load), `findings[].world_fingerprint` and
 `findings[].built_from` (see [One world per finding](#one-world-per-finding); both default to empty, so
@@ -34,6 +33,8 @@ pack's other fields are under `extensions.research` (see below).
 
 A report from `sql check` is one `case`; from `sql suite` a `suite` of cases; from `agents run`, one
 `scenario` case.
+
+New audit reports record runtime provenance: the seed, resolved settings, isitright and Python versions, platform, and relevant available engine or dependency versions. MCP stores it under `metadata.provenance`; SQL, data and research store it under each case's `extensions.<pack>.provenance`. Versions describe the recorded environment; they do not guarantee that a live agent or an external service will behave identically on a later run.
 
 ## CaseReport
 

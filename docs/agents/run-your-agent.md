@@ -8,6 +8,10 @@ isitright agents run --trust-code --scenario my_scenario.py:SCENARIO \
   --agent-command "python my_agent.py --config {mcp_config} --task {task_file}"
 ```
 
+Use `--seed` to choose the seed that drives world generation, world ranking and the per-run seeds
+isitright derives and records for each run. The report records the seed; the default is `0`. The
+seed is not passed to your agent, so it does not make a stochastic agent deterministic.
+
 ## The contract
 
 For every run, isitright creates a run directory (`runs/<world>/<trial>/`) and starts the command in

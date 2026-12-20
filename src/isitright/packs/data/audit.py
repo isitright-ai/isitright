@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +25,9 @@ from isitright.core.evidence import (
     ReplayRecord,
     SearchRecord,
     ValidityRecord,
+    dependency_versions,
     headline_for,
+    provenance,
     safe_detail,
 )
 from isitright.core.families import default_mutators
@@ -752,6 +754,14 @@ class DataAudit:
             elapsed_seconds=time.monotonic() - started,
             extensions={
                 PACK: {
+                    "provenance": provenance(
+                        seed=config.seed,
+                        config={
+                            **asdict(config),
+                            "cache_dir": str(config.cache_dir) if config.cache_dir else None,
+                        },
+                        dependencies={**dependency_versions("hypothesis"), **versions},
+                    ),
                     "mode": "frozen",
                     "host": self.host.describe(),
                     "program_flags": flags or [],

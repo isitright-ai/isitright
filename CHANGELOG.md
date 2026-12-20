@@ -7,6 +7,18 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N6 and N7: artifacts and reproducibility
+
+- Data reports no longer retain a replay path or hash when no artifact was written, and record the
+  hash of the artifact that was written.
+- Reports record the seed, execution settings and runtime versions used for an audit. `agents run`
+  accepts `--seed`; MCP reports use that seed for fixed as well as generated worlds.
+- Deterministic world minimization counts each reduction attempt once.
+- `sql suite` reports name each replay artifact relative to `suite_report.json` (`cases/<case>/replay.json`) with its digest. The case reports are unchanged.
+- Replay artifacts are written without newline translation, so `artifact_sha256` is the digest of the file bytes on Windows too.
+- Live-data reports record the agent timeout, the names of passed variables and the effective row limit.
+- The SQL report writer refuses a case with more than one finding, which it cannot write one replay artifact for.
+
 ### N10: exit codes and failure policies (breaking: a run that audited nothing exits 4)
 
 - **Exit code 4.** `sql check`, `sql suite`, `research check`, `data check` and `data audit` exit

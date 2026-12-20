@@ -271,7 +271,9 @@ def _check_task(
             audit = DataAudit(task, config)
         except AuditInputError as error:
             for program in pending:
-                cases[program.program_id] = _unsupported(task.id, program, str(error))
+                cases[program.program_id] = _unsupported(
+                    task.id, program, str(error), config=config
+                )
         else:
             with audit:
                 for program in pending:
@@ -281,7 +283,11 @@ def _check_task(
                         raise
                     except Exception as error:  # one program must not end the whole audit
                         case = _unsupported(
-                            task.id, program, f"{type(error).__name__}: {error}", "INTERNAL_ERROR"
+                            task.id,
+                            program,
+                            f"{type(error).__name__}: {error}",
+                            "INTERNAL_ERROR",
+                            config=config,
                         )
                     cases[program.program_id] = case
                     _save_unit(state, case, audit.artifacts)
@@ -292,14 +298,23 @@ def _check_task(
     return [cases[p.program_id] for p in todo], artifacts
 
 
-def _unsupported(task_id: str, program: Any, reason: str, code: str = "UNSUPPORTED_DATA") -> Any:
+def _unsupported(
+    task_id: str, program: Any, reason: str, code: str = "UNSUPPORTED_DATA", *, config: Any = None
+) -> Any:
+    from dataclasses import asdict
+
     from isitright.core.evidence import (
         CaseReport,
         FidelityRecord,
         SearchRecord,
         ValidityRecord,
+        dependency_versions,
+        provenance,
         safe_detail,
     )
+    from isitright.packs.data.audit import AuditConfig
+
+    config = config or AuditConfig()
 
     return CaseReport(
         case_id=f"{task_id}:{program.program_id}",
@@ -309,10 +324,22 @@ def _unsupported(task_id: str, program: Any, reason: str, code: str = "UNSUPPORT
         validity=ValidityRecord(status="NOT_ASSESSED"),
         execution_fidelity=FidelityRecord(found_on="NATIVE_ISOLATED"),
         oracles=[],
-        search=SearchRecord(seed=0, attempts=0, valid_candidates=0, executed=0),
+        search=SearchRecord(seed=config.seed, attempts=0, valid_candidates=0, executed=0),
         errors=[{"code": code, "message": reason, "phase": "input"}],
         headline=f"Unsupported: {safe_detail(reason[:200])}",  # error text may say "failed"
         elapsed_seconds=0.0,
+        extensions={
+            "data": {
+                "provenance": provenance(
+                    seed=config.seed,
+                    config={
+                        **asdict(config),
+                        "cache_dir": str(config.cache_dir) if config.cache_dir else None,
+                    },
+                    dependencies=dependency_versions("pandas", "numpy", "hypothesis"),
+                )
+            }
+        },
     )
 
 

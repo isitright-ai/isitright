@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from enum import StrEnum
@@ -58,6 +59,7 @@ def write_case_report(
     """Write requested formats plus the fixture and replay artifact; return the paths. The audit
     record of the case is written too (``record=False`` inside a suite, which has one record), and
     is not among the paths."""
+    _require_one_finding(result)
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -88,6 +90,8 @@ def write_suite_report(
     output_dir: str | Path,
     report_format: ReportFormat = ReportFormat.BOTH,
 ) -> list[Path]:
+    for case in result.cases:
+        _require_one_finding(case)
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
     prepared: list[CaseReport] = []
@@ -96,7 +100,16 @@ def write_suite_report(
         folder = destination / "cases" / f"{index:04d}-{_safe(case.case_id, index)}"
         folders.append(folder)
         prepared.append(with_artifacts(case, folder))
-    report = result.model_copy(update={"cases": prepared})
+    case_files: list[Path] = []
+    for case, folder in zip(prepared, folders, strict=True):
+        case_files.extend(write_case_report(case, folder, report_format, record=False))
+    # The case reports name their artifact relative to themselves; the suite report names the
+    # files it can resolve itself, with the digest of the bytes that were written.
+    suite_cases = [
+        _suite_relative(case, folder, destination)
+        for case, folder in zip(prepared, folders, strict=True)
+    ]
+    report = result.model_copy(update={"cases": suite_cases})
     written: list[Path] = []
     if report_format in {ReportFormat.JSON, ReportFormat.BOTH}:
         path = destination / "suite_report.json"
@@ -106,10 +119,32 @@ def write_suite_report(
         path = destination / "suite_report.md"
         path.write_text(render_suite(report), encoding="utf-8")
         written.append(path)
-    for case, folder in zip(prepared, folders, strict=True):
-        written.extend(write_case_report(case, folder, report_format, record=False))
+    written.extend(case_files)
     write_audit_record(report, destination)
     return written
+
+
+def _require_one_finding(case: CaseReport) -> None:
+    if len(case.findings) > 1:
+        raise ValueError(
+            f"case {case.case_id!r} has {len(case.findings)} findings; the SQL report writer "
+            "supports one finding per case and writes one replay artifact per case"
+        )
+
+
+def _suite_relative(case: CaseReport, folder: Path, destination: Path) -> CaseReport:
+    artifact = folder / "replay.json"
+    if not case.findings or not artifact.is_file():
+        return case
+    first = case.findings[0]
+    replay = first.replay.model_copy(
+        update={
+            "artifact": artifact.relative_to(destination).as_posix(),
+            "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        }
+    )
+    findings = [first.model_copy(update={"replay": replay}), *case.findings[1:]]
+    return case.model_copy(update={"findings": findings})
 
 
 def with_artifacts(case: CaseReport, destination: Path) -> CaseReport:

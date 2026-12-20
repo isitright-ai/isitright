@@ -190,7 +190,7 @@ def minimize_world(
         final,
         atoms_before,
         state.size(),
-        attempts + reduction.attempts,
+        attempts,
         complete and not undetermined,  # a world not shown invalid may have been a smaller answer
         changed_atoms(state, base),
         held,

@@ -6,13 +6,16 @@ fields. A headline is derived from them and never says pass, fail, correct or wr
 
 from __future__ import annotations
 
+import platform
 import re
 from collections.abc import Sequence
 from enum import StrEnum
+from importlib import metadata
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from isitright.__about__ import __version__
 from isitright.core.sequential import Decision
 from isitright.core.shown import EVIDENCE_PARTS, families_of
 from isitright.core.stochastic import EvidenceGrade as EvidenceGrade
@@ -20,6 +23,31 @@ from isitright.core.stochastic import Multiplicity, Observation, Stability
 
 SCHEMA_VERSION: Literal["0.9"] = "0.9"
 _BANNED = re.compile(r"\b(pass|passed|fail|failed|failure|correct|incorrect|wrong)\b", re.I)
+
+
+def provenance(
+    *, seed: int, config: dict[str, Any], dependencies: dict[str, str]
+) -> dict[str, Any]:
+    """Describe the settings and runtime that produced an audit's evidence."""
+    return {
+        "seed": seed,
+        "config": config,
+        "isitright_version": __version__,
+        "python_version": platform.python_version(),
+        "platform": platform.platform(),
+        "dependencies": dependencies,
+    }
+
+
+def dependency_versions(*names: str) -> dict[str, str]:
+    """Return installed versions for dependencies that are available in this environment."""
+    versions: dict[str, str] = {}
+    for name in names:
+        try:
+            versions[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            continue
+    return versions
 
 
 class Closed(BaseModel):

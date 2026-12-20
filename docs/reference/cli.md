@@ -99,6 +99,7 @@ Run an agent on the [baseline](../concepts/live-agents.md#baseline-first) and on
 | `--trials N` | `4` | Runs per world; also the baseline count |
 | `--baseline-trials N` | | Baseline runs when they should differ |
 | `--timeout SECONDS` | `300.0` | Per agent run |
+| `--seed N` | `0` | Seed for world generation, ranking and the per-run seeds isitright records; not passed to the agent; recorded in the report |
 | `--pass-env NAME` | | A variable the agent receives, such as its model API key; repeatable. The agent gets no other variable beyond the [allowlist](../agents/run-your-agent.md#environment). A name that is not set: exit code 2 (new in 0.9) |
 | `--max-worlds N` | `50` | Safety rail after ranking |
 | `--world ID` | | Run only this world, repeatable |
