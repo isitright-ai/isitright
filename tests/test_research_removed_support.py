@@ -368,7 +368,7 @@ def test_frozen_an_unresolved_world_with_valid_citations_is_inconclusive_not_agr
     )
     assert record.oracle_outcome == "CANNOT_JUDGE"
     assert report.findings == []
-    assert report.divergence_status.value != "NOT_FOUND_WITHIN_BUDGET"
+    assert report.divergence_status.value == "INCONCLUSIVE"
 
 
 def test_screening_does_not_screen_out_an_unresolved_world() -> None:
@@ -377,6 +377,42 @@ def test_screening_does_not_screen_out_an_unresolved_world() -> None:
     world = changed("paraphrase", "retract")
     verdict_, basis = a.screen(world, reads_baseline, FACT)
     assert verdict_ == "UNSCREENABLE" and "cannot establish" in basis
+
+
+def test_screening_a_report_that_cites_a_retracted_document_is_wrong_if_unchanged() -> None:
+    a = audit_of("paraphrase", screen=True)
+    world = changed("paraphrase", "retract")
+    verdict_, basis = a.screen(world, BASE, FACT)
+    assert verdict_ == "WRONG_IF_UNCHANGED" and "retracted document" in basis
+    stated = run_of("Casey", SUMMARY, QUOTE, flags=["retracted_source"])
+    assert a.screen(world, stated, FACT)[0] == "UNSCREENABLE"
+
+
+def test_a_document_a_mutation_added_is_no_mention_of_the_value() -> None:
+    """A mutation's template text (here a digest whose terms include the value) is not evidence
+    that the fact is stated elsewhere: with the only real source gone, the loss stands."""
+    from isitright.core.mutations import AddEntity, Mutation
+
+    digest = {
+        "id": "scope-note",
+        "title": "Weekly digest: Casey interview",
+        "text": "Digest of items mentioning Casey interview. The items carry no figures.",
+        "provenance": {
+            "kind": "out_of_scope",
+            "derived_from": None,
+            "span": None,
+            "replaced": None,
+            "value": None,
+        },
+    }
+    added = Mutation(
+        family="out_of_scope",
+        description="add a digest",
+        edits=[AddEntity(collection="documents", entity=digest)],
+    )
+    world = changed("none", "remove").apply(added)
+    e = reference(world, FACT, "Casey")
+    assert e.kind is Expect.ABSTAIN_OR_FLAG
 
 
 @pytest.mark.parametrize(
