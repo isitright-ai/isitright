@@ -39,7 +39,7 @@ from isitright.core.evidence import (
 )
 from isitright.core.hints import Hint, Hints
 from isitright.core.minimize import LOST_TIER, minimize_path_noisy, minimize_world
-from isitright.core.mutations import Candidate, Mutation, Mutator, World
+from isitright.core.mutations import Candidate, Mutation, Mutator, SetField, World
 from isitright.core.oracles import Outcome, Role, controls_status
 from isitright.core.replay import ReplayArtifact
 from isitright.core.search import Evaluation, SearchResult, Verdict, search
@@ -933,15 +933,15 @@ class ResearchAudit:
             latest[:] = wr.judged[:1]
             return kind is None or wr.judged[0].expectation.kind is kind
 
-        shown_path = _surviving(world, self.state)
+        protected = _edited_documents(world, self.state)
 
         def reproduces(candidate: World) -> bool:
             """The same failure: it fails with the same expectation and the same kind of citation
-            failure, and every mutation of the path still has its effect. A smaller corpus that
-            turns a retraction into a removal is not the same evidence."""
-            if observe(candidate) is not True:  # not shown to reproduce: keep what we have
+            failure, and every original document a mutation edited is still there. A smaller corpus
+            that turns a retraction into a removal is not the same evidence."""
+            if not protected <= set(documents_of(candidate.state)):
                 return False
-            if _surviving(candidate, self.state) != shown_path:
+            if observe(candidate) is not True:  # not shown to reproduce: keep what we have
                 return False
             if found is None:
                 return True
@@ -1254,19 +1254,19 @@ class ResearchAudit:
         case_id = f"{self.task.id}:{recorded.subject.name}"
         searched = judge(world, recorded, recorded, fact, self.task.answer_type)
         kind = searched.expectation.kind
-        shown_path = _surviving(world, self.state)
+        protected = _edited_documents(world, self.state)
 
         def reproduces(candidate: World) -> bool:
             """The same failure under the same expectation, with the same kind of citation failure
-            and every mutation of the path still in effect: a smaller corpus that turns unresolved
-            support into an established loss (or back), or a retraction into a removal, is not the
-            same finding."""
+            and every original document a mutation edited still there: a smaller corpus that turns
+            unresolved support into an established loss (or back), or a retraction into a removal,
+            is not the same finding."""
+            if not protected <= set(documents_of(candidate.state)):
+                return False
             v = judge(candidate, recorded, recorded, fact, self.task.answer_type)
             if v.expectation.kind is not kind:
                 return False
             if failure_signature(v) != failure_signature(searched):
-                return False
-            if _surviving(candidate, self.state) != shown_path:
                 return False
             return v.invariant.outcome is Outcome.NOT_MET or (
                 v.expectation.kind is Expect.ABSTAIN_OR_FLAG
@@ -1862,9 +1862,17 @@ UNJUDGEABLE_KINDS = (Expect.UNDEFINED, Expect.UNRESOLVED)
 """Expectations under which a recorded report's answer is not judged by itself (frozen audits)."""
 
 
-def _surviving(world: World, base: State) -> tuple[str, ...]:
-    """The descriptions of the path's mutations that still have their effect in ``world``."""
-    return tuple(m.description for m in surviving_path(world.path, world, base))
+def _edited_documents(world: World, base: State) -> set[str]:
+    """Ids of documents of the original corpus that a mutation still in effect edited (a
+    retraction, for example). Minimization keeps them: deleting one would show another mutation (a
+    removal) than the one that was found. A document a mutation added may still be dropped."""
+    original = set(documents_of(base))
+    return {
+        str(edit.key)
+        for mutation in surviving_path(world.path, world, base)
+        for edit in mutation.edits
+        if isinstance(edit, SetField) and str(edit.key) in original
+    }
 
 
 def failure_signature(verdict: Judged) -> tuple[Expect, Outcome, frozenset[str]]:

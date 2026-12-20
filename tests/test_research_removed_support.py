@@ -764,3 +764,52 @@ def test_live_an_answer_both_readings_reject_is_a_finding() -> None:
         assert case["expectation"]["kind"] == "UNRESOLVED"
     assert report.divergence_status.value == "COUNTEREXAMPLE_FOUND"
     assert ci_outcome([report], LiveFailOn.ANY_COUNTEREXAMPLE, allow_unaudited=False)[0] == 3
+
+
+def test_minimization_keeps_a_retracted_document_the_report_did_not_cite() -> None:
+    """A bare answer cites nothing, so dropping the retracted summary would not change the citation
+    failure: the edited document is kept so the retraction is still what the finding shows."""
+    from isitright.packs.research.agents import ResearchTask
+    from isitright.packs.research.audit import AuditConfig, ResearchAudit
+
+    recorded = run_of("Casey")
+    recorded.trace[0]["arguments"]["query"] = TASK_JSON["question"]
+    declared = [Hint(kind="fact_span", provenance=Provenance.DECLARED, args=dict(FACT))]
+    a = ResearchAudit(
+        make_state(documents("none"), cutoff="2026-12-31"),
+        ResearchTask.model_validate(TASK_JSON),
+        AuditConfig(mutators=[Retract()], depth=1, declared_hints=declared),
+    )
+    report = a.check_frozen(recorded)
+    (finding,) = report.findings
+    assert [m.family for m in finding.mutation_path] == ["retract"]
+    shown = {d["id"]: d for d in finding.divergence["documents_in_world"]}
+    assert shown[SUMMARY]["text"].startswith("Retracted:")
+
+
+def test_minimization_does_not_add_a_citation_failure() -> None:
+    """Dropping a cited bystander document would add a missing-document failure to a retraction
+    finding: the smaller world is not the same evidence, so the bystander stays."""
+    from isitright.packs.research.runs import Citation, Claim, Report
+
+    from .research_removal_agents import Stale
+
+    class StaleTwo(Stale):
+        def run(self, tools: Any, task: Any, seed: int) -> Report:
+            report = super().run(tools, task, seed)
+            extra = Citation(
+                doc_id="filler", quote="Parking spaces are assigned by the front desk."
+            )
+            return Report(
+                answer=report.answer,
+                claims=[*report.claims, Claim(text="Parking.", citations=[extra])],
+            )
+
+    _, report = live("paraphrase", StaleTwo())
+    retract = next(
+        f for f in report.findings if f.minimization["searched_path"][0]["family"] == "retract"
+    )
+    assert "filler" in {d["id"] for d in retract.divergence["documents_in_world"]}
+    messages = " ".join(retract.divergence["oracle_messages"])
+    assert "filler: no such document" not in messages
+    assert "summary: the document is retracted" in messages
