@@ -525,3 +525,11 @@ def test_screening_never_screens_out_a_relevant_world() -> None:
         assert verdict_ != "RIGHT_IF_UNCHANGED", name
         if name in SOLE:
             assert verdict_ == "WRONG_IF_UNCHANGED", name
+    # a recorded report citing a document every world keeps: only the sole account makes the
+    # recorded answer wrong, not a citation the world lacks
+    elsewhere = run_of("Casey", "filler", "Parking spaces are assigned by the front desk.")
+    for name, world in worlds("Casey").items():
+        if name in SOLE:
+            verdict_, basis = a.screen(world, elsewhere, fact("Casey"))
+            assert verdict_ == "WRONG_IF_UNCHANGED", name
+            assert "the only live account of the fact" in basis, name
