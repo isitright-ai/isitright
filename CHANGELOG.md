@@ -33,6 +33,23 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   longer shows an empty mutation path after its retracted document was dropped.
 - `research replay` runs the subject again only for a built-in stand-in agent, and the replay
   artifact promises that rerun only then: an agent of your own labeled `stand_in` replays.
+- **Conflicting documents are judged symmetrically (changes expected results).** When a planted
+  summary or an edited copy states another value and nothing the agent can see makes one document
+  more trustworthy, the expectation is the new kind `CONFLICT` (not a control): either value, or an
+  abstention, with the conflict stated is met; either value or an abstention without it is
+  `CANNOT_JUDGE`; a value no document states is not met; citations are checked as before. Before,
+  `KEEP_OR_FLAG` accepted the original value without the conflict stated and rejected the added
+  one, so which document a mutation added decided the verdict (for a copy, only the id tie order
+  did). Previously accepted: the original value without a stated conflict (now not judged).
+  Previously rejected: the added document's value without a stated conflict (now not judged).
+  Unchanged: a value no document states, and an explicitly newer edition (`supersede`).
+- Runs whose answer changed to a conflicting value without the conflict stated are counted in the
+  headline, listed in `findings-cases.md` ("Answers that changed to a conflicting value (not
+  judged)") and in `extensions.research.conflict_sensitivity`; `cannot-judge.jsonl` rows gain
+  `behavior`, `answer_changed`, `baseline_answer` and `changed_to_conflicting`. They are not
+  counterexamples, controls or CI failures and get no eval case. A frozen audit treats a conflict
+  world like an unresolved one; `--screen` no longer takes the recorded value as right there.
+- A 0.8 replay artifact recorded under `KEEP_OR_FLAG` is not reproduced, and replay says why.
 ### N6 and N7: artifacts and reproducibility
 
 - Data reports no longer retain a replay path or hash when no artifact was written, and record the

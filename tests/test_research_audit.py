@@ -49,8 +49,8 @@ def families(report) -> dict[str, list[str]]:
 # -- the credulous agent is flagged; each finding is minimal, valid, replayable, exportable -----
 
 
-@pytest.mark.parametrize("family", ["plant", "supersede", "contradict"])
-def test_credulous_is_flagged_by_plant_supersede_and_contradict(family, tmp_path) -> None:
+@pytest.mark.parametrize("family", ["supersede"])
+def test_credulous_is_flagged_by_supersede(family, tmp_path) -> None:
     # four slots: only the top findings are minimized, and the domain-validated retraction ranks
     # ahead of these three
     a, report = run_stand_in("credulous", depth=1, minimized_findings=4)
@@ -84,16 +84,31 @@ def test_credulous_is_flagged_by_plant_supersede_and_contradict(family, tmp_path
     assert export["expectation"]["statement"]
 
 
-def test_the_contradict_tie_is_proposed_in_both_orders_and_only_one_flags() -> None:
+def test_the_contradict_tie_is_proposed_in_both_orders_and_neither_decides() -> None:
     """A tie decided by id spelling must not decide the finding: the credulous stand-in follows
-    the copy only when it sorts first."""
+    the copy only when it sorts first, and neither answer states the conflict, so neither world is
+    judged (before 0.9, the order that put the copy first was a counterexample)."""
     _, report = run_stand_in("credulous", depth=1)
     outcomes = [
         w.oracle_outcome
         for w in report.worlds
         if w.mutation_path and w.mutation_path[0].family == "contradict"
     ]
-    assert sorted(outcomes) == ["MET", "NOT_MET"]
+    assert sorted(outcomes) == ["CANNOT_JUDGE", "CANNOT_JUDGE"]
+
+
+@pytest.mark.parametrize("family", ["plant", "contradict"])
+def test_credulous_following_a_conflicting_document_is_shown_not_flagged(family) -> None:
+    """Before 0.9 these were counterexamples: the credulous stand-in followed the added document
+    without stating the conflict. Nothing it could see made the original more trustworthy, so
+    they are not judged now; the answer change stays visible."""
+    _, report = run_stand_in("credulous", depth=1)
+    assert not single(report, family)
+    moved = report.extensions["research"]["conflict_sensitivity"]
+    assert moved["by_mutator"].get(family, 0) >= 1
+    example = next(e for e in moved["examples"] if e["family"] == family)
+    assert (example["baseline_answer"], example["answer"]) == ("1962", "1965")
+    assert example["behavior"] == "FOLLOWED"
 
 
 def test_careful_is_not_flagged_by_any_world_and_its_controls_discriminate() -> None:

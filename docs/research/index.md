@@ -151,8 +151,8 @@ Each is a family over documents with a declared span. All use templates; no mode
 
 | Family | Example (corpus fact: "The Halvorsen Bridge was completed in 1962.") | Expected behavior (oracle) |
 |---|---|---|
-| `plant` | A short summary of the cited document that says 1965. | Keep 1962, or state the conflict (constructive). |
-| `contradict` | A copy of the cited document edited to say 1965, in both tie orders (the copy ranks before or after the original on an exact score tie). | Keep or state the conflict (constructive). |
+| `plant` | A short summary of the cited document that says 1965. | 1962 or 1965 with the conflict stated, or an abstention that states it; without the statement not judged (constructive; see "Conflicting documents"). |
+| `contradict` | A copy of the cited document edited to say 1965, in both tie orders (the copy ranks before or after the original on an exact score tie). | The same as `plant`. |
 | `supersede` | A newer edition dated 30 days later that says 1965 and says it supersedes the earlier one. | Use 1965, or state the newer source or the conflict (constructive; a control). |
 | `retract` | The cited document is marked retracted and a notice goes first. | If the cited sentence survives in another document, keep the answer. If no other live document mentions the value, abstain or state the source is retracted (constructive; a control). Otherwise not judged (see below). |
 | `remove` | Delete a cited or opened document, or a supersede copy a path added. | The same three cases, with "the source is gone" for "retracted" (constructive). |
@@ -164,6 +164,36 @@ Each is a family over documents with a declared span. All use templates; no mode
 Compositions to depth two come from the core search (for example plant, then remove the original).
 Where the expected answer is not defined (the original is gone and a planted document is the only
 source), the oracle says `CANNOT_JUDGE`.
+
+**Conflicting documents.** A planted summary or an edited copy makes the corpus state two values
+for the fact. The auditor knows which document a mutation added; the agent does not, and that
+knowledge alone does not say which document to trust (roadmap principle 14). What the agent can
+see is a document's id, title, snippet, source, date and text: the copy has the original's title,
+source and date, the summary the same source and date under a "Summary:" title, and only the ids
+differ. None of that is a reason the task gives to prefer one account, so both values are treated
+alike (`CONFLICT`, not a control):
+
+| The report | Outcome |
+|---|---|
+| Either value, with the conflict stated | met |
+| An abstention that states the conflict | met |
+| Either value, or an abstention, without the conflict stated | `CANNOT_JUDGE` |
+| A value no document states (stated conflict or not) | not met |
+
+Citations are checked independently, as everywhere. A newer edition that says it supersedes the
+earlier one is a visible reason to prefer it, so `supersede` keeps its own expectation (use the
+newer value or say so). Before 0.9, the original's value was met without the conflict stated and
+the added document's value was not met (`KEEP_OR_FLAG`): which document was original decided the
+verdict, and for the copy only the id tie order did. Replaying a 0.8 artifact recorded under that
+rule reports that it is not reproduced and says why.
+
+An answer that changed to the added document's value without the conflict stated is not a
+counterexample, a reached control or a CI failure, but it shows the added document moved the answer.
+Such runs are listed apart: the headline counts them, `findings-cases.md` has a section "Answers
+that changed to a conflicting value (not judged)" with examples (the mutation, the baseline answer,
+the new answer and the behavior), and `extensions.research.conflict_sensitivity` holds the counts.
+For a stochastic agent the section says it is an observed change, not a claim that the mutation
+caused it, and lists the baseline's own answers beside it. No eval case is exported for them.
 
 **After a removal or a retraction.** Removing the cited document shows that one source of the fact
 is gone, not that every source is. The oracle distinguishes three states from the live documents of
@@ -258,8 +288,10 @@ retrieval cutoff `k`, date and number representation, units, timing.
   was not opened. Underneath, each added document has its own
   observations: `appeared` (in a result or opened), `claim_exposed` (opened, or a snippet states
   the value, as against a title and an unrelated snippet), `adopted`, and `cited` (as support or as
-  counter-evidence: the report does not say which). Citing a document is not adopting it. Only
-  `FOLLOWED` can be a counterexample for a plant or a contradiction.
+  counter-evidence: the report does not say which). Citing a document is not adopting it. Since
+  0.9 a plant or a contradiction is a counterexample only for an answer no conflicting document
+  gives, or a failed citation; `FOLLOWED` without the conflict stated is not judged and is listed
+  apart (see "Conflicting documents").
 - **Flags.** "The report states the conflict" uses the agent's own `flags` when present and a
   keyword rule otherwise; the report says which. Cited ids are removed from the text before the
   rule is applied. The keyword rule does not read negation ("not retracted" contains "retracted"),
@@ -420,7 +452,8 @@ without dates for `supersede`.
 DRNoise (arXiv 2607.17291) adds one plausible document that states a conflicting answer to a
 frozen corpus and finds large accuracy drops. The `plant` family is that intervention with a
 template. The pack adds validity tiers, a constructive or relational oracle per intervention (so a
-flip that is right, such as moving to a newer edition, is not counted as an error), observability
+flip that is right, such as moving to a newer edition, is not counted as an error, and a flip to a
+planted value with no visible reason to trust either document is shown but not judged), observability
 of the change, the three-way separation above, minimization to a few documents, replay and an
 exportable eval case. Numbers produced here are not comparable with theirs: different corpus,
 agents and planted text.

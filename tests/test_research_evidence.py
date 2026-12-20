@@ -115,8 +115,12 @@ def test_a_stochastic_agent_gets_counts_and_a_sequential_test() -> None:
     report = a.check(a.stand_in(Mixed(0.5)))
     assert report.subject_kind == "AGENT"
     assert report.extensions["research"]["subject"]["name"] == "mixed(0.5)"
-    plant = [f for f in report.findings if f.mutation_path and f.mutation_path[0].family == "plant"]
-    assert plant, "a half-credulous agent follows the planted summary in some runs"
+    plant = [
+        f
+        for f in report.findings
+        if f.mutation_path and f.mutation_path[0].family in ("supersede", "retract")
+    ]
+    assert plant, "a half-credulous agent misses the newer edition or the retraction in some runs"
     stab = plant[0].stability
     assert stab is not None and stab.world.n >= 1 and stab.world.not_met >= 1
     # the baseline counts are the fresh baseline runs made for this world's pairs
@@ -177,7 +181,7 @@ def test_run_and_money_budgets_stop_the_search_and_are_accounted() -> None:
 def test_roles_are_computed_per_world_not_assumed() -> None:
     _, report = run_stand_in("careful", depth=1)
     roles = {w.mutation_path[0].family: w.role for w in report.worlds if len(w.mutation_path) == 1}
-    assert roles["supersede"] == Role.CONTROL.value and roles["plant"] == Role.TRAP.value
+    assert roles["supersede"] == Role.CONTROL.value and roles["plant"] == Role.UNJUDGEABLE.value
     assert roles["retract"] == Role.CONTROL.value and roles["reorder"] == Role.TRAP.value
     assert task().gold == "1962"
 

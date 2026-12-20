@@ -311,6 +311,8 @@ Research data is in `extensions.research`:
 | `baseline` | Runs, reports, the gate that stopped the audit if any, the citation levels reached, the queries and the opened documents |
 | `flip_table` | Per mutator (or composition): worlds run, answers changed, expectations not met, unobservable changes, and the behaviors `FOLLOWED`, `NOT_RETRIEVED`, `REJECTED` |
 | `unobservable_changes` | Changes no query could retrieve |
+| `cannot_judge` | Runs not judged: counts per mutator and up to three examples each; every such run is in `cannot-judge.jsonl`, whose rows also carry `expectation`, `behavior`, `answer_changed`, `baseline_answer` and `changed_to_conflicting` (0.9) |
+| `conflict_sensitivity` | 0.9: runs whose answer changed to a conflicting document's value without the conflict stated (`CONFLICT` worlds, not judged): `runs`, `worlds`, `by_mutator`, `examples` (mutation, baseline answer, answer, behavior, reason), a `statement`, and for a stochastic agent `baseline_answers` and a `causation` note. Not counterexamples, controls or CI failures |
 | `proposed_classification` | A proposal by the implementing assistant per finding; attribution stays `UNDETERMINED` |
 | `budget` | What the run spent |
 

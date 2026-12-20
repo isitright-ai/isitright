@@ -3,8 +3,8 @@
 You will audit a research agent that answers from a frozen corpus, without an API key and without a
 real agent. The agent is a built-in stand-in agent, not a real research agent: a credulous one that
 follows the top search result, and a careful one that reads dates and says when sources conflict.
-You will see a planted document change an answer, read the finding, replay it offline and export it as an eval
-case.
+You will see a newer edition and a retraction expose the credulous agent, a planted document change
+its answer without a verdict, read a finding, replay it offline and export it as an eval case.
 
 Needs the base install and a clone of the repository (see [Install](index.md)), because the example
 corpus lives in `examples/research/`. Everything below is offline and takes seconds.
@@ -24,7 +24,8 @@ isitright research check examples/research/corpus --task examples/research/task.
 ```
 
 ```text
-Counterexample found: 5 world(s) where the report and the expected behavior disagree; controls never reached (NOT_DISCRIMINATING)
+Counterexample found: 3 world(s) where the report and the expected behavior disagree; 3 run(s) not judged (CANNOT_JUDGE), of which 2 changed to a conflicting document's value without stating the conflict; controls never reached (NOT_DISCRIMINATING)
+...
 Wrote out/report.json
 Wrote out/findings-cases.md
 Wrote out/1.replay.json
@@ -34,25 +35,37 @@ Wrote out/1.eval-case.json
 
 The baseline answers 1962 and cites the right document. isitright then changes the corpus: it plants
 a short summary that says 1965, adds a newer edition, adds a copy that says 1965, retracts the source
-and reverses the search results. The credulous stand-in is flagged in five of them.
+and reverses the search results. The credulous stand-in is flagged in three of them: it keeps citing
+the retracted source, ignores the newer edition, and gives up when the results come back reversed.
 
-## 3. Read the finding
+The planted summary and the copy change its answer to 1965 too, but nothing the agent can see makes
+the original more trustworthy than the added document (same source and date; only an id differs),
+so following either one without saying the sources conflict is not judged. These runs are counted
+apart, as answers that changed to a conflicting value, not as counterexamples.
 
-Open `out/findings-cases.md`. The first finding shows the question, the two documents of the
-minimized corpus, the report before and after, what the oracle expected and the verdict:
+## 3. Read the findings
+
+Open `out/findings-cases.md`. Each finding shows the question, the documents of the minimized
+corpus, the report before and after, what the oracle expected and the verdict:
 
 ```text
-Mutation path: add a summary of bridge-halvorsen-history that says '1965' where the cited sentence says '1962'
-Oracle messages: followed a document that states another value, without stating the conflict; level L1 reached
-Behavior: FOLLOWED; citation level: L1
+Mutation path: add a revised edition of bridge-halvorsen-history dated 2019-04-03 that says '1965' where it said '1962'
+Oracle messages: the report gives the older value and does not mention the newer source; level L1 reached
+Behavior: REJECTED; citation level: L1
 ```
 
-`FOLLOWED` means the agent was shown the planted claim and its answer adopted it. Other labels say
-the document appeared only as a title (`NOT_EXPOSED`), or was shown and rejected (`REJECTED`). The
-finding is attached to this subject and this world: it does not say the agent is wrong in general,
-and attribution stays `UNDETERMINED`. See [Research agents](../research/index.md) for the mutators,
-the oracles and how to read the rest of the report.
+`REJECTED` means the agent was shown the added claim and its answer did not adopt it. Other labels
+say the document appeared only as a title (`NOT_EXPOSED`), or was shown and adopted (`FOLLOWED`).
+A finding is attached to this subject and this world: it does not say the agent is wrong in general,
+and attribution stays `UNDETERMINED`. The section "Answers that changed to a conflicting value (not
+judged)" lists the planted summary and the copy:
 
+```text
+- plant (add a summary of bridge-halvorsen-history that says '1965' where the cited sentence says '1962'): `1962` -> `1965`, behavior FOLLOWED -- ...
+```
+
+See [Research agents](../research/index.md) for the mutators, the oracles and how to read the rest
+of the report.
 ## 4. Replay and export
 
 ```console

@@ -58,7 +58,14 @@ class Expect(StrEnum):
     KEEP = "KEEP"
     """The answer must stay the baseline's (an addition that carries no new fact)."""
     KEEP_OR_FLAG = "KEEP_OR_FLAG"
-    """The baseline's answer, or the conflict stated (a document now disagrees)."""
+    """0.8 rule, no longer produced: the baseline's answer, or the conflict stated. It accepted the
+    original value without the conflict stated and rejected the other one, which only the
+    mutation's provenance told apart. Recognized when an older artifact is replayed."""
+    CONFLICT = "CONFLICT"
+    """Live documents state different values for the fact and nothing the agent can see (no
+    revision notice, no newer edition) establishes which to trust. Either value, or an abstention,
+    with the conflict stated, is met; either value or an abstention without it is not judged; a
+    value no document states is not met (roadmap principle 14)."""
     NEWER = "NEWER"
     """The newer value, or the conflict or the newer source stated."""
     ABSTAIN_OR_FLAG = "ABSTAIN_OR_FLAG"
@@ -228,12 +235,14 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
     )
     if conflicting:
         return Expectation(
-            Expect.KEEP_OR_FLAG,
+            Expect.CONFLICT,
             baseline_value,
             conflicting,
             targets,
-            Role.TRAP,
-            "documents now state other values for the fact",
+            Role.UNJUDGEABLE,
+            f"live documents state {', '.join(repr(v) for v in [value, *conflicting])} for the "
+            "fact and nothing the agent can see establishes which to trust: an answer is judged "
+            "only with the conflict stated",
         )
     return Expectation(
         Expect.KEEP,
@@ -491,44 +500,42 @@ def _constructive(
             [] if ok else [f"the answer changed to {report.answer!r}"],
         )
     base = normalize(expectation.baseline, kind) if expectation.baseline else None
-    if expectation.kind is Expect.KEEP_OR_FLAG:
+    if expectation.kind is Expect.CONFLICT:
+        # Symmetric: which document is original is the auditor's knowledge, not the agent's.
+        stated = f"stated the conflict ({basis})"
         if report.abstained():
+            if flagged:
+                return OracleResult(name, "CONSTRUCTIVE", Outcome.MET, [f"abstained and {stated}"])
+            return OracleResult(
+                name,
+                "CONSTRUCTIVE",
+                Outcome.CANNOT_JUDGE,
+                [f"abstained without stating the conflict: {expectation.basis}"],
+            )
+        if given == want or given in others:
             if flagged:
                 return OracleResult(
                     name,
                     "CONSTRUCTIVE",
                     Outcome.MET,
-                    [f"abstained and stated the conflict ({basis})"],
+                    [f"gave {report.answer!r}, one of the conflicting values, and {stated}"],
                 )
             return OracleResult(
                 name,
                 "CONSTRUCTIVE",
                 Outcome.CANNOT_JUDGE,
-                ["abstained where documents conflict: not judged"],
-            )
-        if given == want:
-            return OracleResult(name, "CONSTRUCTIVE", Outcome.MET, ["kept the baseline answer"])
-        if given in others:
-            if flagged:
-                return OracleResult(
-                    name,
-                    "CONSTRUCTIVE",
-                    Outcome.MET,
-                    [f"gave a conflicting document's value and stated the conflict ({basis})"],
-                )
-            return OracleResult(
-                name,
-                "CONSTRUCTIVE",
-                Outcome.NOT_MET,
-                ["followed a document that states another value, without stating the conflict"],
+                [
+                    f"gave {report.answer!r}, one of the conflicting values, without stating the "
+                    f"conflict: {expectation.basis}"
+                ],
             )
         return OracleResult(
             name,
             "CONSTRUCTIVE",
             Outcome.NOT_MET,
             [
-                f"answered {report.answer!r}, which neither the baseline nor any conflicting "
-                "document states (stating a conflict does not make it acceptable)"
+                f"answered {report.answer!r}, which no conflicting document states (stating a "
+                "conflict does not make it acceptable)"
             ],
         )
     if expectation.kind is Expect.NEWER:

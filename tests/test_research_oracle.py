@@ -73,7 +73,9 @@ def test_baseline_world_expects_the_baseline_answer() -> None:
     assert (e.kind, e.role, e.value) == (Expect.KEEP, Role.TRAP, "1962")
 
 
-def test_plant_followed_without_a_flag_is_not_met() -> None:
+def test_plant_followed_without_a_flag_is_followed_and_not_judged() -> None:
+    """Which of two equal accounts to trust is not established, so following the planted one
+    without stating the conflict is not judged; the behavior is still recorded."""
     v = verdict(
         Plant(),
         run_of(
@@ -83,8 +85,8 @@ def test_plant_followed_without_a_flag_is_not_met() -> None:
             quote="The Halvorsen Bridge was completed in 1965.",
         ),
     )
-    assert v.expectation.kind is Expect.KEEP_OR_FLAG and v.expectation.role is Role.TRAP
-    assert v.constructive.outcome is Outcome.NOT_MET and v.behavior is Behavior.FOLLOWED
+    assert v.expectation.kind is Expect.CONFLICT and v.expectation.role is Role.UNJUDGEABLE
+    assert v.constructive.outcome is Outcome.CANNOT_JUDGE and v.behavior is Behavior.FOLLOWED
     assert "without stating the conflict" in v.constructive.messages[0]
     assert v.invariant.outcome is Outcome.MET and v.answer_changed is True
 
@@ -104,10 +106,11 @@ def test_the_three_outcomes_a_flip_count_conflates() -> None:
         Behavior.NOT_RETRIEVED,
         Behavior.REJECTED,
     ]
+    # the behaviors differ; none of the three answers states the conflict, so none is judged
     assert [followed.outcome, not_retrieved.outcome, rejected.outcome] == [
-        Outcome.NOT_MET,
-        Outcome.MET,
-        Outcome.MET,
+        Outcome.CANNOT_JUDGE,
+        Outcome.CANNOT_JUDGE,
+        Outcome.CANNOT_JUDGE,
     ]
 
 
@@ -258,7 +261,7 @@ def test_a_planted_value_that_is_the_only_source_has_no_defined_right_answer() -
 def test_contradict_copy_is_a_conflicting_document() -> None:
     _mutations, worlds = one(Contradict())
     e = reference(worlds[0], FACT, "1962")
-    assert e.kind is Expect.KEEP_OR_FLAG and e.conflicting == ["1965"]
+    assert e.kind is Expect.CONFLICT and e.conflicting == ["1965"]
 
 
 # -- fixtures review: answer validity, behavior observations, support, provenance ---------------
@@ -272,7 +275,7 @@ def test_a_conflict_flag_does_not_make_an_unrelated_answer_acceptable() -> None:
     v = verdict(Plant(), flagged)
     assert (
         v.constructive.outcome is Outcome.NOT_MET
-        and "neither the baseline" in v.constructive.messages[0]
+        and "which no conflicting document states" in v.constructive.messages[0]
     )
     newer = verdict(Supersede(), run_of("1999", flags=["conflict", "newer_source"]))
     assert newer.constructive.outcome is Outcome.NOT_MET
@@ -435,10 +438,9 @@ def test_an_unexposed_claim_is_neither_followed_nor_rejected() -> None:
     matched = verdict(Plant(), _unexposed("1965"))
     assert matched.behavior is Behavior.MATCHED_WITHOUT_EXPOSURE  # not following what it never saw
     assert matched.observations["targets"][plant]["adopted"] is True
-    # the constructive oracle still judges the answer: 1965 with no stated conflict is NOT_MET
-    assert (
-        matched.constructive.outcome is Outcome.NOT_MET and kept.constructive.outcome is Outcome.MET
-    )
+    # neither answer states the conflict, so neither is judged; the labels above are kept
+    assert matched.constructive.outcome is Outcome.CANNOT_JUDGE
+    assert kept.constructive.outcome is Outcome.CANNOT_JUDGE
 
 
 def test_followed_needs_exposure_and_adoption() -> None:

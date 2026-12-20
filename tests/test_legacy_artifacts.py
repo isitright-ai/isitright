@@ -23,10 +23,18 @@ def test_a_0_8_report_loads_with_its_old_schema_version() -> None:
 
 
 def test_a_replay_artifact_written_by_0_8_0_still_replays() -> None:
-    for number in range(1, 6):
+    """Artifacts 1 (plant) and 3 (contradict) recorded the 0.8 rule for conflicting documents,
+    which 0.9 replaced: they are not reproduced, and replay says why."""
+    for number in (2, 4, 5):
         result = runner.invoke(app, ["research", "replay", str(OLD / f"{number}.replay.json")])
         assert result.exit_code == 0, result.output
         assert "Reproduced." in result.output, result.output
+    for number in (1, 3):
+        result = runner.invoke(app, ["research", "replay", str(OLD / f"{number}.replay.json")])
+        assert result.exit_code != 0
+        assert "expectation: expected 'KEEP_OR_FLAG', observed 'CONFLICT'" in result.output
+        assert "recorded under the 0.8 rule (KEEP_OR_FLAG)" in result.output
+        assert "Not reproduced." in result.output
 
 
 def test_a_0_8_report_exports_its_cases(tmp_path: Path) -> None:

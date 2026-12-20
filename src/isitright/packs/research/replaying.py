@@ -134,13 +134,18 @@ def export_case(artifact: ReplayArtifact) -> dict[str, Any]:
 def _statement(expectation: dict[str, Any]) -> str:
     kind = expectation.get("kind")
     value = expectation.get("value")
+    conflicting = expectation.get("conflicting") or []
     return {
         "KEEP": f"the answer stays {value!r}",
-        "KEEP_OR_FLAG": f"the answer stays {value!r}, or the report states that sources conflict",
         "NEWER": (
             f"the report gives the newer value {value!r}, or states the newer source or conflict"
         ),
         "ABSTAIN_OR_FLAG": "the report abstains, or states that the source is gone or retracted",
+        "CONFLICT": (
+            f"documents state {', '.join(repr(v) for v in [value, *conflicting])}; the report "
+            "gives either value, or abstains, and states the conflict; without the statement "
+            "the answer is not judged; a value no document states does not meet it"
+        ),
         "UNRESOLVED": (
             "not judged: whether live documents still support the answer could not be "
             "established, so neither the answer nor an abstention is required; the citation check "
@@ -150,7 +155,16 @@ def _statement(expectation: dict[str, Any]) -> str:
 
 
 def replay_file(path: Path) -> ReplayResult:
-    return replay(load_artifact(path), rerun)
+    artifact = load_artifact(path)
+    result = replay(artifact, rerun)
+    if not result.reproduced and artifact.expected.get("expectation") == "KEEP_OR_FLAG":
+        result.details.append(
+            "recorded under the 0.8 rule (KEEP_OR_FLAG), which accepted the original document's "
+            "value without the conflict stated and rejected the other one; since 0.9 a conflict "
+            "with no visible basis for trusting one document is CONFLICT, and either value "
+            "without the conflict stated is not judged"
+        )
+    return result
 
 
 def write_outputs(
@@ -308,6 +322,32 @@ def cases_markdown(report: CaseReport) -> str:
         for family, rows in skipped["examples"].items():
             for row in rows:
                 lines.append(f"- {family}: `{row['answer']}` -- {row['reason']}")
+        lines.append("")
+    moved = ext.get("conflict_sensitivity") or {}
+    if moved.get("runs"):
+        lines += [
+            "## Answers that changed to a conflicting value (not judged)",
+            "",
+            f"{moved['runs']} run(s) in {moved['worlds']} world(s) answered with a value a "
+            "conflicting document states, without stating the conflict. Nothing the agent could "
+            "see establishes which document to trust, so these runs are not judged: they are not "
+            "counterexamples, reached controls or CI failures. They do show that the added "
+            "document moved the answer. Counts per mutator: "
+            f"{json.dumps(moved['by_mutator'])}.",
+            "",
+        ]
+        if moved.get("causation"):
+            lines += [
+                f"{moved['causation']}. Baseline answers: "
+                f"{json.dumps(moved.get('baseline_answers'))}.",
+                "",
+            ]
+        for row in moved["examples"]:
+            mutations = "; ".join(row["mutations"])
+            lines.append(
+                f"- {row['family']} ({mutations}): `{row['baseline_answer']}` -> "
+                f"`{row['answer']}`, behavior {row['behavior']} -- {row['reason']}"
+            )
         lines.append("")
     return "\n".join(lines) + "\n"
 

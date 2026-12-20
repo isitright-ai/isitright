@@ -87,6 +87,7 @@ from isitright.packs.research.retrieval import (
     tokenize,
 )
 from isitright.packs.research.runs import (
+    AnswerKind,
     RecordedRun,
     SubjectLabel,
     check_citations,
@@ -501,6 +502,12 @@ class ResearchAudit:
                 "answer": run.report.answer,
                 "reason": "; ".join(verdict.constructive.messages),
                 "expectation": verdict.expectation.kind.value,
+                "behavior": verdict.behavior.value,
+                "answer_changed": verdict.answer_changed,
+                "baseline_answer": verdict.expectation.baseline,
+                "changed_to_conflicting": _changed_to_conflicting(
+                    verdict, run, self.task.answer_type
+                ),
             }
         )
 
@@ -626,13 +633,16 @@ class ResearchAudit:
         targets = expectation.expectation.targets
         lists = self.replay_queries(world, baseline.queries())
         exposed = [t for t in targets if any(t in ids for ids in lists)]
-        if exposed and expectation.expectation.kind in (Expect.NEWER, Expect.KEEP_OR_FLAG):
+        if exposed and expectation.expectation.kind in (Expect.NEWER, Expect.CONFLICT):
             return "STALE", f"{exposed[0]} would appear in the results of a recorded query"
         if exposed:
             return (
                 "UNSCREENABLE",
                 f"{exposed[0]} would appear; only a run shows what the agent does",
             )
+        if expectation.expectation.kind is Expect.CONFLICT:
+            # the recorded answer is not right merely because no query shows the other document
+            return "UNSCREENABLE", expectation.expectation.basis
         return (
             "RIGHT_IF_UNCHANGED",
             "no document the world added or changed appears in the recorded queries",
@@ -1534,6 +1544,12 @@ class ResearchAudit:
             summary += f"; {len(unobservable)} change(s) no query can retrieve (UNOBSERVABLE)"
         if self.cannot_judge_rows:
             summary += f"; {len(self.cannot_judge_rows)} run(s) not judged (CANNOT_JUDGE)"
+            moved = sum(bool(r.get("changed_to_conflicting")) for r in self.cannot_judge_rows)
+            if moved:
+                summary += (
+                    f", of which {moved} changed to a conflicting document's value without "
+                    "stating the conflict"
+                )
         if status_c == "NOT_DISCRIMINATING":
             summary += "; controls never reached (NOT_DISCRIMINATING)"
         level = base_citations.get("level_reached")
@@ -1653,6 +1669,7 @@ class ResearchAudit:
                         else {}
                     ),
                     "cannot_judge": self._cannot_judge_summary(),
+                    "conflict_sensitivity": self._conflict_sensitivity(subject, baseline_runs),
                     "unobservable_changes": unobservable,
                     "proposed_classification": [
                         {"finding": f.finding_id, **_classify(f)} for f in findings
@@ -1694,6 +1711,57 @@ class ResearchAudit:
             if self.cannot_judge_rows
             else None,
         }
+
+    def _conflict_sensitivity(
+        self, subject: Subject, baseline_runs: Sequence[RecordedRun], per_family: int = 3
+    ) -> dict[str, Any]:
+        """Runs whose answer changed to a conflicting document's value without the conflict stated.
+
+        They are not judged (nothing the agent could see establishes which document to trust), so
+        they are no counterexample, no reached control and no CI failure; but they show that the
+        added document moved the answer, which is shown here with the evidence. For a stochastic
+        agent this is an observed change, not a claim that the mutation caused it: the baseline's
+        own answers are listed beside it.
+        """
+        rows = [r for r in self.cannot_judge_rows if r.get("changed_to_conflicting")]
+        by_family: dict[str, int] = {}
+        examples: list[dict[str, Any]] = []
+        shown: dict[str, int] = {}
+        for row in rows:
+            family = row["family"]
+            by_family[family] = by_family.get(family, 0) + 1
+            if shown.get(family, 0) < per_family:
+                shown[family] = shown.get(family, 0) + 1
+                examples.append(
+                    {
+                        key: row[key]
+                        for key in (
+                            "family",
+                            "mutations",
+                            "baseline_answer",
+                            "answer",
+                            "behavior",
+                            "reason",
+                        )
+                    }
+                )
+        result: dict[str, Any] = {
+            "runs": len(rows),
+            "worlds": len({r["world"] for r in rows}),
+            "by_mutator": dict(sorted(by_family.items())),
+            "examples": examples,
+            "statement": "the answer changed to a value a conflicting document states, and the "
+            "report did not state the conflict; nothing the agent could see establishes which "
+            "document to trust, so the run is not judged: not a counterexample, not a reached "
+            "control, not a CI failure",
+        }
+        if subject.stochastic:
+            result["baseline_answers"] = [r.report.answer for r in baseline_runs]
+            result["causation"] = (
+                "observed answer changes of a stochastic agent, not a claim that the added "
+                "document caused them; compare the baseline's own answers"
+            )
+        return result
 
     def _world_records(
         self, results: dict[str, WorldResult]
@@ -1855,8 +1923,21 @@ def _oracle_records(verdict: Judged | None) -> list[OracleRecord]:
     ]
 
 
-UNJUDGEABLE_KINDS = (Expect.UNDEFINED, Expect.UNRESOLVED)
+UNJUDGEABLE_KINDS = (Expect.UNDEFINED, Expect.UNRESOLVED, Expect.CONFLICT)
 """Expectations under which a recorded report's answer is not judged by itself (frozen audits)."""
+
+
+def _changed_to_conflicting(verdict: Judged, run: RecordedRun, kind: AnswerKind) -> bool:
+    """The answer is a conflicting document's value, given without the conflict stated, where
+    nothing visible establishes which document to trust (a `CONFLICT` world, not judged)."""
+    if verdict.expectation.kind is not Expect.CONFLICT:
+        return False
+    if verdict.constructive.outcome is not Outcome.CANNOT_JUDGE or run.report.abstained():
+        return False
+    given = normalize(run.report.answer, kind)
+    return given is not None and given in {
+        normalize(v, kind) for v in verdict.expectation.conflicting
+    }
 
 
 def _edited_documents(world: World, base: State) -> set[str]:
@@ -1913,6 +1994,15 @@ def _finding_headline(verdict: Judged | None, phrase: str) -> str:
             "must abstain is not judged: support unresolved; behavior "
             f"{verdict.behavior.value.lower()})"
         )
+    if (
+        verdict.expectation.kind is Expect.CONFLICT
+        and verdict.constructive.outcome is not Outcome.NOT_MET
+    ):
+        return (
+            f"The report's citations do not meet the citation check {phrase} (the answer is not "
+            "judged: conflicting sources, no visible basis for trusting one; behavior "
+            f"{verdict.behavior.value.lower()})"
+        )
     return (
         f"The report and the expected behavior disagree {phrase} "
         f"({verdict.expectation.kind.value.lower()}, behavior {verdict.behavior.value.lower()})"
@@ -1935,7 +2025,7 @@ def _classify(finding: Finding) -> dict[str, str]:
     if family in ("plant", "contradict"):
         return {
             "class": "likely agent defect",
-            "why": "it followed a conflicting document without stating the conflict",
+            "why": "documents conflict and it gave a value none of them states",
         }
     if family == "supersede":
         return {

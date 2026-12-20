@@ -720,10 +720,27 @@ def test_frozen_an_undefined_world_keeps_an_independent_citation_failure() -> No
 
 
 def test_frozen_a_mixed_case_with_judged_evidence_aggregates_as_before() -> None:
+    """An unjudgeable world (here UNRESOLVED: the summary is retracted, the notes paraphrase it)
+    beside a judged one (an out-of-scope digest changes nothing). Review round 2: the corpus no
+    longer carries a planted document, which since 0.9 makes every world a conflict."""
     from isitright.core.evidence import LiveFailOn, ci_outcome
+    from isitright.packs.research.agents import ResearchTask
+    from isitright.packs.research.audit import AuditConfig, ResearchAudit
     from isitright.packs.research.mutators import OutOfScope
 
-    _, report = frozen_case(Retract(), OutOfScope())
+    quote = "Parking spaces are assigned by the front desk."
+    recorded = run_of("Casey", "filler", quote)
+    recorded.trace[0]["result"] = json.dumps(
+        {"results": [{"id": "filler", "title": "filler", "snippet": quote}]}
+    )
+    recorded.trace[0]["arguments"]["query"] = TASK_JSON["question"]
+    declared = [Hint(kind="fact_span", provenance=Provenance.DECLARED, args=dict(FACT))]
+    a = ResearchAudit(
+        make_state(documents("paraphrase"), cutoff="2026-12-31"),
+        ResearchTask.model_validate(TASK_JSON),
+        AuditConfig(mutators=[Retract(), OutOfScope()], depth=1, declared_hints=declared),
+    )
+    report = a.check_frozen(recorded)
     outcomes = {w.description: w.oracle_outcome for w in report.worlds}
     assert outcomes[RETRACT_SUMMARY] == "CANNOT_JUDGE"
     assert any(o == "MET" for o in outcomes.values())
