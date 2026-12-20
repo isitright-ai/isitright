@@ -38,6 +38,9 @@ def test_a_value_is_replaced_only_as_a_whole_value_and_only_once() -> None:
     assert replace_value(TOWN, "Casey", "Jordan") == (
         "At Caseyville, Jordan was scheduled for the interview."
     )
+    assert replace_value("At McCasey Hall, Casey was scheduled.", "Casey", "Jordan") == (
+        "At McCasey Hall, Jordan was scheduled."  # not the end of a longer word either
+    )
     assert replace_value("Casey met Casey at noon.", "Casey", "Jordan") is None  # ambiguous
     assert replace_value("At Caseyville the panel met.", "Casey", "Jordan") is None
     assert replace_value("Completed in 19620 and 1962.", "1962", "1965") == (
