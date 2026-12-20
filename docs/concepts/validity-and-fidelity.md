@@ -85,7 +85,7 @@ What counts as a declared domain rule:
 
 These do not count: rules from the schema itself (keys, types, SQL `CHECK`), and rules marked `proposed` (`status: proposed` on a rule, `x-status: proposed` on a SQL constraints file), such as rules a script mined. Both are still enforced.
 
-A world that holds every rule but changes something uncovered is `STRUCTURAL`, and its validity notes name what was uncovered, for example `tribute.amount_collected changed with no declared rule over its content`. An [agents](../agents/write-a-scenario.md) hand-written world is the exception: it takes the tier from its own `validate` function.
+A world that holds every rule but changes something uncovered is `STRUCTURAL`, and its validity notes name what was uncovered, for example `invoices.amount_paid changed with no declared rule over its content`. An [agents](../agents/write-a-scenario.md) hand-written world is the exception: it takes the tier from its own `validate` function.
 
 ### Timers, response edits and the world that runs
 

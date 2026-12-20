@@ -51,7 +51,7 @@ become fields, foreign keys become references. For an agent you declare it once 
 ## Mutations
 
 A **mutation** is one small, described change from one world to another: "add a second customer
-with the same name and ZIP", "set `amount_collected` to NULL on a copy of row 3". Each mutation
+with the same name and ZIP", "set `amount_paid` to NULL on a copy of row 3". Each mutation
 records which family produced it, a human-readable description, and the atoms it touched. Because a
 mutation is data rather than code that ran, isitright can combine mutations, shrink them, and explain
 them in a report.

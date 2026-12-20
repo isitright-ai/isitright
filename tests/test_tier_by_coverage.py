@@ -249,20 +249,20 @@ def test_sql_a_rule_on_another_column_gives_structural_and_names_the_column(
     tmp_path: Path,
 ) -> None:
     rules = (
-        "type: object\nproperties:\n  tribute:\n    type: array\n    items:\n"
+        "type: object\nproperties:\n  invoices:\n    type: array\n    items:\n"
         "      type: object\n      properties:\n"
-        "        province: {type: string, enum: [north, south, east, west]}\n"
+        "        region: {type: string, enum: [north, south, east, west]}\n"
     )
     status, tiers, notes = _sql(tmp_path, rules)
     assert status == "COUNTEREXAMPLE_FOUND"
     assert "DOMAIN_VALIDATED" not in tiers
-    assert any("tribute.amount_collected" in note for note in notes)
+    assert any("invoices.amount_paid" in note for note in notes)
 
 
 def test_sql_a_rule_set_with_no_declared_rule_over_a_column_grants_nothing(
     tmp_path: Path,
 ) -> None:
-    rules = "type: object\nproperties:\n  tribute:\n    type: array\n    minItems: 2\n"
+    rules = "type: object\nproperties:\n  invoices:\n    type: array\n    minItems: 2\n"
     _, tiers, _ = _sql(tmp_path, rules)
     assert "DOMAIN_VALIDATED" not in tiers
 
@@ -569,7 +569,7 @@ def test_a_table_level_declaration_never_covers_a_field() -> None:
 
 
 class _TributeValidator:
-    name = "tribute-rules"
+    name = "invoices-rules"
 
     def __init__(self, reads: Any) -> None:
         self.reads = reads
@@ -596,16 +596,16 @@ def _sql_with_validator(tmp_path: Path, reads: Any) -> Any:
 
 
 def test_a_sql_validator_covers_the_columns_it_declares(tmp_path: Path) -> None:
-    columns = ("tribute_id", "province", "amount_owed", "amount_collected")
-    declared = _sql_with_validator(tmp_path / "a", tuple(f"tribute.{c}" for c in columns))
+    columns = ("invoice_id", "region", "invoice_total", "amount_paid")
+    declared = _sql_with_validator(tmp_path / "a", tuple(f"invoices.{c}" for c in columns))
     assert "DOMAIN_VALIDATED" in declared.findings[0].validity.tiers
     silent = _sql_with_validator(tmp_path / "b", ())
     assert "DOMAIN_VALIDATED" not in silent.findings[0].validity.tiers
 
 
 def test_a_sql_validator_that_reads_an_unknown_column_is_an_input_error(tmp_path: Path) -> None:
-    with pytest.raises(SqlInputError, match=re.escape("reads 'tribute.nope'")):
-        _sql_with_validator(tmp_path, ("tribute.nope",))
+    with pytest.raises(SqlInputError, match=re.escape("reads 'invoices.nope'")):
+        _sql_with_validator(tmp_path, ("invoices.nope",))
 
 
 def _sql_cli(tmp_path: Path, rules: str, policy: str) -> Any:
@@ -737,7 +737,7 @@ def test_reads_that_are_not_names_are_a_configuration_error(reads: Any) -> None:
         _spec(python=(PythonConstraint("p", _nothing, reads=reads),))
 
 
-@pytest.mark.parametrize("reads", [None, 5, (1,), "tribute.province"])
+@pytest.mark.parametrize("reads", [None, 5, (1,), "invoices.region"])
 def test_validator_reads_that_are_not_names_are_an_input_error(tmp_path: Path, reads: Any) -> None:
     with pytest.raises(SqlInputError, match="reads must be a tuple"):
         _sql_with_validator(tmp_path, reads)

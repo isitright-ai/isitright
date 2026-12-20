@@ -1,6 +1,6 @@
-CREATE TABLE tribute (
-    tribute_id INTEGER PRIMARY KEY,
-    province TEXT NOT NULL,
-    amount_owed REAL CHECK (amount_owed >= 0),
-    amount_collected REAL CHECK (amount_collected >= 0)
+CREATE TABLE invoices (
+    invoice_id INTEGER PRIMARY KEY,
+    region TEXT NOT NULL,
+    invoice_total REAL CHECK (invoice_total >= 0),
+    amount_paid REAL CHECK (amount_paid >= 0)
 );

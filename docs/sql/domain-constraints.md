@@ -15,18 +15,18 @@ one property per table, each an array of row objects.
 ```yaml
 $schema: https://json-schema.org/draft/2020-12/schema
 type: object
-required: [tribute]
+required: [invoices]
 properties:
-  tribute:
+  invoices:
     type: array
     items:
       type: object
-      required: [tribute_id, province]
+      required: [invoice_id, region]
       properties:
-        tribute_id: {type: integer, minimum: 1}
-        province: {type: string, enum: [north, south, east, west]}
-        amount_owed: {type: [number, "null"], minimum: 0}
-        amount_collected: {type: [number, "null"], minimum: 0}
+        invoice_id: {type: integer, minimum: 1}
+        region: {type: string, enum: [north, south, east, west]}
+        invoice_total: {type: [number, "null"], minimum: 0}
+        amount_paid: {type: [number, "null"], minimum: 0}
 ```
 
 Pass it with `--constraints rules.yaml` (or `constraints=` / `constraints_file=` in Python).
@@ -47,7 +47,7 @@ in the constraints file when it is a convention the data follows.
 
 ## Which rules cover a change
 
-New in 0.9. These keywords on a column say something about its values, so they cover a change to it:
+These keywords constrain the values a column can hold, so they cover changes to that column.
 
 - `minimum`, `maximum`, `enum`, `const`, `pattern`, `x-unique`
 - on a text column, `minLength` (above 0) and `maxLength`
@@ -58,7 +58,7 @@ A new row is covered only when every one of its columns is. A removed row is cov
 Other keywords (`type`, `required`, `format`, which is not checked, annotations) cover nothing. An empty file, or a file with only such keywords, gives no finding the tier. A finding without it names the columns nothing covered:
 
 ```text
-tribute.amount_collected changed with no declared rule over its content: STRUCTURAL only, not DOMAIN_VALIDATED
+invoices.amount_paid changed with no declared rule over its content: STRUCTURAL only, not DOMAIN_VALIDATED
 ```
 
 For rules a script generated and nobody reviewed, add `x-status: proposed` at the top of the file. They are enforced and never give the tier.
@@ -69,7 +69,7 @@ Write rules the business **guarantees**, not rules the sample data happens to sa
 
 | Write | Do not write |
 |---|---|
-| `amount_owed >= 0` when the system forbids negatives | `amount_collected` is never NULL, because your 300 sample rows have none |
+| `invoice_total >= 0` when the system forbids negatives | `amount_paid` is never NULL, because your 300 sample rows have none |
 | An enum for a status column | A narrow range copied from the min and max of today's data |
 | A format that an upstream system enforces | A rule that mirrors the query under test |
 
@@ -98,24 +98,24 @@ from isitright.packs.sql.validation import (
 )
 
 
-class CollectedWithinOwed:
-    name = "collected-within-owed"
+class PaymentWithinInvoiceTotal:
+    name = "payment-within-invoice-total"
 
     def __call__(self, state: CandidateStateView) -> ValidatorResult:
         findings = [
             ValidationFinding(
-                rule_id="collected_le_owed",
-                message=f"tribute {row['tribute_id'].value}: collected more than owed",
+                rule_id="payment_le_invoice_total",
+                message=f"invoice {row['invoice_id'].value}: payment exceeds invoice total",
             )
-            for row in state.rows("tribute")
-            if row["amount_owed"].value is not None
-            and row["amount_collected"].value is not None
-            and row["amount_collected"].value > row["amount_owed"].value
+            for row in state.rows("invoices")
+            if row["invoice_total"].value is not None
+            and row["amount_paid"].value is not None
+            and row["amount_paid"].value > row["invoice_total"].value
         ]
         return ValidatorResult(
             validator_name=self.name,
             status=ValidatorStatus.INVALID if findings else ValidatorStatus.VALID,
-            checked_rules=["collected_le_owed"],
+            checked_rules=["payment_le_invoice_total"],
             findings=findings,
         )
 
@@ -124,7 +124,7 @@ report = check(
     database="example.sqlite",
     reference_sql=ref,
     candidate_sql=cand,
-    validator=CollectedWithinOwed(),
+    validator=PaymentWithinInvoiceTotal(),
 )
 ```
 
@@ -136,9 +136,9 @@ A validator covers only the columns it says it reads, since isitright cannot loo
 class a `reads` attribute to let it count toward `DOMAIN_VALIDATED`:
 
 ```python
-class CollectedWithinOwed:
-    name = "collected-within-owed"
-    reads = ("tribute.amount_owed", "tribute.amount_collected")
+class PaymentWithinInvoiceTotal:
+    name = "payment-within-invoice-total"
+    reads = ("invoices.invoice_total", "invoices.amount_paid")
 ```
 
 Without `reads` it still rejects worlds and gives no tier. A name the database does not have is an input error.
@@ -151,10 +151,10 @@ the rules. The Python API is for validators; the CLI takes only a constraints fi
 
 ## Uniqueness without a key
 
-A warehouse table often has no primary key, but a column can still be an identifier. Declare it with
+A table in a data warehouse often has no primary key, but a column can still be an identifier. Declare it with
 `x-unique`, a list of column groups on the table or `true` on a column. Without it the search may build
 two rows with the same value, which the domain may forbid (see
-[BigQuery and Presto/Trino](warehouses.md#why-declaring-uniqueness-matters)).
+[BigQuery and Presto/Trino](data-warehouses.md#why-declaring-uniqueness-matters)).
 
 ```yaml
 properties:

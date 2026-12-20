@@ -1,10 +1,8 @@
-# Quick start: BigQuery and Presto/Trino
+# Quick start: data warehouses (BigQuery and Presto/Trino)
 
-You will audit query pairs written in BigQuery's dialect from a table definition alone: no account,
-no data, no warehouse. You will read a finding and what `found_on: EMULATED` means, replay it, fill
-a query template, declare a uniqueness rule, compare the way a benchmark does, and then see (without
-running it) how a finding is confirmed on your own engine. Everything printed below was produced by
-the commands shown, offline.
+You can audit BigQuery queries locally using just a table definition. You don’t need a BigQuery account or access to production data.
+
+You’ll learn what `found_on: EMULATED` means, replay a finding, fill in a query template, declare a uniqueness rule and compare results using a benchmark’s rules. The final steps show how to confirm a finding on your own engine. All sample output comes from the offline commands.
 
 Run these from a clone of the repository (see [Install](index.md)).
 
@@ -55,7 +53,7 @@ isitright read the table definition, generated worlds, and found one where the q
 order whose array is empty (a `nested_edit` mutation). Nothing touched BigQuery. The search runs on
 DuckDB, which translates BigQuery's SQL, and **that is why the finding says `found_on: EMULATED`**:
 DuckDB is a stand-in for BigQuery and agrees with it on the fixtures the repository checks (see
-[BigQuery and Presto/Trino](../sql/warehouses.md#emulation-and-its-fidelity)), not everywhere. An emulated
+[BigQuery and Presto/Trino](../sql/data-warehouses.md#emulation-and-its-fidelity)), not everywhere. An emulated
 finding can be an artifact of the translation. Only a run on the real engine, with the same world
 inlined, makes it `verified_on: NATIVE_INLINE` (section 8).
 
@@ -100,7 +98,7 @@ a boundary hint.
 
 ## 5. A uniqueness rule
 
-Warehouse tables rarely declare keys, so the search can build two rows with the same value, which
+Tables in a data warehouse rarely declare keys, so the search can build two rows with the same value, which
 your domain may forbid. `distinct_reference.sql` counts `COUNT(DISTINCT customer)` and
 `distinct_candidate.sql` counts `COUNT(customer)`: they agree unless a customer has two orders.
 
@@ -184,7 +182,7 @@ Both are right about what they check. The comparison options are recorded in eve
 reader knows which rule produced the verdict. Use the benchmark's options when you want to know
 what the benchmark would score; use the default when you want to know whether the queries return
 the same thing. `--preset spider2` (or `--preset bird`) sets the benchmark's options together; see
-[Comparing the way a benchmark does](../sql/warehouses.md#comparing-the-way-a-benchmark-does).
+[Comparing the way a benchmark does](../sql/data-warehouses.md#comparing-the-way-a-benchmark-does).
 
 ## 7. Ties under ORDER BY
 
@@ -206,14 +204,12 @@ No difference found in the states tested; this does not prove equivalence.
 ```
 
 Some of the 98 worlds hold two orders with the same `customer`. Their rows are compared as a group,
-so the order between them is not a difference. Before 0.9 the same command reported a counterexample
-on two orders with a null customer, because the candidate returned them in the other order. A
-difference across distinct customers (`ORDER BY customer` against `ORDER BY customer DESC`) is still
+so the order between them is not a difference. A difference across distinct customers (`ORDER BY customer` against `ORDER BY customer DESC`) is still
 a counterexample. When a `LIMIT` cuts through a tie (`ORDER BY customer LIMIT 1` on two orders of one
 customer), the reference does not decide which row it returns, and a difference there is
 `INCONCLUSIVE`: the world is skipped, with the note "reference is underdetermined on this world".
 A query that calls `random()` or `now()` is `UNSUPPORTED`. See
-[How comparison works](../sql/index.md#how-comparison-works).
+[How comparison works](../sql/index.md#when-two-results-count-as-the-same-answer).
 
 ## 8. Confirm on your own engine (shown, not run here)
 
@@ -241,12 +237,12 @@ isitright sql check --dialect presto --schema schema.sql --reference gold.sql --
 
 For a local Trino, `examples/sql/trino/docker-compose.yml` starts a server that needs no data.
 **It was not run for this page** (the Docker daemon was not running on the machine that wrote it);
-the Trino fixtures were confirmed on a local Trino 484 for 0.7 and the compose file was tested then.
+the examples and the compose file were last tested with Trino 484.
 
 ## 9. Your own schema and queries
 
-Export the table definitions from your warehouse (`INFORMATION_SCHEMA.TABLES.ddl` for BigQuery,
+Export the table definitions from your data warehouse (`INFORMATION_SCHEMA.TABLES.ddl` for BigQuery,
 `SHOW CREATE TABLE` for Presto and Hive), save them as `schema.sql`, write your gold and candidate
 queries to files, and run step 2 with `--dialect bigquery`, `presto` or `trino`. For many cases at
 once use `isitright sql suite` with a JSONL file. Add a constraints file as you learn what the
-domain allows. See [BigQuery and Presto/Trino](../sql/warehouses.md) for the full reference.
+domain allows. See [BigQuery and Presto/Trino](../sql/data-warehouses.md) for the full reference.

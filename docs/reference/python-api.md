@@ -22,8 +22,8 @@ check(*, reference_sql, candidate_sql, engine=None, dialect=None, database=None,
 | Argument | Notes |
 |---|---|
 | `engine` | `"sqlite"`, `"postgres"` or `"duckdb"`: where states run. Defaults to the dialect's engine (SQLite when neither is given) |
-| `dialect` | `"sqlite"`, `"postgres"`, `"bigquery"`, `"presto"` or `"trino"`: the SQL the queries are written in. BigQuery, Presto and Trino need `ddl` (table definitions), and the search runs on DuckDB. See [BigQuery and Presto/Trino](../sql/warehouses.md) |
-| `params` | A dict that fills `<NAME>` and `{{ NAME }}` in the queries ([query templates](../sql/warehouses.md#query-templates)) |
+| `dialect` | `"sqlite"`, `"postgres"`, `"bigquery"`, `"presto"` or `"trino"`: the SQL the queries are written in. BigQuery, Presto and Trino need `ddl` (table definitions), and the search runs on DuckDB. See [BigQuery and Presto/Trino](../sql/data-warehouses.md) |
+| `params` | A dict that fills `<NAME>` and `{{ NAME }}` in the queries ([query templates](../sql/data-warehouses.md#query-templates)) |
 | `confirm` | A native host that re-runs findings on your engine with the state written into the query text: `BigQueryHost`, `TrinoHost` or `ConnectionHost` from `isitright.packs.sql.native`. Each refuses text that still names a real table. `BigQueryHost` and `TrinoHost` need the `bigquery` or `trino` extra |
 | `gold_trusted`, `gold_trust_basis` | Whether you know the reference is right, and how you decided. See [Audit a suite](../sql/audit-a-suite.md) |
 | `database`, `ddl` | Exactly one. A SQLite file path, or a DDL string |
@@ -73,9 +73,9 @@ report = check_suite(cases=suite, database="shop.sqlite", config=CheckConfig(max
 | `empty_results_ignore_columns` | `False`. Two results without rows match whatever their columns |
 | `reference_columns` | `None`. Compare only these reference columns (0-based) |
 | `wall_time_seconds` | `None`. Stop the search after this long; the report says the time cap stopped it |
-| `nested_scope` | `"path"` (new in 0.9). `"column"` generates and mutates every field of a nested column a query reads, as in 0.7: see [BigQuery and Presto/Trino](../sql/warehouses.md#nested-types) |
+| `nested_scope` | `"path"` (new in 0.9). `"column"` generates and mutates every field of a nested column a query reads, as in 0.7: see [BigQuery and Presto/Trino](../sql/data-warehouses.md#nested-types) |
 
-`column_policy` also accepts the `contained` policy. The last four fields and `contained` exist for benchmark-style comparison: see [BigQuery and Presto/Trino](../sql/warehouses.md#comparing-the-way-a-benchmark-does).
+`column_policy` also accepts the `contained` policy. The last four fields and `contained` exist for benchmark-style comparison: see [BigQuery and Presto/Trino](../sql/data-warehouses.md#comparing-the-way-a-benchmark-does).
 
 ### Reading the result
 

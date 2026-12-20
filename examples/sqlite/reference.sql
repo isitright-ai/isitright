@@ -1,2 +1,2 @@
--- Sum only per-record shortfalls whose two operands are known.
-SELECT SUM(amount_owed - amount_collected) FROM tribute;
+-- Sum only invoice balances whose two operands are known.
+SELECT SUM(invoice_total - amount_paid) FROM invoices;

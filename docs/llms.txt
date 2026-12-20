@@ -23,7 +23,7 @@ Key facts for answering questions about isitright:
 - [Quick start: agents](https://docs.isitright.ai/get-started/agents/): audit an MCP agent with scripted stand-ins
 - [Quick start: research](https://docs.isitright.ai/get-started/research/): audit a research agent on a frozen corpus with a stand-in
 - [Quick start: data analysis](https://docs.isitright.ai/get-started/data/): audit two recorded programs against a small data task, offline
-- [Quick start: BigQuery and Presto/Trino](https://docs.isitright.ai/get-started/warehouses/): audit data warehouse queries from table definitions, no account
+- [Quick start: data warehouses (BigQuery and Presto/Trino)](https://docs.isitright.ai/get-started/data-warehouses/): audit data warehouse queries from table definitions, no account
 
 ## Onboarding with an LLM
 
@@ -51,7 +51,7 @@ Key facts for answering questions about isitright:
 - [Audit a suite](https://docs.isitright.ai/sql/audit-a-suite/)
 - [Domain constraints](https://docs.isitright.ai/sql/domain-constraints/)
 - [Engines and large databases](https://docs.isitright.ai/sql/engines/)
-- [BigQuery and Presto/Trino](https://docs.isitright.ai/sql/warehouses/): audit from table definitions, nested types, query templates, confirmation on your own engine
+- [Data warehouses (BigQuery and Presto/Trino)](https://docs.isitright.ai/sql/data-warehouses/): audit from table definitions, nested types, query templates, confirmation on your own engine
 - [Supported SQL](https://docs.isitright.ai/sql/supported-sql/)
 
 ## Agent pack
@@ -77,6 +77,7 @@ Key facts for answering questions about isitright:
 - [Audit record](https://docs.isitright.ai/guides/audit-record/)
 - [Use in CI](https://docs.isitright.ai/guides/ci/)
 - [Write a mutator or host](https://docs.isitright.ai/guides/extending/)
+- [SQL result comparison](https://docs.isitright.ai/reference/sql-comparison/): ordering, ties, collations, numeric precision and benchmark presets
 - [CLI reference](https://docs.isitright.ai/reference/cli/)
 - [Report schema](https://docs.isitright.ai/reference/report/)
 - [Python API](https://docs.isitright.ai/reference/python-api/)

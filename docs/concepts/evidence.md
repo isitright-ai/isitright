@@ -90,7 +90,7 @@ Divergence status      COUNTEREXAMPLE_FOUND          they disagree on a world
 Validity               STRUCTURAL, DOMAIN_VALIDATED  the world obeys the schema and my rules
 Execution fidelity     NATIVE_ISOLATED (sqlite)      real SQLite, on a copy
 Review classification  UNDETERMINED                  I have to decide who is wrong
-Triggering change      a copy of tribute[1] is added with amount_collected = NULL
+Triggering change      a copy of invoices[1] is added with amount_paid = NULL
 Minimized rows         4 to 2
 ```
 

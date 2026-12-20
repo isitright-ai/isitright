@@ -80,23 +80,23 @@ def test_null_search_finds_count_divergence(tmp_path: Path) -> None:
 
 
 def test_sum_of_differences_dogfood_is_minimized_and_replayed(tmp_path: Path) -> None:
-    database = tmp_path / "tribute.sqlite"
+    database = tmp_path / "invoices.sqlite"
     with sqlite3.connect(database) as connection:
         connection.executescript(
             """
-            CREATE TABLE tribute (
-                tribute_id INTEGER PRIMARY KEY,
-                amount_owed REAL CHECK (amount_owed >= 0),
-                amount_collected REAL CHECK (amount_collected >= 0)
+            CREATE TABLE invoices (
+                invoice_id INTEGER PRIMARY KEY,
+                invoice_total REAL CHECK (invoice_total >= 0),
+                amount_paid REAL CHECK (amount_paid >= 0)
             );
-            INSERT INTO tribute VALUES (1, 10, 3);
+            INSERT INTO invoices VALUES (1, 10, 3);
             """
         )
 
     result = check(
         database=database,
-        reference_sql="SELECT SUM(amount_owed - amount_collected) FROM tribute",
-        candidate_sql="SELECT SUM(amount_owed) - SUM(amount_collected) FROM tribute",
+        reference_sql="SELECT SUM(invoice_total - amount_paid) FROM invoices",
+        candidate_sql="SELECT SUM(invoice_total) - SUM(amount_paid) FROM invoices",
         config=CheckConfig(seed=0),
     )
 
@@ -104,7 +104,7 @@ def test_sum_of_differences_dogfood_is_minimized_and_replayed(tmp_path: Path) ->
     assert result.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
     (finding,) = result.findings
     assert finding.divergence["generator"] == "missing"
-    assert len(finding.divergence["candidate_state"]["tribute"]) == 2
+    assert len(finding.divergence["candidate_state"]["invoices"]) == 2
     assert finding.minimization["rows_after"] <= 3
     write_case_report(result, tmp_path / "artifacts")
     artifact = load_artifact(tmp_path / "artifacts" / "replay.json")
@@ -185,29 +185,29 @@ properties:
 def test_empty_table_null_synthesis_can_create_two_row_counterexample(
     tmp_path: Path,
 ) -> None:
-    database = tmp_path / "empty-tribute.sqlite"
+    database = tmp_path / "empty-invoices.sqlite"
     with sqlite3.connect(database) as connection:
         connection.execute(
             """
-            CREATE TABLE tribute (
-                tribute_id INTEGER PRIMARY KEY,
-                amount_owed REAL CHECK (amount_owed >= 0),
-                amount_collected REAL CHECK (amount_collected >= 0)
+            CREATE TABLE invoices (
+                invoice_id INTEGER PRIMARY KEY,
+                invoice_total REAL CHECK (invoice_total >= 0),
+                amount_paid REAL CHECK (amount_paid >= 0)
             )
             """
         )
 
     result = check(
         database=database,
-        reference_sql="SELECT SUM(amount_owed - amount_collected) FROM tribute",
-        candidate_sql="SELECT SUM(amount_owed) - SUM(amount_collected) FROM tribute",
+        reference_sql="SELECT SUM(invoice_total - amount_paid) FROM invoices",
+        candidate_sql="SELECT SUM(invoice_total) - SUM(amount_paid) FROM invoices",
     )
 
     assert result.divergence_status is DivergenceStatus.COUNTEREXAMPLE_FOUND
     (finding,) = result.findings
     # The 0.1 shared generator labeled this state "aggregation"; the family is now "missing".
     assert finding.divergence["generator"] == "missing"
-    assert len(finding.divergence["candidate_state"]["tribute"]) == 2
+    assert len(finding.divergence["candidate_state"]["invoices"]) == 2
 
 
 @pytest.mark.parametrize(

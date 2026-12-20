@@ -34,4 +34,4 @@ isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql
 
 A confirmed finding has `verified_on: NATIVE_INLINE`. If the divergence does not reproduce, the case
 is `INCONCLUSIVE` and the divergence is listed as an emulation artifact. See
-`docs/sql/warehouses.md`.
+`docs/sql/data-warehouses.md`.

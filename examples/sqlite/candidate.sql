@@ -1,2 +1,2 @@
 -- Sum each column independently, then subtract the totals.
-SELECT SUM(amount_owed) - SUM(amount_collected) FROM tribute;
+SELECT SUM(invoice_total) - SUM(amount_paid) FROM invoices;
