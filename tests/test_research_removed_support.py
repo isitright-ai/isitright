@@ -844,3 +844,29 @@ def test_only_a_built_in_stand_in_by_its_author_is_rerun() -> None:
     assert rerunnable_stand_in({**built_in, "written_by": "test stand-in"}, 3) is None
     assert rerunnable_stand_in({**built_in, "name": "stale"}, 3) is None
     assert rerunnable_stand_in({**built_in, "kind": "recorded"}, 3) is None
+
+
+def test_live_minimization_keeps_a_retracted_document_the_report_did_not_cite() -> None:
+    """The live twin of the frozen test: an agent that answers Casey and cites nothing, so the
+    citation failure ("cites nothing") would be the same without the summary."""
+    from isitright.packs.research.runs import Report, SubjectLabel
+
+    class Bare:
+        stochastic = False
+        label = SubjectLabel(kind="stand_in", name="bare", written_by="test stand-in")
+
+        def run(self, tools: Any, task: Any, seed: int) -> Report:
+            return Report(answer="Casey")
+
+    declared = [Hint(kind="fact_span", provenance=Provenance.DECLARED, args=dict(FACT))]
+    _, report = live(
+        "none", Bare(), mutators=[Retract()], declared_hints=declared, allow_failing_baseline=True
+    )
+    finding = next(
+        f
+        for f in report.findings
+        if [m["family"] for m in f.minimization["searched_path"]] == ["retract"]
+    )
+    assert [m.family for m in finding.mutation_path] == ["retract"]
+    shown = {d["id"]: d for d in finding.divergence["documents_in_world"]}
+    assert shown[SUMMARY]["text"].startswith("Retracted:")

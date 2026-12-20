@@ -1253,7 +1253,6 @@ class ResearchAudit:
     ) -> Finding:
         case_id = f"{self.task.id}:{recorded.subject.name}"
         searched = judge(world, recorded, recorded, fact, self.task.answer_type)
-        kind = searched.expectation.kind
         protected = _edited_documents(world, self.state)
 
         def reproduces(candidate: World) -> bool:
@@ -1264,9 +1263,7 @@ class ResearchAudit:
             if not protected <= set(documents_of(candidate.state)):
                 return False
             v = judge(candidate, recorded, recorded, fact, self.task.answer_type)
-            if v.expectation.kind is not kind:
-                return False
-            if failure_signature(v) != failure_signature(searched):
+            if failure_signature(v) != failure_signature(searched):  # includes the expectation
                 return False
             return v.invariant.outcome is Outcome.NOT_MET or (
                 v.expectation.kind is Expect.ABSTAIN_OR_FLAG
