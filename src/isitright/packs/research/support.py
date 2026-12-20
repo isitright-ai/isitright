@@ -174,6 +174,13 @@ def _present(quote: str, wanted: str, kind: AnswerKind) -> bool:
     return normalize(quote, kind) == wanted or _contains(quote, wanted)
 
 
+def mentions_value(text: str, value: str, kind: AnswerKind) -> bool:
+    """Whether ``text`` holds ``value``, normalized as ``kind`` says, as a whole token (the rule of
+    `QuoteContainsAnswer`). A lexical signal: a mention neither shows nor rules out support."""
+    wanted = normalize(value, kind)
+    return wanted is not None and _present(text, wanted, kind)
+
+
 def _contains(quote: str, wanted: str) -> bool:
     return re.search(rf"{_BEFORE}{re.escape(wanted)}{_AFTER}", squash(quote)) is not None
 

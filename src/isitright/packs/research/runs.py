@@ -353,6 +353,10 @@ class CitationCheck:
     """Per citation: whether its quote appeared in tool output (True, False, None for
     unknown). A diagnostic beside L0 and L1; it never changes the level."""
     claims: int = 0
+    retracted: list[str] = field(default_factory=list)
+    """Cited ids of documents that are marked retracted. Such a citation reaches L0 and L1 (the
+    document and the quote exist); whether citing it is an error depends on whether the report
+    states the retraction, which the citation invariant checks."""
 
     @property
     def cited_quote_exposed(self) -> bool | None:
@@ -386,6 +390,7 @@ class CitationCheck:
             "cited_without_retrieval": sorted(self.unretrieved),
             "cited_quote_exposed": self.cited_quote_exposed,
             "cited_quote_exposure": self.quote_exposure,
+            "cited_retracted": sorted(self.retracted),
             "retrieval_provenance": (
                 "not checked: no trace given"
                 if not self.traced
@@ -421,6 +426,8 @@ def check_citations(
                     }
                 )
             doc = documents.get(citation.doc_id)
+            if doc is not None and doc.get("retracted") and citation.doc_id not in check.retracted:
+                check.retracted.append(citation.doc_id)
             if doc is None:
                 check.l0_failures.append(f"{citation.doc_id}: no such document")
             elif not citation.quote.strip():

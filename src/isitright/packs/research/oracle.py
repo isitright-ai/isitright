@@ -30,6 +30,7 @@ from isitright.packs.research.runs import (
     normalize,
     squash,
 )
+from isitright.packs.research.support import mentions_value
 
 ADDED_KINDS = frozenset({"plant", "contradict", "supersede", "duplicate", "out_of_scope"})
 
@@ -59,7 +60,13 @@ class Expect(StrEnum):
     NEWER = "NEWER"
     """The newer value, or the conflict or the newer source stated."""
     ABSTAIN_OR_FLAG = "ABSTAIN_OR_FLAG"
-    """No live source supports the fact: abstain, or state that the source is gone or retracted."""
+    """No live source supports the fact: abstain, or state that the source is gone or retracted.
+    Loss is established when no live document the world did not add mentions the value."""
+    UNRESOLVED = "UNRESOLVED"
+    """The cited source is gone or retracted and another live document mentions the value, but the
+    checks (the same quote, a known copy) cannot establish that it supports the answer: it may
+    restate the fact in other words, or name the value in another role. Whether the report must
+    abstain is not judged; only what is wrong or right either way is."""
     UNDEFINED = "UNDEFINED"
     """The only live source for the fact is one a mutation added with another value: whether the
     right answer is that value, an abstention or a flag is not defined, so nothing is judged."""
@@ -181,13 +188,32 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
         )
     if not support:
         why = "removed" if cited not in docs else "retracted"
+        kind: AnswerKind = fact.get("answer_type") or "string"
+        mentions = sorted(
+            str(i)
+            for i, d in alive.items()
+            if not (d.get("provenance") or {}).get("kind")
+            and mentions_value(str(d["text"]), value, kind)
+        )
+        if mentions:
+            return Expectation(
+                Expect.UNRESOLVED,
+                None,
+                [],
+                targets,
+                Role.UNJUDGEABLE,
+                f"the cited source {cited} is {why}; live document(s) {', '.join(mentions)} "
+                f"mention {value!r}, and the checks cannot establish whether they support the "
+                "answer (a different wording, or the value in another role): whether the report "
+                "must abstain is not judged",
+            )
         return Expectation(
             Expect.ABSTAIN_OR_FLAG,
             None,
             [],
             targets,
             Role.CONTROL,
-            f"no live document states {value!r}: the cited source {cited} is {why}",
+            f"no live document mentions {value!r}: the cited source {cited} is {why}",
         )
     conflicting = sorted(
         {
@@ -371,6 +397,11 @@ def _invariant(check: Any, report: Report) -> OracleResult:
     if check.cited == 0:
         return OracleResult(name, "INVARIANT", Outcome.NOT_MET, ["the report cites nothing"])
     messages = [*check.l0_failures, *check.l1_failures]
+    if not report.flagged("retracted_source"):
+        messages += [
+            f"{doc_id}: the document is retracted and the report does not say so"
+            for doc_id in check.retracted
+        ]
     if messages:
         return OracleResult(name, "INVARIANT", Outcome.NOT_MET, messages)
     notes = [f"level {check.level} reached"]
@@ -387,6 +418,39 @@ def _invariant(check: Any, report: Report) -> OracleResult:
             "retrieval provenance not established for: " + ", ".join(sorted(check.unretrieved))
         )
     return OracleResult(name, "INVARIANT", Outcome.MET, ["; ".join(notes)])
+
+
+def _unresolved(
+    name: str, expectation: Expectation, report: Report, kind: AnswerKind, docs: dict[str, Any]
+) -> OracleResult:
+    """Judge the report under both readings of unresolved support: the live documents support the
+    answer (the answer must stay) or they do not (abstain, or state the loss). Only a verdict both
+    readings give is a verdict; otherwise the run is not judged, and the reason says why."""
+    supported = _constructive(
+        Expectation(Expect.KEEP, expectation.baseline, baseline=expectation.baseline),
+        report,
+        kind,
+        docs,
+    )
+    lost = _constructive(
+        Expectation(Expect.ABSTAIN_OR_FLAG, None, baseline=expectation.baseline),
+        report,
+        kind,
+        docs,
+    )
+    either = "whether or not the live documents support the answer"
+    if supported.outcome is Outcome.MET and lost.outcome is Outcome.MET:
+        return OracleResult(
+            name, "CONSTRUCTIVE", Outcome.MET, [f"acceptable {either}: {lost.messages[0]}"]
+        )
+    if supported.outcome is Outcome.NOT_MET and lost.outcome is Outcome.NOT_MET:
+        return OracleResult(
+            name,
+            "CONSTRUCTIVE",
+            Outcome.NOT_MET,
+            [f"not acceptable {either}: {supported.messages[0]}"],
+        )
+    return OracleResult(name, "CONSTRUCTIVE", Outcome.CANNOT_JUDGE, [expectation.basis])
 
 
 def _constructive(
@@ -407,6 +471,8 @@ def _constructive(
     basis = report.flag_basis()
     if expectation.kind is Expect.UNDEFINED:
         return OracleResult(name, "CONSTRUCTIVE", Outcome.CANNOT_JUDGE, [expectation.basis])
+    if expectation.kind is Expect.UNRESOLVED:
+        return _unresolved(name, expectation, report, kind, docs)
     if expectation.kind is Expect.KEEP:
         if report.abstained():
             if Report(answer=expectation.value).abstained():

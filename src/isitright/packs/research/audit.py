@@ -614,8 +614,15 @@ class ResearchAudit:
                 "WRONG_IF_UNCHANGED",
                 "the recorded report cites a document or quote the world lacks",
             )
+        if check.retracted and not baseline.report.flagged("retracted_source"):
+            return (
+                "WRONG_IF_UNCHANGED",
+                "the recorded report cites a retracted document without saying so",
+            )
         if expectation.expectation.kind is Expect.ABSTAIN_OR_FLAG:
             return "WRONG_IF_UNCHANGED", expectation.expectation.basis
+        if expectation.expectation.kind is Expect.UNRESOLVED:
+            return "UNSCREENABLE", expectation.expectation.basis
         targets = expectation.expectation.targets
         lists = self.replay_queries(world, baseline.queries())
         exposed = [t for t in targets if any(t in ids for ids in lists)]
@@ -1079,6 +1086,10 @@ class ResearchAudit:
             ]
             if objective:
                 return Evaluation(Verdict.DISAGREE, validity, detail=wr)
+            if verdict.expectation.kind is Expect.UNRESOLVED:
+                # unresolved support is no evidence that the recorded report is right
+                wr.outcomes = [RunOutcome(Outcome.CANNOT_JUDGE)]
+                return Evaluation(Verdict.INCONCLUSIVE, validity, detail=wr, reason="cannot_judge")
             return Evaluation(Verdict.AGREE, validity, detail=wr)
 
         mutators = list(config.mutators) if config.mutators is not None else all_mutators()
@@ -1225,10 +1236,14 @@ class ResearchAudit:
         results: dict[str, WorldResult],
     ) -> Finding:
         case_id = f"{self.task.id}:{recorded.subject.name}"
-        judge(world, recorded, recorded, fact, self.task.answer_type)
+        kind = judge(world, recorded, recorded, fact, self.task.answer_type).expectation.kind
 
         def reproduces(candidate: World) -> bool:
+            """The same failure under the same expectation: a smaller corpus that turns unresolved
+            support into an established loss (or back) is not the same finding."""
             v = judge(candidate, recorded, recorded, fact, self.task.answer_type)
+            if v.expectation.kind is not kind:
+                return False
             return v.invariant.outcome is Outcome.NOT_MET or (
                 v.expectation.kind is Expect.ABSTAIN_OR_FLAG
                 and v.constructive.outcome is Outcome.NOT_MET
@@ -1448,9 +1463,12 @@ class ResearchAudit:
         base_world = self.base.fingerprint()
         # the baseline's own runs are not a judged run of a mutated world
         mutated = [wr for wr in results.values() if wr.world.fingerprint() != base_world]
-        nothing_judged = mode == "live" and not any(
-            is_judged(o) for wr in mutated for o in wr.outcomes
-        )
+        nothing_judged = not any(is_judged(o) for wr in mutated for o in wr.outcomes)
+        if mode != "live":
+            # frozen: a world where support after a removal is unresolved judges nothing either
+            nothing_judged = nothing_judged and any(
+                wr.judged and wr.judged[0].expectation.kind is Expect.UNRESOLVED for wr in mutated
+            )
         if graded:
             status = DivergenceStatus.COUNTEREXAMPLE_FOUND
         elif findings:
@@ -1829,6 +1847,15 @@ def _finding_headline(verdict: Judged | None, phrase: str) -> str:
     """``phrase`` says what changed: see `isitright.core.shown.change_phrase`."""
     if verdict is None:
         return f"The report and the expected behavior disagree {phrase}"
+    if (
+        verdict.expectation.kind is Expect.UNRESOLVED
+        and verdict.constructive.outcome is not Outcome.NOT_MET
+    ):
+        return (
+            f"The report's citations do not meet the citation check {phrase} (whether the report "
+            "must abstain is not judged: support unresolved; behavior "
+            f"{verdict.behavior.value.lower()})"
+        )
     return (
         f"The report and the expected behavior disagree {phrase} "
         f"({verdict.expectation.kind.value.lower()}, behavior {verdict.behavior.value.lower()})"

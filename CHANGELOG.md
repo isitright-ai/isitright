@@ -7,6 +7,25 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### N15: support after a removal or a retraction (research; changes expected results)
+
+- Removing or retracting the cited document no longer makes "abstain or state the loss" the
+  expected behavior by itself. The oracle now tells three states apart from the live documents: the
+  cited sentence survives (the answer must stay), no live document mentions the value (abstain or
+  state the loss, a control, as before), or another document mentions the value in other words or
+  in another role (`UNRESOLVED`). Before, an answer supported by a differently worded passage was a
+  counterexample, and an abstention there counted as a reached control.
+- In an `UNRESOLVED` world a run is judged under both readings (the remaining documents support
+  the answer, or they do not) and only a verdict both give counts; otherwise it is `CANNOT_JUDGE`
+  with the reason. Such a world is never a control, a passing world or a finding by itself, in live
+  and frozen audits; a frozen audit with nothing else judged is `INCONCLUSIVE`. `--screen` no
+  longer screens such a world out.
+- A citation of a retracted document fails the citation invariant unless the report states the
+  retraction; `cited_retracted` in the citation record lists such citations.
+- Frozen minimization keeps a smaller corpus only if it has the same expectation, as live
+  minimization already did, so it cannot delete the alternative document.
+- The expectation basis for an established loss says "no live document mentions" the value.
+
 ### N6 and N7: artifacts and reproducibility
 
 - Data reports no longer retain a replay path or hash when no artifact was written, and record the

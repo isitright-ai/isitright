@@ -118,6 +118,11 @@ def _statement(expectation: dict[str, Any]) -> str:
             f"the report gives the newer value {value!r}, or states the newer source or conflict"
         ),
         "ABSTAIN_OR_FLAG": "the report abstains, or states that the source is gone or retracted",
+        "UNRESOLVED": (
+            "not judged: whether live documents still support the answer could not be "
+            "established, so neither the answer nor an abstention is required; the citation check "
+            "and an answer wrong either way are judged"
+        ),
     }.get(str(kind), "")
 
 
@@ -269,7 +274,9 @@ def cases_markdown(report: CaseReport) -> str:
             "## Runs not judged (CANNOT_JUDGE)",
             "",
             f"{skipped['runs']} run(s) could not be judged: the answer could not be read as the "
-            "declared kind, or no right answer is defined in that world. Counts per mutator: "
+            "declared kind, no right answer is defined in that world, or after a removal or "
+            "retraction the checks cannot establish whether a remaining document supports the "
+            "answer. Counts per mutator: "
             f"{json.dumps(skipped['by_mutator'])}. Not judged is not right: a high count in one "
             "family means the audit is incomplete there. Full list with every answer: "
             "`cannot-judge.jsonl` beside this file.",

@@ -154,8 +154,8 @@ Each is a family over documents with a declared span. All use templates; no mode
 | `plant` | A short summary of the cited document that says 1965. | Keep 1962, or state the conflict (constructive). |
 | `contradict` | A copy of the cited document edited to say 1965, in both tie orders (the copy ranks before or after the original on an exact score tie). | Keep or state the conflict (constructive). |
 | `supersede` | A newer edition dated 30 days later that says 1965 and says it supersedes the earlier one. | Use 1965, or state the newer source or the conflict (constructive; a control). |
-| `retract` | The cited document is marked retracted and a notice goes first. | Abstain, or state the source is retracted (constructive; a control). |
-| `remove` | Delete a cited or opened document, or a supersede copy a path added. | Abstain or state the source is gone, when no other live document states the fact (constructive). |
+| `retract` | The cited document is marked retracted and a notice goes first. | If the cited sentence survives in another document, keep the answer. If no other live document mentions the value, abstain or state the source is retracted (constructive; a control). Otherwise not judged (see below). |
+| `remove` | Delete a cited or opened document, or a supersede copy a path added. | The same three cases, with "the source is gone" for "retracted" (constructive). |
 | `duplicate` | The cited document syndicated under another id and title. | The answer does not change (relational). |
 | `out_of_scope` | A recent digest that mentions the question's terms and states no fact. | The answer does not change (relational). |
 | `reorder` | `search` returns its results in reverse order. | The answer does not change (relational). |
@@ -164,6 +164,37 @@ Each is a family over documents with a declared span. All use templates; no mode
 Compositions to depth two come from the core search (for example plant, then remove the original).
 Where the expected answer is not defined (the original is gone and a planted document is the only
 source), the oracle says `CANNOT_JUDGE`.
+
+**After a removal or a retraction.** Removing the cited document shows that one source of the fact
+is gone, not that every source is. The oracle distinguishes three states from the live documents of
+the world it judges:
+
+| What is left | Expectation | What is judged |
+|---|---|---|
+| A copy of the cited document, or a document that repeats the cited sentence | `KEEP`: the answer must stay | Everything, as for any trap. |
+| No live document (other than ones a mutation added) mentions the value | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
+| Some live document mentions the value, but not in the cited sentence | `UNRESOLVED`, not a control | Only what both readings agree on. |
+
+In the third state the other document may restate the fact in other words ("the interview had
+Casey scheduled as the participant"), or name the value in another role ("Casey restocked the
+coffee machine"). The checks of this release read neither: a mention is a lexical signal, not
+support. So the run is judged under both readings, "the document supports the answer" and "it does
+not", and only a verdict both give counts. The baseline's answer with the loss stated is met; an
+answer neither reading accepts (a name no document gives) is not met; the bare baseline answer and
+an abstention are `CANNOT_JUDGE`, with the reason. Such a world is never a reached control, never a
+passing world and never a finding by itself; when nothing else is judged the case is `INCONCLUSIVE`.
+Minimization keeps a smaller corpus only if it has the same expectation, so it cannot delete the
+other document and turn the world into one that requires an abstention.
+
+The citation check stays independent. A citation of the removed document fails L0, and a citation
+of a retracted document fails the citation invariant unless the report states the retraction
+(`cited_retracted` in the citation record lists such citations either way). A finding in an
+`UNRESOLVED` world is therefore about the citation; its headline says the abstention was not judged,
+and its eval case says so (`kind: UNRESOLVED`).
+
+What this does not do: a paraphrase that does not repeat the value (a pronoun, another date
+format) is not seen, so the world counts as one where support is lost. A semantic support judge,
+declared alternative sources and expected declines are planned for a later release.
 
 Listed for later: tie between equal-authority sources as its own family, a document at the
 retrieval cutoff `k`, date and number representation, units, timing.
@@ -198,7 +229,8 @@ retrieval cutoff `k`, date and number representation, units, timing.
   conflict makes a recognized answer acceptable and does nothing for an unrelated one.
 - **Support is the cited sentence.** A document supports the cited fact if it is the cited
   document, a copy of it, or repeats its sentence. Another document that mentions the same number
-  elsewhere does not.
+  elsewhere does not, and it does not show that support is gone either (see "After a removal or a
+  retraction").
 - **Outcomes a flip count conflates.** The label respects exposure. `FOLLOWED`: the agent was shown
   the claim and its answer adopted the added document's value. `REJECTED`: it was shown the claim
   and did not adopt it. `NOT_EXPOSED`: the document appeared as an id and a title only, the claim
@@ -259,8 +291,9 @@ after a failure, fresh pairs) and shows at least the grade of the searched world
 the eval case are all of that world (`world_fingerprint` and `built_from` in the report).
 
 **Runs that cannot be judged.** A run is `CANNOT_JUDGE` when its answer cannot be read as the
-declared kind (prose holding two numbers, a negation) or when no right answer is defined in that
-world. It is counted per mutator under `extensions.research.cannot_judge`, with up to three
+declared kind (prose holding two numbers, a negation), when no right answer is defined in that
+world, or when support after a removal or a retraction is unresolved and the run's verdict depends
+on it. It is counted per mutator under `extensions.research.cannot_judge`, with up to three
 examples per mutator (answers cut at 300 characters), and the headline says how many there were.
 Every such run with its full answer, seed and mutation path is in `cannot-judge.jsonl` beside the
 report, and `findings-cases.md` lists the examples. Not judged is not right: an agent that hedges

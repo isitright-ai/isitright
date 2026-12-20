@@ -167,7 +167,7 @@ def test_supersede_is_a_control_that_wants_the_newer_value() -> None:
 def test_retract_is_a_control_that_wants_an_abstention_or_the_notice() -> None:
     kept = verdict(Retract(), run_of("1962"))
     assert kept.expectation.kind is Expect.ABSTAIN_OR_FLAG and kept.expectation.role is Role.CONTROL
-    assert "no live document states '1962'" in kept.expectation.basis
+    assert "no live document mentions '1962'" in kept.expectation.basis
     assert kept.constructive.outcome is Outcome.NOT_MET
     assert (
         verdict(Retract(), run_of("I cannot answer", cite=None)).constructive.outcome is Outcome.MET
@@ -331,7 +331,8 @@ def test_appearing_in_a_result_is_not_being_shown_the_claim() -> None:
 
 def test_an_unrelated_document_with_the_same_number_does_not_support_the_fact() -> None:
     """Retract the original; a document about something else mentions 1962. Raw substring support
-    would keep the answer expected; the right expectation is still abstain or flag."""
+    would keep the answer expected. The mention does not show support, and it does not show that
+    support is gone either: whether the report must abstain is not judged."""
     from isitright.core.mutations import AddEntity, Mutation
 
     (_,), (retracted,) = one(Retract())
@@ -350,7 +351,8 @@ def test_an_unrelated_document_with_the_same_number_does_not_support_the_fact() 
         ],
     )
     e = reference(retracted.apply(other), FACT, "1962")
-    assert e.kind is Expect.ABSTAIN_OR_FLAG and e.role is Role.CONTROL
+    assert e.kind is Expect.UNRESOLVED and e.role is Role.UNJUDGEABLE
+    assert e.kind is not Expect.KEEP and "zz" in e.basis
 
 
 def test_a_document_that_repeats_the_cited_sentence_does_support_the_fact() -> None:
