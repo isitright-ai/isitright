@@ -991,7 +991,6 @@ class ResearchAudit:
     ) -> tuple[World, dict[str, Any]]:
         refused = False
         unjudged = 0
-        latest: list[Judged] = []
 
         def observe(candidate: World) -> bool | None:
             """Whether one run reproduces the disagreement; None when it could not be judged."""
@@ -1010,7 +1009,6 @@ class ResearchAudit:
                 return None
             if not is_bad(executed.outcome):
                 return False
-            latest[:] = wr.judged[:1]
             if found is not None:  # the same kind of failure, not merely the same expectation
                 return failure_signature(wr.judged[0]) == failure_signature(found)
             return kind is None or wr.judged[0].expectation.kind is kind
@@ -1023,11 +1021,8 @@ class ResearchAudit:
             that turns a retraction into a removal is not the same evidence."""
             if not protected <= set(documents_of(candidate.state)):
                 return False
-            if observe(candidate) is not True:  # not shown to reproduce: keep what we have
-                return False
-            if found is None:
-                return True
-            return bool(latest) and failure_signature(latest[0]) == failure_signature(found)
+            # ``observe`` compares the failure signature; not shown to reproduce: keep what we have
+            return observe(candidate) is True
 
         if subject.stochastic:
             # The noise floor of a subset is the baseline's own failure rate, not a constant.
