@@ -6,6 +6,8 @@ repo_url = "https://github.com/isitright-ai/isitright"
 repo_name = "isitright-ai/isitright"
 edit_uri = "edit/main/docs/"
 copyright = "MIT licensed. Documentation for the latest isitright release."
+extra_css = ["assets/terms.css"]
+extra_javascript = ["assets/terms.js"]
 nav = [
   { "Home" = "index.md" },
   { "Get started" = [
@@ -24,6 +26,7 @@ nav = [
   ] },
   { "Concepts" = [
     { "Overview" = "concepts/index.md" },
+    { "Glossary" = "glossary.md" },
     { "How an audit works" = "concepts/how-it-works.md" },
     { "Worlds and mutations" = "concepts/worlds-and-mutations.md" },
     { "Validity and fidelity" = "concepts/validity-and-fidelity.md" },
