@@ -231,20 +231,22 @@ def test_an_original_with_a_unit_is_replaced() -> None:
     assert result is not None and result[0] == "The load was 1970 kg."
 
 
-# -- a long document: the window around a written value ---------------------------------------
+# -- the value inside the quotation, and a long document ----------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "edited"),
-    [
-        ("The panel counted them all and found ", " in the archive.", True),
-        ("The panel counted them all and found 7,", " in the archive.", False),
-        ("The panel counted them all and found ", ",000 in the archive.", False),
-    ],
-    ids=["whole", "continues-left", "continues-right"],
+    ("other", "supports"),
+    [("It opened on 1962.", True), ("It opened on 1962-04-12.", False)],
+    ids=["year", "date"],
 )
-def test_the_boundaries_are_read_far_into_a_document(before: str, after: str, edited: bool) -> None:
-    text = before + "196" + after
-    result = edit_span(text, "196", "196", "205", "number")
-    assert (result is not None and result[0] == before + "205" + after) is edited
-    assert (result is None) is not edited
+def test_a_quoted_number_must_stand_whole_in_the_other_document(other: str, supports: bool) -> None:
+    assert restates(other, "opened on 1962", "1962", "number") is supports
+
+
+def test_the_new_value_is_read_with_its_neighbours_far_into_a_document() -> None:
+    """Only the characters next to the written value are read, wherever they are."""
+    prefix = "The panel met and went through the agenda. " * 20
+    glued = prefix + "Ask x#Casey today."
+    assert edit_span(glued, "#Casey", "#Casey", "Jordan") is None
+    result = edit_span(prefix + "Ask #Casey today.", "#Casey", "#Casey", "Jordan")
+    assert result is not None and result[0] == prefix + "Ask Jordan today."
