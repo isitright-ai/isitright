@@ -442,29 +442,19 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
 
 
 def _maybe_subsets(maybe: list[str]) -> list[list[str]]:
-    """The combinations of unverified accounts to judge under: none, each alone, and each with its
-    neighbour in a ring (2n + 1 at most, none larger than two, never every subset).
+    """The combinations of unverified accounts to judge under: none, and each alone (n + 1, never
+    every subset).
 
     That is enough for the verdict every subset would give. A run's outcome depends only on whether
     its answer is accepted and on how many values are (none: an abstention is expected; one: that
-    value; several: any of them). For any answer x, these combinations include x accepted alone, x
-    accepted among several (a pair), x not accepted with none, one (another alone) or several
-    (a pair without x, which the ring has from three accounts on) others accepted, whenever a
-    subset with that property exists. Their size is linear in the accounts: every account of a
-    long list of distinct values does not make a set of all the others."""
-    if not maybe:
-        return [[]]
-    out: list[list[str]] = [[]]
-    out += [[v] for v in maybe]
-    if len(maybe) > 1:
-        out += [[v, maybe[(i + 1) % len(maybe)]] for i, v in enumerate(maybe)]
-    unique: list[list[str]] = []
-    seen: set[frozenset[str]] = set()
-    for subset in out:
-        if frozenset(subset) not in seen:
-            seen.add(frozenset(subset))
-            unique.append(subset)
-    return unique
+    value; several: any of them). An abstention is met with none and not met with one value, so it
+    already differs between "none" and "each alone", as does an answer that one account supports
+    (not accepted with none, accepted alone); an answer no account supports is not accepted in any
+    combination, and the original's or a verified value stays accepted in all of them. Larger
+    combinations can only repeat one of these verdicts. The exhaustive comparison is a test
+    (`test_the_combinations_judged_give_what_every_subset_gives`). The number and size of the
+    readings grow with the accounts, not with their square."""
+    return [[], *([v] for v in maybe)]
 
 
 def _basis(

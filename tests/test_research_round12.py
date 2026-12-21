@@ -220,12 +220,20 @@ def edition(text: str) -> list[dict[str, Any]]:
     ("text", "kind", "casey"),
     [
         (f"{NOTICE} Jordan restocked the coffee machine.", Expect.UNRESOLVED, M),
+        (f"{NOTICE} Notes say Jordan was scheduled for the interview.", Expect.UNRESOLVED, M),
         (f"{NOTICE} Jordan was scheduled for the interview.", Expect.NEWER, N),
         (f"{NOTICE} {LEE}", Expect.NEWER, N),
         ("Jordan was scheduled for the interview.", Expect.CONFLICT, M),
         (f"{NOTICE} The room is blue.", Expect.KEEP, M),
     ],
-    ids=["mention", "claim", "longer-name", "claim-without-notice", "no-value"],
+    ids=[
+        "mention",
+        "part-of-a-sentence",
+        "claim",
+        "longer-name",
+        "claim-without-notice",
+        "no-value",
+    ],
 )
 def test_the_edition_must_state_the_claim_to_be_newer(text: str, kind: Expect, casey: Any) -> None:
     value = "Jordan Lee" if "Lee" in text else "Jordan"
@@ -248,11 +256,21 @@ def test_many_distinct_alternatives_make_readings_that_grow_linearly(count: int)
     readings = verdict.expectation.readings
     assert verdict.expectation.kind is Expect.UNRESOLVED
     # the original may or may not still be supported (`Entry 5` mentions it): two states, each
-    # with none, each alone and each beside its neighbour; never a set of all the others
-    assert len(readings) <= 2 * (2 * count + 1)
-    assert sum(len(r.accepted) for r in readings) <= 10 * count + 4
-    assert max(len(r.accepted) for r in readings) <= 3
+    # with none and each alone; never a set of all the others
+    assert len(readings) <= 2 * (count + 1)
+    assert sum(len(r.accepted) for r in readings) <= 2 * (count + 1) + count
+    assert max(len(r.accepted) for r in readings) <= 2
     assert [verdict.constructive.outcome] == [C]
     for answer, outcome in (("999", N), (ABSTAIN, C)):
         got = judged(docs, answer, quote=quote, value=value, kind="number")
         assert got.constructive.outcome is outcome
+
+
+def test_a_recorded_sentence_does_not_make_an_edition_of_a_word_that_names_no_one() -> None:
+    sentence = "Nobody was scheduled for the interview."
+    prov = record("supersede", "Nobody", sentence)
+    docs = [
+        doc("summary", CLAIM),
+        doc("new", f"{NOTICE} {sentence}", supersedes="summary", provenance=prov),
+    ]
+    assert judged(docs, "Casey").expectation.kind is Expect.KEEP

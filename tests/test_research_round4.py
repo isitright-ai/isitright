@@ -343,7 +343,7 @@ def test_a_value_both_verified_and_unverified_counts_once_as_verified() -> None:
 def test_the_combinations_judged_give_what_every_subset_gives(
     n: int, original: bool, certain: int
 ) -> None:
-    """The readings used (none, each alone, each with its neighbour) give the same verdict as every
+    """The readings used (none, each alone) give the same verdict as every
     subset of the uncertain accounts, for every answer and flag."""
     from isitright.packs.research.oracle import _maybe_subsets
 

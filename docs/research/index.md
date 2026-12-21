@@ -239,10 +239,9 @@ that accepts the original value is a trap, and one that requires adapting is a c
 live documents support (an added document states a value without the fact's sentence, or the
 original is gone and another document merely mentions its value), every reading is judged and only
 a verdict all readings give counts (`UNRESOLVED`). With several such added accounts, each may or may
-not support the fact on its own: the readings include none of them, each alone, all of them and all
-but each one, which gives every verdict that any combination would give (the combinations
-judged are none, each alone and each beside its neighbour in a ring, so their number and size
-grow with the accounts, not with their square); a value two documents
+not support the fact on its own: the readings include none of them and each alone (the combinations
+judged are none and each alone, which already differ wherever any combination would, so their
+number and size grow with the accounts, not with their square); a value two documents
 state counts once, and a value a verified account states is not also unverified. `UNDEFINED` is
 left for an added value that cannot be read as the answer type at all.
 
