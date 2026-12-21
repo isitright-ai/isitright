@@ -167,8 +167,10 @@ is the expected answer (`REPLACED`, a control; see "Competing accounts"). A text
 edits the value only where it occurs once in the cited sentence as a whole value of the answer
 type (`Casey`, not the `Casey` inside `Caseyville`; the number `1962`, not the `1962` of `-1962` or
 `1962.5`), and only if no other occurrence reads as the same value under the answer comparison
-(`CASEY`, `O-Brien` for `O'Brien`, a date written again in another form); otherwise it makes no
-edit, and it makes none that the substitution check below would not verify.
+(`CASEY`, `O-Brien` for `O'Brien`, a date written again in another form), and only where the
+matched text compares equal to the value (case-insensitive matching is not the answer comparison
+for every alphabet: `İpek` is not `Ipek`); otherwise it makes no edit, and it makes none that the
+substitution check below would not verify.
 
 **What the research pack judges.** Whether the evidence in the resulting corpus supports the
 answer to the task. Whether the answer is true outside the corpus is not something it can check.

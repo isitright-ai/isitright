@@ -78,7 +78,6 @@ from isitright.packs.research.documents import COLLECTION, documents_of, world_s
 from isitright.packs.research.hints import hints_from_run
 from isitright.packs.research.mutators import all_mutators
 from isitright.packs.research.oracle import (
-    RETRACTED_UNSTATED,
     Expect,
     Expectation,
     judge,
@@ -99,6 +98,7 @@ from isitright.packs.research.runs import (
     RecordedRun,
     SubjectLabel,
     check_citations,
+    defect_message,
     normalize,
     same_answer,
 )
@@ -1285,9 +1285,7 @@ class ResearchAudit:
             new_answer_failure = (
                 answer_fails and _objective_kind(verdict) and not answer_failed_before
             )
-            defects = [
-                f"{doc}: {category}" if doc else category for doc, category in sorted(old_citations)
-            ]
+            defects = [defect_message(doc, category) for doc, category in sorted(old_citations)]
             if answer_fails and answer_failed_before:
                 defects.append("the recorded answer already fails in the unchanged corpus")
             if defects:
@@ -2235,14 +2233,9 @@ def _objective_kind(verdict: Judged) -> bool:
 
 def _citation_failures(verdict: Judged) -> set[tuple[str, str]]:
     """A run's citation failures as (document, category), for comparing one world with another:
-    the same document failing the same way is the same failure."""
-    if verdict.invariant.outcome is not Outcome.NOT_MET:
-        return set()
-    out: set[tuple[str, str]] = set()
-    for message in verdict.invariant.messages:
-        doc, sep, category = message.partition(": ")
-        out.add((doc, category) if sep else ("", message))
-    return out
+    the same document failing the same way is the same failure. Read from the verdict's structured
+    defects, never from the messages shown to people."""
+    return set(verdict.citation_defects)
 
 
 def _fact_mismatch(
@@ -2295,18 +2288,8 @@ def failure_signature(verdict: Judged) -> tuple[Expect, Outcome, frozenset[str]]
     """What a failure is: the expectation, the constructive outcome and the categories of the
     citation failure (a missing document, a quote not in it, a retracted document the report does
     not flag, nothing cited). Minimization keeps a smaller world only with the same signature."""
-    categories: set[str] = set()
-    if verdict.invariant.outcome is Outcome.NOT_MET:
-        for message in verdict.invariant.messages:
-            if message.endswith(": no such document"):
-                categories.add("missing document")
-            elif message.endswith(": quote not in the document"):
-                categories.add("quote not in the document")
-            elif message.endswith(f": {RETRACTED_UNSTATED}"):
-                categories.add("retracted, not stated")
-            else:
-                categories.add(message)
-    return verdict.expectation.kind, verdict.constructive.outcome, frozenset(categories)
+    categories = frozenset(category for _, category in verdict.citation_defects)
+    return verdict.expectation.kind, verdict.constructive.outcome, categories
 
 
 def _run_of(wr: WorldResult, verdict: Judged) -> RecordedRun:

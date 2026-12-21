@@ -194,6 +194,7 @@ def test_research_minimization_does_not_count_an_errored_run_as_passing() -> Non
         expectation=SimpleNamespace(kind=Expect.KEEP),
         constructive=SimpleNamespace(outcome=Outcome.NOT_MET),
         invariant=SimpleNamespace(outcome=Outcome.MET, messages=[]),
+        citation_defects=(),
     )
 
     class Runner:

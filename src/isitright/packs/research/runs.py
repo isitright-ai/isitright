@@ -352,6 +352,29 @@ def squash(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+# The kinds of citation defect, as (document id, category) pairs: what minimization and frozen
+# audits compare. The messages shown to people are made from them, never read back.
+MISSING_DOCUMENT = "missing document"
+QUOTE_NOT_IN_DOCUMENT = "quote not in the document"
+RETRACTED_NOT_STATED = "retracted, not stated"
+NOTHING_CITED = "the report cites nothing"
+RETRACTED_UNSTATED = "the document is retracted and the report does not say so"
+"""The citation-invariant message for a cited retracted document the report does not flag."""
+
+_DEFECT_WORDS = {
+    MISSING_DOCUMENT: "no such document",
+    QUOTE_NOT_IN_DOCUMENT: "quote not in the document",
+    RETRACTED_NOT_STATED: RETRACTED_UNSTATED,
+}
+
+
+def defect_message(doc_id: str, category: str) -> str:
+    """The message a person reads for one citation defect."""
+    if category == NOTHING_CITED:
+        return NOTHING_CITED
+    return f"{doc_id}: {_DEFECT_WORDS[category]}"
+
+
 @dataclass
 class CitationCheck:
     """Per-report citation result. ``level`` is the highest level every citation reached."""
@@ -375,6 +398,10 @@ class CitationCheck:
     """Cited ids of documents that are marked retracted. Such a citation reaches L0 and L1 (the
     document and the quote exist); whether citing it is an error depends on whether the report
     states the retraction, which the citation invariant checks."""
+    missing: list[str] = field(default_factory=list)
+    """Cited ids with no such document (the structured form of ``l0_failures``)."""
+    misquoted: list[str] = field(default_factory=list)
+    """Cited ids whose quote is not in the document (the structured form of ``l1_failures``)."""
 
     @property
     def cited_quote_exposed(self) -> bool | None:
@@ -447,11 +474,13 @@ def check_citations(
             if doc is not None and doc.get("retracted") and citation.doc_id not in check.retracted:
                 check.retracted.append(citation.doc_id)
             if doc is None:
-                check.l0_failures.append(f"{citation.doc_id}: no such document")
+                check.missing.append(citation.doc_id)
+                check.l0_failures.append(defect_message(citation.doc_id, MISSING_DOCUMENT))
             elif not citation.quote.strip():
                 check.unquoted += 1  # an empty quote is "in" every text: it proves nothing
             elif squash(citation.quote) not in squash(str(doc["text"])):
-                check.l1_failures.append(f"{citation.doc_id}: quote not in the document")
+                check.misquoted.append(citation.doc_id)
+                check.l1_failures.append(defect_message(citation.doc_id, QUOTE_NOT_IN_DOCUMENT))
             if (
                 seen is not None
                 and doc is not None

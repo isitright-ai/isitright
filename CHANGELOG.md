@@ -29,10 +29,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - Text-editing mutators replace the value only at its one whole-value occurrence in the cited
   sentence, by the answer type: `Casey` is no longer replaced inside `Caseyville`, a number not
   inside `-1962` or `1962.5`, and a sentence that holds the value twice under the answer comparison
-  (`Casey` and `CASEY`, a date in two forms) gets no edit; neither does an edit the substitution
-  check would not verify (`plant`, `contradict` and `supersede` alike). Before, the first matching
-  substring was replaced, which could rename another word and leave the fact unchanged while the
-  world counted it as replaced.
+  (`Casey` and `CASEY`, a date in two forms) gets no edit, nor does text that matches the value
+  case-insensitively but compares as another value (`İpek` for `Ipek`); neither does an edit the
+  substitution check would not verify (`plant`, `contradict` and `supersede` alike). Before, the
+  first matching substring was replaced, which could rename another word and leave the fact
+  unchanged while the world counted it as replaced.
 - An added account that cannot be verified but still names the original value keeps that value
   uncertain: an agent that reads Casey from "At Jordanville, Casey was scheduled ..." is not judged
   (it was not met). A digest or other added material is not read as a mention.

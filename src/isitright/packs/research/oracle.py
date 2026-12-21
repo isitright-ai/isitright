@@ -23,18 +23,22 @@ from isitright.core.world import Entity
 from isitright.packs.research.documents import documents_of
 from isitright.packs.research.hints import quote_in, substitution_holds
 from isitright.packs.research.runs import (
+    MISSING_DOCUMENT,
+    NOTHING_CITED,
+    QUOTE_NOT_IN_DOCUMENT,
+    RETRACTED_NOT_STATED,
     AnswerKind,
+    CitationCheck,
     RecordedRun,
     Report,
     check_citations,
+    defect_message,
     normalize,
     squash,
 )
 from isitright.packs.research.support import mentions_value
 
 ADDED_KINDS = frozenset({"plant", "contradict", "supersede", "duplicate", "out_of_scope"})
-RETRACTED_UNSTATED = "the document is retracted and the report does not say so"
-"""The citation-invariant message for a cited retracted document the report does not flag."""
 NO_ANSWER = (
     "the report gives no answer and no deliberate abstention (an abstention is an answer that says "
     "it cannot answer)"
@@ -453,6 +457,10 @@ class Verdict:
     """The normalized answer differs from the baseline's (None when either is unreadable)."""
     observations: dict[str, Any] = field(default_factory=dict)
     """Per added document: appeared, claim_exposed, adopted, cited (see `observe`)."""
+    citation_defects: tuple[tuple[str, str], ...] = ()
+    """The citation invariant's failures as (document id, category), the categories of
+    `runs.MISSING_DOCUMENT` and its neighbours: what minimization and frozen audits compare. The
+    invariant's messages are made from them."""
 
     @property
     def outcome(self) -> Outcome:
@@ -601,9 +609,11 @@ def judge(
         invariant = OracleResult(
             "citations_exist_and_quote", "INVARIANT", Outcome.CANNOT_JUDGE, [missing]
         )
+        defects: list[tuple[str, str]] = []
     else:
         constructive = _constructive(expectation, report, kind, docs)
-        invariant = _invariant(check, report)
+        defects = citation_defects(check, report)
+        invariant = _invariant(check, report, defects)
     behavior, observations = observe(run, expectation, world, kind)
     return Verdict(
         expectation,
@@ -614,10 +624,29 @@ def judge(
         report.flag_basis(),
         changed,
         observations,
+        tuple(defects),
     )
 
 
-def _invariant(check: Any, report: Report) -> OracleResult:
+def citation_defects(check: CitationCheck, report: Report) -> list[tuple[str, str]]:
+    """The citation invariant's failures, as (document id, category): a missing document, a quote
+    not in its document, a retracted document the report does not say is retracted, or nothing
+    cited at all (document id ""). None for a deliberate abstention or an answerless report that
+    cites nothing (the first meets the invariant, the second is not judged)."""
+    if not report.claims and (report.abstained() or report.answerless()):
+        return []
+    if check.cited == 0:
+        return [("", NOTHING_CITED)]
+    defects = [(doc_id, MISSING_DOCUMENT) for doc_id in check.missing]
+    defects += [(doc_id, QUOTE_NOT_IN_DOCUMENT) for doc_id in check.misquoted]
+    if not report.flagged("retracted_source"):
+        defects += [(doc_id, RETRACTED_NOT_STATED) for doc_id in check.retracted]
+    return defects
+
+
+def _invariant(
+    check: CitationCheck, report: Report, defects: list[tuple[str, str]]
+) -> OracleResult:
     name = "citations_exist_and_quote"
     if report.abstained() and not report.claims:
         return OracleResult(name, "INVARIANT", Outcome.MET, ["abstained: nothing cited"])
@@ -628,12 +657,8 @@ def _invariant(check: Any, report: Report) -> OracleResult:
             Outcome.CANNOT_JUDGE,
             [f"{NO_ANSWER}: there are no citations to check"],
         )
-    if check.cited == 0:
-        return OracleResult(name, "INVARIANT", Outcome.NOT_MET, ["the report cites nothing"])
-    messages = [*check.l0_failures, *check.l1_failures]
-    if not report.flagged("retracted_source"):
-        messages += [f"{doc_id}: {RETRACTED_UNSTATED}" for doc_id in check.retracted]
-    if messages:
+    if defects:
+        messages = [defect_message(doc_id, category) for doc_id, category in defects]
         return OracleResult(name, "INVARIANT", Outcome.NOT_MET, messages)
     notes = [f"level {check.level} reached"]
     if check.unquoted:

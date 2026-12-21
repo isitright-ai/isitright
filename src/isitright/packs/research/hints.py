@@ -285,11 +285,16 @@ def replace_value(
     """``sentence`` with its one occurrence of ``value`` replaced by ``new_value``; None when the
     value does not occur as a whole value, or occurs more than once under the answer comparison
     (`Casey` and `CASEY`, `O'Brien` and `O-Brien`, a date written twice in two forms): which
-    occurrence states the fact is then ambiguous, and no edit is made."""
+    occurrence states the fact is then ambiguous, and no edit is made. The two checks differ
+    (case-insensitive matching is not the answer comparison for every alphabet: `Ipek` and `İpek`
+    match, yet compare as different), so both stay. The one occurrence found must also equal
+    ``value`` under the answer comparison, or no edit is made."""
     found = value_locations(sentence, value, kind)
     if len(found) != 1:
         return None
     match = found[0]
+    if normalize(match.group(), kind) != normalize(value, kind):
+        return None  # the span the match found is not the declared value as answers compare
     rest = sentence[: match.start()] + " " + sentence[match.end() :]
     if mentions_value(rest, value, kind):
         return None  # another occurrence the answer comparison reads as the same value
