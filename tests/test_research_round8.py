@@ -125,6 +125,19 @@ def test_a_short_citation_glued_to_a_word_in_its_document_gives_no_edit(mutator:
     assert _proposals(mutator, text, "#Casey", "#Casey", "string", "Jordan") == []
 
 
+def test_the_value_is_located_in_its_document_even_when_the_new_value_would_fit() -> None:
+    """A new value ending in punctuation (`Jordan.`) would read as a whole `Jordan` even inside
+    `Caseyville`, so only locating the old value in the document, with its own boundaries, tells
+    the two places apart: the edit is made at the whole `Casey`."""
+    edited = edit_span("Caseyville hosted Casey.", "Casey", "Casey", "Jordan.", "string")
+    assert edited is not None and edited[0] == "Caseyville hosted Jordan.."
+
+
+def test_a_new_value_the_answer_type_cannot_read_verifies_nothing() -> None:
+    assert not substitution_holds("Casey met them.", "Casey", "!!", "!! met them.", "string")
+    assert edit_span("Casey met them.", "Casey met them.", "Casey", "!!", "string") is None
+
+
 def test_a_full_sentence_citation_is_edited_as_before() -> None:
     text = "Session summary. On 1962-04-12 the bridge opened in 1962. The panel met."
     quote = "On 1962-04-12 the bridge opened in 1962."
