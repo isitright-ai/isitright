@@ -100,6 +100,36 @@ def test_the_new_value_elsewhere_in_the_sentence_is_not_the_substitution() -> No
     assert not substitution_holds(quote, "1962", "abc", "In abc the count was 7.", "number")
 
 
+def test_an_edit_that_glues_the_new_value_to_a_word_is_not_the_substitution() -> None:
+    """A value that starts with a non-word character, written right after a letter (`x#Casey`):
+    replacing it with `Jordan` gives `xJordan`, which is no whole `Jordan`. The same name later in
+    the sentence does not make the edit verified, and no mutation is built on it."""
+    quote = "Ask x#Casey today, Jordan agrees."
+    edited = replace_value(quote, "#Casey", "Jordan")
+    assert edited == "Ask xJordan today, Jordan agrees."
+    assert not substitution_holds(quote, "#Casey", "Jordan", edited, "string")
+    docs = [{"id": "doc", "title": "D", "date": "2020-01-01", "text": quote}]
+    hints = Hints(
+        [
+            Hint(
+                kind="fact_span",
+                provenance=Provenance.DECLARED,
+                args={
+                    "doc_id": "doc",
+                    "quote": quote,
+                    "value": "#Casey",
+                    "answer_type": "string",
+                    "alternative": "Jordan",
+                },
+            ),
+            Hint(kind="cited", args={"ids": ["doc"]}),
+        ]
+    )
+    world = World(make_state(docs, cutoff="2026-12-31"))
+    for mutator in (Plant(), Contradict(), Supersede()):
+        assert list(mutator.propose(world_spec("t"), world, hints)) == []
+
+
 # -- 2. the same report written twice ----------------------------------------------------------
 
 
