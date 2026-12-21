@@ -13,7 +13,12 @@ import pytest
 from isitright.core.mutations import World
 from isitright.core.oracles import Outcome, Role
 from isitright.packs.research.documents import make_state
-from isitright.packs.research.hints import alternative_value, edit_span, restatements
+from isitright.packs.research.hints import (
+    alternative_value,
+    edit_span,
+    restatements,
+    value_locations,
+)
 from isitright.packs.research.oracle import Expect, Verdict, judge
 from isitright.packs.research.runs import Citation, Claim, RecordedRun, normalize
 from isitright.packs.research.support import mentions_value
@@ -266,3 +271,17 @@ def test_an_unresolved_world_is_unjudgeable() -> None:
     ]
     verdict = judged(docs, "Casey")
     assert verdict.expectation.role is Role.UNJUDGEABLE and verdict.constructive.outcome is M
+
+
+def test_an_unrecorded_sentence_still_needs_the_value_to_be_newer() -> None:
+    """A record that names no sentence: the edition must at least state the value it claims."""
+    prov = {"kind": "supersede", "derived_from": "summary", "value": "Jordan"}
+    text = "This version supersedes the earlier one. The room is blue."
+    edition = doc("new", text, supersedes="summary", provenance=prov)
+    verdict = judged([doc("summary", CLAIM), edition], "Casey")
+    assert verdict.expectation.kind is Expect.KEEP
+
+
+def test_the_digits_after_a_unicode_minus_are_no_value_of_their_own() -> None:
+    assert value_locations("It was \u22125.", "5", "number") == []
+    assert len(value_locations("It was \u22125.", "\u22125", "number")) == 1
