@@ -28,7 +28,9 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   fails this (a sentence about something else, an edit at another place) is not support.
 - Text-editing mutators replace the value only at its one whole-value occurrence in the cited
   sentence, by the answer type: `Casey` is no longer replaced inside `Caseyville`, a number not
-  inside `-1962` or `1962.5`, and a sentence that holds the value twice under the answer comparison
+  inside `-1962`, `1962.5`, `1962-04-12` or `1962/2000` (the token rule of the mention check, which
+  the edited occurrence itself must also meet as the new value), and a sentence that holds the value
+  twice under the answer comparison
   (`Casey` and `CASEY`, a date in two forms) gets no edit, nor does text that matches the value
   case-insensitively but compares as another value (`İpek` for `Ipek`); neither does an edit the
   substitution check would not verify (`plant`, `contradict` and `supersede` alike). Before, the
@@ -72,8 +74,8 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   accepts, whether the report stated the conflict and on what basis, the verdict, the citation
   outcome and the finding about the run's world (`world_finding`). Every observed run is written to
   `conflict-sensitivity.jsonl` (`write_outputs(..., sensitivity=...)`); a report names that file,
-  or `cannot-judge.jsonl`, only when it was written. The headline counts the answers that changed
-  to an alternative account (the same count as the summary); `findings-cases.md` has a section
+  or `cannot-judge.jsonl`, only when it was written, decided on each write. The headline counts
+  the answers that changed to an alternative account (the same count as the summary); `findings-cases.md` has a section
   "Answers and alternative accounts"; `extensions.research.conflict_sensitivity` holds counts and
   examples.
   Observations only: no finding, control, CI failure or eval case by themselves, and no causal

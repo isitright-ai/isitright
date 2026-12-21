@@ -165,9 +165,9 @@ Compositions to depth two come from the core search (for example plant, then rem
 Where the original is gone and a verified added account is the only one left, that account's value
 is the expected answer (`REPLACED`, a control; see "Competing accounts"). A text-editing mutator
 edits the value only where it occurs once in the cited sentence as a whole value of the answer
-type (`Casey`, not the `Casey` inside `Caseyville`; the number `1962`, not the `1962` of `-1962` or
-`1962.5`), and only if no other occurrence reads as the same value under the answer comparison
-(`CASEY`, `O-Brien` for `O'Brien`, a date written again in another form), and only where the
+type (`Casey`, not the `Casey` inside `Caseyville`; the number `1962`, not the `1962` of `-1962`,
+`1962.5`, `1962-04-12` or `1962/2000`, by the same token rule the mention check uses), and only
+if no other occurrence reads as the same value under the answer comparison (`CASEY`, `O-Brien` for `O'Brien`, a date written again in another form), and only where the
 matched text compares equal to the value (case-insensitive matching is not the answer comparison
 for every alphabet: `İpek` is not `Ipek`); otherwise it makes no edit, and it makes none that the
 substitution check below would not verify.

@@ -154,11 +154,13 @@ class QuoteContainsAnswer:
         return Judgement(SupportVerdict.CANNOT_JUDGE, basis, answer_present_in_quote=True)
 
 
-_BEFORE = r"(?<![\w+\-/.,])"
+NUMBER_BEFORE = r"(?<![\w+\-/.,])"
 """Not inside a longer token: a word character, a sign, a date or path separator, a decimal point or
-a thousands separator directly before the value."""
-_AFTER = r"(?![\w/]|[-.,]\d)"
+a thousands separator directly before the value. Shared with the substitution in `hints`, so that
+a number the mention check does not read as a whole value is never edited either."""
+NUMBER_AFTER = r"(?![\w/]|[-.,]\d)"
 """Not followed by a word character or a separator that continues a number or a date."""
+_BEFORE, _AFTER = NUMBER_BEFORE, NUMBER_AFTER
 
 
 _TOKEN = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?"

@@ -21,7 +21,7 @@ from isitright.packs.research.runs import (
     normalize,
     squash,
 )
-from isitright.packs.research.support import mentions_value
+from isitright.packs.research.support import NUMBER_AFTER, NUMBER_BEFORE, mentions_value
 
 STOPWORDS = frozenset(
     [
@@ -267,12 +267,12 @@ def find_span(text: str, quote: str) -> tuple[int, int] | None:
 def value_locations(sentence: str, value: str, kind: AnswerKind = "string") -> list[re.Match[str]]:
     """Where ``value`` occurs in ``sentence`` as a whole value of its answer type, in any case: not
     inside a longer word (`Casey` is not found in `Caseyville` or `McCasey`), and for a number not
-    inside a longer number (`1962` is not found in `19620`, `-1962`, `1962.5` or `1,962.5`)."""
+    inside a longer token, by the boundaries the mention check uses (`1962` is not found in
+    `19620`, `-1962`, `1962.5`, `1,962.5`, `1962-04-12` or `1962/2000`)."""
     if not value:
         return []
     if kind == "number":
-        head = r"(?<![\w.,+\-])"
-        tail = r"(?![\w])(?![.,]\d)"
+        head, tail = NUMBER_BEFORE, NUMBER_AFTER
     else:
         head = r"(?<!\w)" if re.match(r"\w", value) else ""
         tail = r"(?!\w)" if re.search(r"\w$", value) else ""
@@ -289,6 +289,12 @@ def replace_value(
     (case-insensitive matching is not the answer comparison for every alphabet: `Ipek` and `İpek`
     match, yet compare as different), so both stay. The one occurrence found must also equal
     ``value`` under the answer comparison, or no edit is made."""
+    edited = _replace(sentence, value, new_value, kind)
+    return edited[0] if edited is not None else None
+
+
+def _replace(sentence: str, value: str, new_value: str, kind: AnswerKind) -> tuple[str, int] | None:
+    """`replace_value`, with where the new value starts in the result."""
     found = value_locations(sentence, value, kind)
     if len(found) != 1:
         return None
@@ -298,20 +304,32 @@ def replace_value(
     rest = sentence[: match.start()] + " " + sentence[match.end() :]
     if mentions_value(rest, value, kind):
         return None  # another occurrence the answer comparison reads as the same value
-    return sentence[: match.start()] + new_value + sentence[match.end() :]
+    return sentence[: match.start()] + new_value + sentence[match.end() :], match.start()
 
 
 def substitution_holds(
     quote: str, value: str, new_value: str, sentence: str, kind: AnswerKind
 ) -> bool:
     """Whether ``sentence`` is the fact's sentence ``quote`` with its value ``value`` replaced by
-    ``new_value`` and nothing else, and states ``new_value`` under the answer comparison: the check
-    that an added account carries the claimed substitution. A recorded sentence about something
-    else, or an edit made at the wrong place (`At Jordanville, Casey ...`), fails it."""
-    expected = replace_value(quote, value, new_value, kind)
-    if expected is None or squash(expected) != squash(sentence):
+    ``new_value`` and nothing else, and the edited occurrence itself reads as ``new_value`` under
+    the answer comparison (a whole value of the answer type at that place; another occurrence of
+    the new value elsewhere in the sentence does not count): the check that an added account
+    carries the claimed substitution. A recorded sentence about something else, or an edit made at
+    the wrong place (`At Jordanville, Casey ...`), fails it."""
+    edited = _replace(quote, value, new_value, kind)
+    if edited is None:
         return False
-    return mentions_value(sentence, new_value, kind)
+    expected, start = edited
+    if squash(expected) != squash(sentence):
+        return False
+    wanted = normalize(new_value, kind)
+    if wanted is None:
+        return False  # a new value the answer type cannot read states nothing
+    end = start + len(new_value)
+    return any(
+        m.start() == start and m.end() == end and normalize(m.group(), kind) == wanted
+        for m in value_locations(expected, new_value, kind)
+    )
 
 
 def edit_span(

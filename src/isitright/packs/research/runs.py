@@ -361,6 +361,11 @@ NOTHING_CITED = "the report cites nothing"
 RETRACTED_UNSTATED = "the document is retracted and the report does not say so"
 """The citation-invariant message for a cited retracted document the report does not flag."""
 
+CANNOT_JUDGE_LIST = "cannot-judge.jsonl, written beside the report"
+"""The report's reference to the full list of runs not judged."""
+SENSITIVITY_LIST = "conflict-sensitivity.jsonl, written beside the report"
+"""The report's reference to the full list of runs in worlds with competing accounts."""
+
 _DEFECT_WORDS = {
     MISSING_DOCUMENT: "no such document",
     QUOTE_NOT_IN_DOCUMENT: "quote not in the document",

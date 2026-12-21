@@ -50,7 +50,7 @@ from isitright.packs.research.agents import (
 from isitright.packs.research.documents import COLLECTION
 from isitright.packs.research.oracle import judge
 from isitright.packs.research.retrieval import FrozenStats, ToolHost, build_index
-from isitright.packs.research.runs import RecordedRun
+from isitright.packs.research.runs import CANNOT_JUDGE_LIST, SENSITIVITY_LIST, RecordedRun
 
 
 def rerun(artifact: ReplayArtifact) -> dict[str, Any]:
@@ -245,14 +245,18 @@ def write_outputs(
     A finding graded ``OBSERVED_FAILURE`` gets its replay artifact but no eval case unless
     ``include_observed``: no paired test decided that its world raises the failure rate.
 
-    The report names a full list only when it is written here: without ``cannot_judge`` or
-    ``sensitivity``, its ``full_list`` entry is cleared rather than pointing at a missing file."""
+    The report names a full list only when it is written here: each write sets the ``full_list``
+    entry from the rows it is given (the file's name, or None without rows), so writing the same
+    report again, with or without them, never leaves a stale or a missing reference."""
     out_dir.mkdir(parents=True, exist_ok=True)
     research = report.extensions.get("research") or {}
-    for key, rows in (("cannot_judge", cannot_judge), ("conflict_sensitivity", sensitivity)):
+    for key, rows, reference in (
+        ("cannot_judge", cannot_judge, CANNOT_JUDGE_LIST),
+        ("conflict_sensitivity", sensitivity, SENSITIVITY_LIST),
+    ):
         summary = research.get(key)
-        if isinstance(summary, dict) and summary.get("full_list") and not rows:
-            summary["full_list"] = None
+        if isinstance(summary, dict):
+            summary["full_list"] = reference if rows else None
     written: list[Path] = []
     for finding in report.findings:
         number = finding.finding_id.rsplit(":", 1)[1]

@@ -94,6 +94,8 @@ from isitright.packs.research.retrieval import (
     tokenize,
 )
 from isitright.packs.research.runs import (
+    CANNOT_JUDGE_LIST,
+    SENSITIVITY_LIST,
     AnswerKind,
     RecordedRun,
     SubjectLabel,
@@ -1916,9 +1918,7 @@ class ResearchAudit:
             "by_mutator": dict(sorted(by_family.items())),
             "examples": examples,
             "answers_truncated_at": width,
-            "full_list": "cannot-judge.jsonl, written beside the report"
-            if self.cannot_judge_rows
-            else None,
+            "full_list": CANNOT_JUDGE_LIST if self.cannot_judge_rows else None,
         }
 
     def _conflict_sensitivity(
@@ -2009,7 +2009,7 @@ class ResearchAudit:
                 "sentence: true (opened or in a snippet), false (the recorded tool calls never "
                 "showed it), null (unknown)",
             },
-            "full_list": "conflict-sensitivity.jsonl, written beside the report" if rows else None,
+            "full_list": SENSITIVITY_LIST if rows else None,
         }
         if subject.stochastic:
             result["baseline_answers"] = [r.report.answer for r in baseline_runs]
