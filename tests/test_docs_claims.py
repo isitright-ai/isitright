@@ -24,8 +24,8 @@ def test_the_data_quick_start_says_the_memory_limit_is_not_a_guaranteed_bound() 
     assert "approximate protection, not a guaranteed upper bound on memory" in text
 
 
-def test_the_bigquery_quick_start_presents_the_uniqueness_rule_as_a_danger_as_well() -> None:
-    text = page("get-started/data-warehouses.md")
+def test_the_data_warehouse_guide_presents_the_uniqueness_rule_as_a_danger_as_well() -> None:
+    text = page("sql/data-warehouses.md")
     assert "shows the danger of a wrong domain assumption" in text
     assert "if any customer in your data has two orders" in text
 

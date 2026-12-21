@@ -1,15 +1,24 @@
 # Quick start: data warehouses (BigQuery and Presto/Trino)
 
-You can audit BigQuery queries locally using just a table definition. You don’t need a BigQuery account or access to production data.
+Your sales team wants a report that lists every order and the product codes for its items. Your team already has a SQL query for this report. When you ask your agent to write one, both queries return exactly the same rows on your test data. The agent passes the eval.
 
-You’ll learn what `found_on: EMULATED` means, replay a finding, fill in a query template, declare a uniqueness rule and compare results using a benchmark’s rules. The final steps show how to confirm a finding on your own engine. All sample output comes from the offline commands.
+Every order in your test data has at least one item. But a sales rep can save a new order before adding any products. The team wants those orders in the report too, with the product code left blank. Does the agent’s query include them?
 
-Run these from a clone of the repository (see [Install](index.md)).
+**In this walkthrough**, you’ll compare the two queries, use isitright to find an order the agent misses and replay the result. The example includes both queries and a table definition. isitright generates the orders and runs both queries locally on DuckDB.
 
-## 1. The table definition
+The example uses BigQuery SQL. If you work with Trino, you can also [try the same example in Trino SQL](../sql/confirm.md#trino).
 
-`examples/sql/bigquery/schema.sql` is what `INFORMATION_SCHEMA.TABLES.ddl` returns for a table:
-a qualified name, a nested column, no key.
+[Clone the repository](index.md#the-examples-live-in-the-repository) and install isitright with DuckDB from the repository root. You can run the rest of this walkthrough offline.
+
+```console
+python -m pip install -e ".[duckdb]"
+```
+
+<span id="1-the-table-definition"></span>
+
+## Step 1. Check what the queries should return
+
+Open `examples/sql/bigquery/schema.sql`. Each order has a list of items. Each item has a product code (`sku`) and a quantity (`qty`).
 
 ```sql
 CREATE TABLE `my-project.shop.orders`
@@ -20,11 +29,32 @@ CREATE TABLE `my-project.shop.orders`
 );
 ```
 
-The two queries differ in one word. `reference.sql` uses `LEFT JOIN UNNEST(o.items)`, which keeps an
-order whose `items` array is empty; `candidate.sql` uses `CROSS JOIN UNNEST(o.items)`, which drops
-it. On any order that has line items they return the same rows.
+Both queries use `UNNEST` to turn the list into rows. The **reference query** describes the result you expect. The **candidate** is the query you’re testing. Only the join changes.
 
-## 2. Audit the pair
+```sql
+-- reference.sql
+SELECT o.order_id, i.sku
+FROM `my-project.shop.orders` AS o
+LEFT JOIN UNNEST(o.items) AS i
+
+-- candidate.sql
+SELECT o.order_id, i.sku
+FROM `my-project.shop.orders` AS o
+CROSS JOIN UNNEST(o.items) AS i
+```
+
+| Items on an order | Reference (`LEFT JOIN`) | Candidate (`CROSS JOIN`) |
+|---|---|---|
+| Two items | Two rows | Two rows |
+| No items | One row with a blank product code (`NULL`) | No row |
+
+If every order in your test data has an item, the eval can’t tell the queries apart.
+
+<span id="2-audit-the-pair"></span>
+
+## Step 2. Find the order the agent misses
+
+Run the audit from the repository root. `--dialect bigquery` tells isitright how to read the SQL. `--schema` points to the table definition, so you don’t need an account or a copy of the orders.
 
 ```console
 isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql \
@@ -45,19 +75,18 @@ DuckDB accepted the supported schema; domain validity was not checked.
 DuckDB is an approximation; this difference has not been confirmed on BigQuery (use --confirm).
 ```
 
-(The command also prints the paths it wrote: `counterexample.sql`, `replay.json`,
-`case_report.json` and `case_report.md`. DuckDB's version in the output is the one installed on the
-machine that ran it.)
+Look at the `Data` line. isitright generated a single order, gave it the ID `10` and left its list of items empty (`[]`). The reference returns `[[10, null]]`, one row with the order ID and a blank product code. The candidate returns `[]`, meaning no rows at all. **The agent’s report leaves out the entire order.**
 
-isitright read the table definition, generated worlds, and found one where the queries differ: one
-order whose array is empty (a `nested_edit` mutation). Nothing touched BigQuery. The search runs on
-DuckDB, which translates BigQuery's SQL, and **that is why the finding says `found_on: EMULATED`**:
-DuckDB is a stand-in for BigQuery and agrees with it on the fixtures the repository checks (see
-[BigQuery and Presto/Trino](../sql/data-warehouses.md#emulation-and-its-fidelity)), not everywhere. An emulated
-finding can be an artifact of the translation. Only a run on the real engine, with the same world
-inlined, makes it `verified_on: NATIVE_INLINE` (section 8).
+Open `artifacts/quick-start-warehouse/case_report.md`. Under **Outputs on the minimized reproducer**, compare the two results. Then ask two questions.
 
-## 3. Replay
+1. **Can an order have no items?** If so, the candidate misses an order your team asked for. If every saved order must have an item, check your [domain rules](../sql/domain-constraints.md) before treating this as a defect.
+2. **Will BigQuery give the same result?** In `case_report.json`, `found_on` is `EMULATED`. DuckDB ran translated SQL. [Confirm the finding on BigQuery](../sql/confirm.md#bigquery) before relying on how BigQuery handles this order.
+
+<span id="3-replay"></span>
+
+## Step 3. Reproduce the difference
+
+[Replay](../glossary.md#replay){.ir-term} runs the two queries again on the saved example. Here’s the output with DuckDB 1.5.6. Your version number may differ.
 
 ```console
 isitright sql replay artifacts/quick-start-warehouse/case_report.json
@@ -67,182 +96,18 @@ isitright sql replay artifacts/quick-start-warehouse/case_report.json
 Reproduced both query outputs on duckdb 1.5.6.
 ```
 
-`counterexample.sql` in the same directory is a DuckDB script that rebuilds the minimized world;
-`replay.json` is what `replay` reads.
+A successful replay reproduces both outputs locally. To see exactly what DuckDB ran against, open `counterexample.sql` in the same folder. It rebuilds the small database. Keep `replay.json` beside the report for replay.
 
-## 4. A query template
+<span id="9-your-own-schema-and-queries"></span>
 
-Evals often carry a placeholder for a value the harness fills in. `--param NAME=VALUE` fills
-`<NAME>` and `{{ NAME }}` in both queries before parsing; an unfilled placeholder is an error that
-names it, and the values are recorded in the report (`extensions.sql.template`).
+## Try it on your own queries
 
-```console
-isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql \
-  --reference examples/sql/bigquery/template_reference.sql \
-  --candidate examples/sql/bigquery/template_candidate.sql \
-  --param CUSTOMER=ann --output-dir artifacts/quick-start-template
-```
+Save your [table definitions](../sql/data-warehouses.md#table-definitions) in `schema.sql`. Replace the schema and both query paths in Step 2, choose your dialect and use a fresh output directory. For several questions against the same schema, [audit a suite](../sql/audit-a-suite.md).
 
-```text
-Live candidate states: . agreement  C difference  x rejected  ? error
-Generated counterexample: queries diverge after a boundary + nested_edit mutation
-Found a difference on a boundary+nested_edit state:
-  Data: {"orders": [{"order_id": 10, "customer": "ann", "items": []}]}
-  Reference returned: [[10, null]]
-  Candidate returned: []
-```
-
-(An excerpt; the lines between are the progress marks and the count of states tested.) The world
-holds a customer named `ann`, because the filled-in query reads `customer = 'ann'`: the value became
-a boundary hint.
-
-## 5. A uniqueness rule
-
-Tables in a data warehouse rarely declare keys, so the search can build two rows with the same value, which
-your domain may forbid. `distinct_reference.sql` counts `COUNT(DISTINCT customer)` and
-`distinct_candidate.sql` counts `COUNT(customer)`: they agree unless a customer has two orders.
-
-```console
-isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql \
-  --reference examples/sql/bigquery/distinct_reference.sql \
-  --candidate examples/sql/bigquery/distinct_candidate.sql \
-  --output-dir artifacts/quick-start-distinct
-```
-
-```text
-Live candidate states: . agreement  C difference  x rejected  ? error
-Generated counterexample: queries diverge after a edge_value + duplicate mutation
-  Reference returned: [[1]]
-  Candidate returned: [[2]]
-```
-
-(An excerpt: the `Data:` line holds a text value the generator made up and is left out.) The report
-adds a note under the finding's validity: *the divergence needs equal values in orders.customer,
-which has no declared key or unique rule: this may be a validity gap rather than a query defect*.
-Its tier is `STRUCTURAL` only. If each customer really has one order, say so in a constraints file
-(`examples/sql/bigquery/constraints.yaml`: `x-unique: [[customer]]`, see
-[Domain constraints](../sql/domain-constraints.md#uniqueness-without-a-key)) and run again:
-
-```console
-isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql \
-  --reference examples/sql/bigquery/distinct_reference.sql \
-  --candidate examples/sql/bigquery/distinct_candidate.sql \
-  --constraints examples/sql/bigquery/constraints.yaml --output-dir artifacts/quick-start-unique
-```
-
-```text
-No disagreement found in 31 admitted generated states within the budget; this is not evidence of equivalence
-Tested 31 generated database states using DuckDB 1.5.6 (emulating BigQuery).
-No difference found in the states tested; this does not prove equivalence.
-```
-
-The finding is gone because the rule rules out its world, not because the queries are equivalent.
-The rule here is invented for this page, and the example shows the danger of a wrong domain
-assumption as much as its use: if any customer in your data has two orders, the rule above hides a
-real bug, and the report says nothing is wrong. **Declare a rule only if it holds in your data**,
-because a wrong rule hides real findings.
-
-## 6. Compare the way a benchmark does
-
-Spider 2.0's evaluator accepts a candidate whose result contains every reference column, at any
-position. isitright's default does not. `contained_reference.sql` returns `order_id`;
-`contained_candidate.sql` returns `customer, order_id`.
-
-```console
-isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql \
-  --reference examples/sql/bigquery/contained_reference.sql \
-  --candidate examples/sql/bigquery/contained_candidate.sql \
-  --output-dir artifacts/quick-start-strict
-```
-
-```text
-Live candidate states: . agreement  C difference  x rejected  ? error
-Candidate states: C
-Generated counterexample: queries diverge on the baseline world
-Tested 1 generated database state using DuckDB 1.5.6 (emulating BigQuery).
-```
-
-The strict result is a difference of column count (the report's difference says `column count
-differs: reference=1, candidate=2`), found on an empty table. With the benchmark's options:
-
-```console
-isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql \
-  --reference examples/sql/bigquery/contained_reference.sql \
-  --candidate examples/sql/bigquery/contained_candidate.sql \
-  --column-policy contained --null-as-zero --output-dir artifacts/quick-start-contained
-```
-
-```text
-No disagreement found in 97 admitted generated states within the budget; this is not evidence of equivalence
-Tested 97 generated database states using DuckDB 1.5.6 (emulating BigQuery).
-No difference found in the states tested; this does not prove equivalence.
-```
-
-Both are right about what they check. The comparison options are recorded in every report, so the
-reader knows which rule produced the verdict. Use the benchmark's options when you want to know
-what the benchmark would score; use the default when you want to know whether the queries return
-the same thing. `--preset spider2` (or `--preset bird`) sets the benchmark's options together; see
-[Comparing the way a benchmark does](../sql/data-warehouses.md#comparing-the-way-a-benchmark-does).
-
-## 7. Ties under ORDER BY
-
-A reference that sorts by a column with repeated values does not say in which order those rows
-come. `ties_reference.sql` sorts orders by `customer`; `ties_candidate.sql` breaks the ties by
-`order_id DESC`. Both satisfy the reference's ordering.
-
-```console
-isitright sql check --dialect bigquery --schema examples/sql/bigquery/schema.sql \
-  --reference examples/sql/bigquery/ties_reference.sql \
-  --candidate examples/sql/bigquery/ties_candidate.sql \
-  --output-dir artifacts/quick-start-ties
-```
-
-```text
-No disagreement found in 98 admitted generated states within the budget; this is not evidence of equivalence
-Tested 98 generated database states using DuckDB 1.5.6 (emulating BigQuery).
-No difference found in the states tested; this does not prove equivalence.
-```
-
-Some of the 98 worlds hold two orders with the same `customer`. Their rows are compared as a group,
-so the order between them is not a difference. A difference across distinct customers (`ORDER BY customer` against `ORDER BY customer DESC`) is still
-a counterexample. When a `LIMIT` cuts through a tie (`ORDER BY customer LIMIT 1` on two orders of one
-customer), the reference does not decide which row it returns, and a difference there is
-`INCONCLUSIVE`: the world is skipped, with the note "reference is underdetermined on this world".
-A query that calls `random()` or `now()` is `UNSUPPORTED`. See
-[How comparison works](../sql/index.md#when-two-results-count-as-the-same-answer).
-
-## 8. Confirm on your own engine (shown, not run here)
-
-These need an account or a server, so this page does not run them. Confirmation sends the minimized
-world to the real engine as literal rows inside the query text:
-
-```text
-isitright sql check --dialect bigquery --schema schema.sql --reference gold.sql --candidate cand.sql \
-  --confirm bigquery --bq-project MY_PROJECT --max-bytes-billed 10485760
-
-isitright sql check --dialect presto --schema schema.sql --reference gold.sql --candidate cand.sql \
-  --confirm connection --connection my_engine:run --trust-code
-```
-
-- **No table is read.** Every table reference is replaced by inline rows, and the final text is
-  parsed again: if it still names a table (a table in a nested subquery, a second spelling, a view,
-  one the schema did not include) it is **refused before anything is sent**, because the engine
-  would otherwise read the real table and mix it into the small world. BigQuery then runs a dry run,
-  refuses an estimate above 10 MB, caps the bytes billed and labels the job.
-- `--confirm connection` uses a function you write, `run(sql) -> (columns, rows)`, loaded only with
-  `--trust-code`: that is how a company's own Presto or PrestoDB is reached.
-- A confirmed finding is `verified_on: NATIVE_INLINE`. One that does not reproduce natively is
-  `INCONCLUSIVE` and listed as an emulation artifact. A failure to reach the engine leaves the finding
-  unverified; it never confirms one.
-
-For a local Trino, `examples/sql/trino/docker-compose.yml` starts a server that needs no data.
-**It was not run for this page** (the Docker daemon was not running on the machine that wrote it);
-the examples and the compose file were last tested with Trino 484.
-
-## 9. Your own schema and queries
-
-Export the table definitions from your data warehouse (`INFORMATION_SCHEMA.TABLES.ddl` for BigQuery,
-`SHOW CREATE TABLE` for Presto and Hive), save them as `schema.sql`, write your gold and candidate
-queries to files, and run step 2 with `--dialect bigquery`, `presto` or `trino`. For many cases at
-once use `isitright sql suite` with a JSONL file. Add a constraints file as you learn what the
-domain allows. See [BigQuery and Presto/Trino](../sql/data-warehouses.md) for the full reference.
+| What do you want to try next? | Example |
+|---|---|
+| <span id="4-a-query-template"></span>Run a query that has a placeholder for a customer name | [Supply `ann` to both queries](../sql/data-warehouses.md#query-templates) |
+| <span id="5-a-uniqueness-rule"></span>See how a rule about repeat orders changes the result | [Count customers before and after requiring one order per customer](../sql/data-warehouses.md#why-declaring-uniqueness-matters) |
+| <span id="6-compare-the-way-a-benchmark-does"></span>Compare answers using a rule from Spider 2.0 | [Check whether an extra column changes the score](../sql/data-warehouses.md#comparing-the-way-a-benchmark-does) |
+| <span id="7-ties-under-order-by"></span>Compare rows that have the same sort value | [Sort two orders for the same customer](../sql/data-warehouses.md#what-if-two-orders-tie) |
+| <span id="8-confirm-on-your-own-engine-shown-not-run-here"></span>Check whether the difference also occurs on your data warehouse | [Check the missing order on BigQuery](../sql/confirm.md) |
