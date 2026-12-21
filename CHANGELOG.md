@@ -75,12 +75,12 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   outcome and the finding about the run's world (`world_finding`). Every observed run is written to
   `conflict-sensitivity.jsonl` (`write_outputs(..., sensitivity=...)`); a report names that file,
   or `cannot-judge.jsonl`, only when it was written, decided on each write. The headline counts
-  the answers that changed to an alternative account (the same count as the summary); `findings-cases.md` has a section
-  "Answers and alternative accounts"; `extensions.research.conflict_sensitivity` holds counts and
-  examples.
-  Observations only: no finding, control, CI failure or eval case by themselves, and no causal
-  claim (a stochastic agent's baseline answers are listed beside them). `cannot-judge.jsonl`
-  holds only runs not judged; its rows gain `behavior`, `answer_changed` and `baseline_answer`.
+  the answers that changed to an alternative account (the same count as the summary);
+  `findings-cases.md` has a section "Answers and alternative accounts";
+  `extensions.research.conflict_sensitivity` holds counts and examples. Observations only: no
+  finding, control, CI failure or eval case by themselves, and no causal claim (a stochastic
+  agent's baseline answers are listed beside them). `cannot-judge.jsonl` holds only runs not
+  judged; its rows gain `behavior`, `answer_changed` and `baseline_answer`.
 - Frozen audits: a recorded answer that only a removed or retracted source supported, where another
   account remains, is a finding; a world where the recorded answer cannot be judged is
   `INCONCLUSIVE`, and so is one where it fails without that holding whatever the agent would now
