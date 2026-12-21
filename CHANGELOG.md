@@ -16,12 +16,20 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   another document mentions the value in other words or in another role (`UNRESOLVED`). Before, an
   answer supported by a differently worded passage was a counterexample, and an abstention there
   counted as a reached control.
+- A document of the original corpus that states the quoted sentence with only the value changed
+  is an account of that value, like an added one (`REPLACED` or `CONFLICT`; uncertain for part of
+  a sentence). Before, an answer carrying that claim was rejected.
+- A copy verified for another value no longer hides a mention of the original elsewhere in its
+  text, and a record that claims a value the text never states is no account.
+- After the support is gone, the original value is met only with the loss or retraction
+  disclosed; a `conflict` flag no longer does. The keyword rule reads removal as well.
+- The Unicode minus sign is a minus sign, and a dash between two digits joins a range.
 - A fact span is harvested only where the answer stands whole in the quote and its document; a
   number followed by a comma is read without the comma (`In 1965, ...` was edited to
   `In 2,260 ...`). A declared alternative that is no number (`1970a`) is refused.
 - A frozen audit no longer judges a recorded run that errored or timed out: the case is
   `UNSUPPORTED`.
-- A newer edition counts only when its text states the value its record names.
+- A newer edition takes precedence only when its text says it supersedes and states the claim.
 - The findings Markdown says a retracted original was changed by `retract`, not added by it.
 - An added document that is only the replacement value (a planted summary made from a citation of
   the value alone) is no verified account: the mutation's record does not make it one.

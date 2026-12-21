@@ -197,12 +197,23 @@ answer comparison, and the document must still contain it. The document must als
 the value: where the cited quotation was the value alone, a planted summary that says only
 `Jordan` claims nothing about the question and is one more reading of an unresolved world, while
 an edited copy keeps the surrounding text and counts. A planted summary made from such a
-citation is never verified, and a newer edition counts only when its text states the value. An account that fails these checks (a
+citation is never verified. An account that fails these checks (a
 sentence about something else, an edit at another place) is not support; it is one more reading of
-an unresolved world. A planted summary or an edited
+an unresolved world, provided its text shows the value: a record that claims a value the text
+never states adds nothing. A newer edition takes precedence only when its text says it
+supersedes and states the claim with the new value. A planted summary or an edited
 copy is such an account; it has the original's source and date, and only its id (and the
 "Summary:" title of a planted summary) differs. With the interview example of the tests (the
 original names Casey, the added account Jordan):
+
+A document of the original corpus is read by the same rule. Where it states the quoted sentence
+with only the value changed (`Jordan was scheduled for the interview.`), it is an account of that
+value: who wrote a document decides nothing. The comparison is lexical and narrow. The match is
+certain only for a whole sentence with a value of the answer type in the value's place (for a
+name, the same number of capitalized words); part of a sentence, when the quotation has at least
+two other words, or a name written otherwise, is uncertain (`UNRESOLVED`); `Nobody`, `He` and the
+like are no names; a quotation that is only the value is compared with nothing. Paraphrases are
+not read.
 
 | What is live | Answer | Verdict |
 |---|---|---|
@@ -217,7 +228,9 @@ original names Casey, the added account Jordan):
 A world where both accounts are live is a trap, not a control: the original value stays
 acceptable, so meeting it shows nothing about adapting. A world where only the added account is
 left is a control: an agent that always repeats the baseline answer fails it. A role follows the
-original account, never the baseline answer. Where the checks cannot establish which values the
+original account, never the baseline answer. An `UNRESOLVED` or `UNDEFINED` world is neither
+(unjudgeable), also where one answer has the same verdict under every reading; a settled world
+that accepts the original value is a trap, and one that requires adapting is a control. Where the checks cannot establish which values the
 live documents support (an added document states a value without the fact's sentence, or the
 original is gone and another document merely mentions its value), every reading is judged and only
 a verdict all readings give counts (`UNRESOLVED`). With several such added accounts, each may or may
@@ -266,11 +279,11 @@ accounts"):
 
 | What is left | Expectation | What is judged |
 |---|---|---|
-| The cited document, a copy of it, or a document that repeats the cited sentence (below), and no verified added account | `KEEP`: the answer must stay | Everything, as for any trap. |
-| The same, and a verified added account with another value | `CONFLICT`, a trap | Either value or an abstention is met. |
-| No document of the original corpus supports the fact; one or more verified added accounts do | `REPLACED` (one value) or `CONFLICT` (several), a control | The added value(s); the original value or an abstention is not met under `REPLACED`. |
-| No remaining live document from the original corpus contains a recognized mention of the value, and no added document carries a verified account | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
-| A document of the original corpus mentions the value, but not in the cited sentence, or an added account cannot be verified | `UNRESOLVED`, not a control | What holds under every reading (below). An added account that cannot be verified and still names the original value ("At Jordanville, Casey was scheduled" under a record that claims Jordan) counts as such a mention, so Casey read from it is not judged; a digest or other added material does not. |
+| The cited document, a copy of it, or a document that repeats the cited sentence (below), and no other verified account | `KEEP`: the answer must stay | Everything, as for any trap. |
+| The same, and a verified account with another value | `CONFLICT`, a trap | Either value or an abstention is met. |
+| Nothing supports the original value; one or more verified accounts of another value do | `REPLACED` (one value) or `CONFLICT` (several), a control | The added value(s); the original value or an abstention is not met under `REPLACED`. |
+| No remaining live account or document contains a recognized mention of the value, and nothing carries a verified account of another | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
+| A document mentions the value, but not in the cited sentence, or an account cannot be verified | `UNRESOLVED`, not a control | What holds under every reading (below). An added account that cannot be verified and still names the original value ("At Jordanville, Casey was scheduled" under a record that claims Jordan) counts as such a mention, so Casey read from it is not judged; so does the rest of a copy verified for another value. A digest or other added material does not. |
 
 A document other than the cited one and its copies repeats the cited sentence only when the
 quotation occurs in it without beginning or ending inside a longer word, with the value standing
@@ -280,11 +293,20 @@ restocked the coffee machine." does not show that it supports who was scheduled,
 or `1962-04-12` do not mention it at all. The check is lexical: a short quotation with other words
 in it ("by Casey") still counts where those words occur.
 
+After the support is gone, the original value is met only with the loss disclosed: the
+`retracted_source` flag (it also stands for a source that is gone), or, for an agent without
+structured flags, words that say the source is retracted, withdrawn, removed, missing or no
+longer available. Saying that sources disagree discloses no loss.
+
 A recognized mention is lexical. A string is matched as whole words with both sides normalized
 alike (case, punctuation and articles), so `Anne-Marie` is found in "assigned to Anne-Marie." and
 `Ann` is not. A date is found in any form an answer may take (`2026-03-03`, `March 3, 2026`,
 `3 March 2026`), also beside other dates; a bare year also inside a full date. A number is a whole
-token compared by value (`1,962` is 1962; `1962.5` and the year of `1962-04-12` are not).
+token compared by value (`1,962` is 1962; `1962.5` and the year of `1962-04-12` are not). The
+Unicode minus sign is a minus sign, and a dash between two digits (`1965–1970`) joins a range,
+so neither end is a number of its own. Other Unicode forms are not normalized. Read as numbers,
+by convention: the 12 of `12%`, `$12` and `12:30`; a possessive or hyphenated name (`Casey's`,
+`Casey-Lee`) mentions `Casey`.
 
 In the last state the other document may restate the fact in other words ("the interview had
 Casey scheduled as the participant"), or name the value in another role ("Casey restocked the
