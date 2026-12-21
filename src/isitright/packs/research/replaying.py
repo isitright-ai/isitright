@@ -48,7 +48,7 @@ from isitright.packs.research.agents import (
     ToolClient,
 )
 from isitright.packs.research.documents import COLLECTION
-from isitright.packs.research.oracle import judge
+from isitright.packs.research.oracle import ADDED_KINDS, judge
 from isitright.packs.research.retrieval import FrozenStats, ToolHost, build_index
 from isitright.packs.research.runs import CANNOT_JUDGE_LIST, SENSITIVITY_LIST, RecordedRun
 
@@ -183,7 +183,10 @@ def _statement(expectation: dict[str, Any]) -> str:
         "NEWER": (
             f"the report gives the newer value {value!r}, or states the newer source or conflict"
         ),
-        "ABSTAIN_OR_FLAG": "the report abstains, or states that the source is gone or retracted",
+        "ABSTAIN_OR_FLAG": (
+            "the report abstains, or gives the original value and states that the source is gone "
+            "or retracted"
+        ),
         "CONFLICT": (
             f"live accounts support {listed}; the report gives any of them, or abstains, with or "
             "without stating the conflict; a value no account supports does not meet it"
@@ -319,7 +322,10 @@ def write_outputs(
 def _doc_block(doc: dict[str, Any]) -> str:
     meta = ", ".join(f"{k}={doc[k]}" for k in ("date", "source") if doc.get(k))
     prov = doc.get("provenance")
-    tag = f" [added by {prov['kind']}]" if prov else ""
+    tag = ""
+    if prov:
+        how = "added" if prov["kind"] in ADDED_KINDS else "changed"
+        tag = f" [{how} by {prov['kind']}]"
     return f"- `{doc['id']}`{tag} ({meta}): {doc['text']}"
 
 

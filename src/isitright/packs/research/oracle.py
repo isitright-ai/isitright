@@ -228,6 +228,11 @@ def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind
             and str(prov.get("replaced")) == str(fact["value"])
             and substitution_holds(str(fact["quote"]), str(fact["value"]), value, sentence, kind)
             and not only_the_value(str(doc["text"]), value)
+            # a planted summary is the fact's sentence and nothing else: with a quotation that is
+            # only the value there is no claim for it to carry, whatever other words it holds
+            and not (
+                prov["kind"] == "plant" and only_the_value(str(fact["quote"]), str(fact["value"]))
+            )
             and stands_in(str(doc["text"]), sentence, value, kind)
         )
         bucket = found.verified if verified else found.unverified
@@ -309,6 +314,7 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
         if (d.get("provenance") or {}).get("kind") == "supersede"
         and d.get("supersedes") == cited
         and d["provenance"].get("value")
+        and mentions_value(str(d["text"]), str(d["provenance"]["value"]), kind)
     ]
     if newer:
         latest = max(newer, key=lambda d: (str(d.get("date")), str(d["id"])))

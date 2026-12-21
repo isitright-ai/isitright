@@ -16,6 +16,13 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   another document mentions the value in other words or in another role (`UNRESOLVED`). Before, an
   answer supported by a differently worded passage was a counterexample, and an abstention there
   counted as a reached control.
+- A fact span is harvested only where the answer stands whole in the quote and its document; a
+  number followed by a comma is read without the comma (`In 1965, ...` was edited to
+  `In 2,260 ...`). A declared alternative that is no number (`1970a`) is refused.
+- A frozen audit no longer judges a recorded run that errored or timed out: the case is
+  `UNSUPPORTED`.
+- A newer edition counts only when its text states the value its record names.
+- The findings Markdown says a retracted original was changed by `retract`, not added by it.
 - An added document that is only the replacement value (a planted summary made from a citation of
   the value alone) is no verified account: the mutation's record does not make it one.
 - Another document supports the cited sentence only when the quotation stands there with the value

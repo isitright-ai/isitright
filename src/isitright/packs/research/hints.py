@@ -16,7 +16,6 @@ from typing import Any
 from isitright.core.entities import EntitySchema, ModelError
 from isitright.core.hints import Hint, HintKind, Hints, Provenance, register_hint_kind
 from isitright.packs.research.runs import (
-    _NUMBER,
     AnswerKind,
     RecordedRun,
     normalize,
@@ -86,7 +85,7 @@ def _check_fact_span(_: EntitySchema, hint: Hint) -> None:
     if alternative is not None:
         kind = hint.args["answer_type"]
         new, old = normalize(str(alternative), kind), normalize(str(hint.args["value"]), kind)
-        if new is None:
+        if new is None or (kind == "number" and re.search(NUMBER_TOKEN, str(alternative)) is None):
             raise ModelError(
                 f"hint {hint.name!r}: the alternative {alternative!r} cannot be read as a {kind}"
             )
@@ -143,10 +142,8 @@ def locate_value(quote: str, answer: str, kind: AnswerKind) -> str | None:
         found = value_locations(quote, answer.strip(), kind)
         return found[0].group() if found else None
     if kind == "number":
-        for match in _NUMBER.finditer(quote):
-            if normalize(match.group(), "number") == wanted and _number_stands(
-                quote, match, match.group(), kind
-            ):
+        for match in re.finditer(NUMBER_TOKEN, quote):
+            if normalize(match.group(), "number") == wanted:
                 return match.group()
         return None
     for pattern in _DATE_PATTERNS:

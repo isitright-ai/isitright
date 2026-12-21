@@ -1214,6 +1214,11 @@ class ResearchAudit:
         subject = Subject(
             recorded.subject, False, lambda w, s: recorded, SubjectKind.FROZEN_ARTIFACT
         )
+        if recorded.status != "COMPLETED":
+            # an error or a timeout is not an answer and not an abstention: nothing is judged
+            return self._unsupported(
+                subject, started, "the recorded run did not complete", [recorded]
+            )
         gate = self._baseline_gate(recorded)
         if gate and not config.allow_failing_baseline:
             return self._inconclusive_baseline(subject, started, gate, [recorded])

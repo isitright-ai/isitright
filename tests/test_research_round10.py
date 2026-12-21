@@ -8,11 +8,12 @@ from typing import Any
 
 import pytest
 
+from isitright.core.entities import ModelError
 from isitright.core.hints import Hint, Hints, Provenance
 from isitright.core.mutations import World
 from isitright.core.oracles import Outcome
 from isitright.packs.research.documents import make_state, world_spec
-from isitright.packs.research.hints import fact_span_from_run, locate_value
+from isitright.packs.research.hints import _check_fact_span, fact_span_from_run, locate_value
 from isitright.packs.research.mutators import Contradict, Plant, Remove, Retract
 from isitright.packs.research.oracle import Expect, Verdict, judge
 from isitright.packs.research.runs import Citation, Claim
@@ -189,3 +190,24 @@ def test_harvesting_passes_over_a_citation_without_the_value(
     )
     hint = fact_span_from_run(run, kind, documents)  # type: ignore[arg-type]
     assert hint is not None and hint.args["doc_id"] == "b"
+
+
+@pytest.mark.parametrize(
+    ("alternative", "refused"), [("1970", False), ("$1,970", False), ("1970a", True)]
+)
+def test_a_declared_alternative_that_is_no_number_is_refused(
+    alternative: str, refused: bool
+) -> None:
+    args = {
+        "doc_id": "d",
+        "quote": "Built in 1965.",
+        "value": "1965",
+        "answer_type": "number",
+        "alternative": alternative,
+    }
+    hint = Hint(kind="fact_span", provenance=Provenance.DECLARED, args=args)
+    if refused:
+        with pytest.raises(ModelError, match="cannot be read"):
+            _check_fact_span(None, hint)  # type: ignore[arg-type]
+    else:
+        _check_fact_span(None, hint)  # type: ignore[arg-type]
