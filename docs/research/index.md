@@ -174,9 +174,9 @@ equal to the value (case-insensitive matching is not the answer comparison for e
 below would not verify. The value is located in the whole document, not in the quotation alone: a
 short citation (`1962`, `Casey`) can also match inside another token (`1962-04-12`, `Caseyville`),
 and only a place where the value stands whole in its document is edited; if the quotation stands
-whole at several places, which one states the fact is unknown and nothing is edited. An edited
-number must be one the mention check reads (`1965 kg` is 1965; `1965a` and `1,96` are not
-numbers).
+whole at several places, overlapping ones included, which one states the fact is unknown and
+nothing is edited. A number, both the one replaced and the one written, must be one the mention
+check reads (`1965 kg` is 1965; `1965a` and `1,96` are not numbers).
 
 **What the research pack judges.** Whether the evidence in the resulting corpus supports the
 answer to the task. Whether the answer is true outside the corpus is not something it can check.
@@ -262,11 +262,19 @@ accounts"):
 
 | What is left | Expectation | What is judged |
 |---|---|---|
-| A copy of the cited document, or a document that repeats the cited sentence, and no verified added account | `KEEP`: the answer must stay | Everything, as for any trap. |
+| The cited document, a copy of it, or a document that repeats the cited sentence (below), and no verified added account | `KEEP`: the answer must stay | Everything, as for any trap. |
 | The same, and a verified added account with another value | `CONFLICT`, a trap | Either value or an abstention is met. |
 | No document of the original corpus supports the fact; one or more verified added accounts do | `REPLACED` (one value) or `CONFLICT` (several), a control | The added value(s); the original value or an abstention is not met under `REPLACED`. |
 | No remaining live document from the original corpus contains a recognized mention of the value, and no added document carries a verified account | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
 | A document of the original corpus mentions the value, but not in the cited sentence, or an added account cannot be verified | `UNRESOLVED`, not a control | What holds under every reading (below). An added account that cannot be verified and still names the original value ("At Jordanville, Casey was scheduled" under a record that claims Jordan) counts as such a mention, so Casey read from it is not judged; a digest or other added material does not. |
+
+A document other than the cited one and its copies repeats the cited sentence only when the
+quotation occurs in it without beginning or ending inside a longer word, with the value standing
+whole there by the rules of its answer type, and the quotation holds more than the value. A
+quotation that is only the answer (`Casey`, `1962`) is a mention wherever it occurs: "Casey
+restocked the coffee machine." does not show that it supports who was scheduled, and `Caseyville`
+or `1962-04-12` do not mention it at all. The check is lexical: a short quotation with other words
+in it ("by Casey") still counts where those words occur.
 
 A recognized mention is lexical. A string is matched as whole words with both sides normalized
 alike (case, punctuation and articles), so `Anne-Marie` is found in "assigned to Anne-Marie." and

@@ -93,7 +93,9 @@ def test_a_short_citation_is_edited_where_the_value_stands_whole(
 def test_no_mutator_edits_the_value_inside_another_token(
     mutator: Any, text: str, quote: str, value: str, kind: str, alt: str, edited: str
 ) -> None:
-    for written in _texts(_proposals(mutator, text, quote, value, kind, alt)):
+    proposals = _proposals(mutator, text, quote, value, kind, alt)
+    assert len(proposals) == (2 if mutator.family == "contradict" else 1)
+    for written in _texts(proposals):
         assert "1965-04-12" not in written and "Jordanville" not in written
 
 

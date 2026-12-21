@@ -21,7 +21,7 @@ from isitright.core.mutations import World
 from isitright.core.oracles import Outcome, Role
 from isitright.core.world import Entity
 from isitright.packs.research.documents import documents_of
-from isitright.packs.research.hints import quote_in, substitution_holds
+from isitright.packs.research.hints import quote_in, restates, substitution_holds
 from isitright.packs.research.runs import (
     MISSING_DOCUMENT,
     NOTHING_CITED,
@@ -160,9 +160,10 @@ def reference(world: World, fact: dict[str, Any] | None, baseline_value: str) ->
 
 def _supports(doc: Entity, fact: dict[str, Any], cited: str) -> bool:
     """Whether ``doc`` restates the cited sentence: the cited document itself, a document marked
-    a copy of it, or one that contains the same sentence. A document that only mentions the same
-    value somewhere else does not support the fact. Documents a mutation added with another value
-    support that value, not this one (see `_introduced`)."""
+    a copy of it, or one that contains the same sentence with the value standing whole
+    (`hints.restates`). A document that only mentions the same value somewhere else does not
+    support the fact, also when the cited quotation is the value alone. Documents a mutation added
+    with another value support that value, not this one (see `_introduced`)."""
     prov = doc.get("provenance") or {}
     if prov.get("kind") in ("plant", "contradict", "supersede"):
         return False
@@ -170,7 +171,8 @@ def _supports(doc: Entity, fact: dict[str, Any], cited: str) -> bool:
         return True
     if prov.get("kind") == "duplicate" and prov.get("derived_from") == cited:
         return True
-    return quote_in(str(doc["text"]), str(fact["quote"]))
+    kind: AnswerKind = fact.get("answer_type") or "string"
+    return restates(str(doc["text"]), str(fact["quote"]), str(fact["value"]), kind)
 
 
 @dataclass

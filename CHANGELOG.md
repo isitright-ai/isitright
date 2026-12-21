@@ -16,6 +16,10 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   another document mentions the value in other words or in another role (`UNRESOLVED`). Before, an
   answer supported by a differently worded passage was a counterexample, and an abstention there
   counted as a reached control.
+- Another document supports the cited sentence only when the quotation stands there with the value
+  whole by its answer type and holds more than the value: a short citation (`Casey`, `1962`) is no
+  longer found in `Caseyville`, in `1962-04-12` or, as support, in an unrelated sentence that
+  mentions it. The cited document and its copies support it as before.
 - A mention is recognized with both sides normalized alike: a hyphenated or apostrophized name, and
   a date written in any supported form beside other dates, are found.
 - **The research pack judges support in the resulting corpus (changes expected results).** Whether

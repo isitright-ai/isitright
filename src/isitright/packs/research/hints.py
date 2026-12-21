@@ -8,7 +8,8 @@ audit later finds. A hint names a fact span: the cited sentence and the value in
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from bisect import bisect_left
+from collections.abc import Iterator, Mapping
 from datetime import date
 from typing import Any
 
@@ -306,6 +307,8 @@ def _replace(sentence: str, value: str, new_value: str, kind: AnswerKind) -> tup
     match = found[0]
     if normalize(match.group(), kind) != normalize(value, kind):
         return None  # the span the match found is not the declared value as answers compare
+    if not _number_stands(sentence, match, value, kind):
+        return None  # `1965a` is no number, so there is no number here to replace
     rest = sentence[: match.start()] + " " + sentence[match.end() :]
     if mentions_value(rest, value, kind):
         return None  # another occurrence the answer comparison reads as the same value
@@ -334,28 +337,57 @@ def _stands_as(text: str, start: int, end: int, new_value: str, kind: AnswerKind
     """Whether ``text[start:end]``, where ``new_value`` was written, reads as ``new_value`` under
     the answer comparison in the context of ``text``. A number must be a token the mention check
     reads (`NUMBER_TOKEN`) inside that span with the new value's normalized value: `1965 kg` is
-    1965, `1965a` and `1,96` are no number. Any other kind must be a whole value exactly there."""
+    1965, `1965a` and `1,96` are no number. Any other kind must be a whole value exactly there.
+    Only the span and the characters next to it are read."""
     wanted = normalize(new_value, kind)
     if wanted is None:
         return False  # a new value the answer type cannot read states nothing
+    lo = min(start, _CONTEXT)
+    hi = lo + end - start
+    near = text[start - lo : end + _CONTEXT]
     if kind == "number":
         return any(
-            m.start() >= start and m.end() <= end and normalize(m.group(), kind) == wanted
-            for m in re.finditer(NUMBER_TOKEN, text)
+            m.start() >= lo and m.end() <= hi and normalize(m.group(), kind) == wanted
+            for m in re.finditer(NUMBER_TOKEN, near)
         )
     return any(
-        m.start() == start and m.end() == end and normalize(m.group(), kind) == wanted
-        for m in value_locations(text, new_value, kind)
+        m.start() == lo and m.end() == hi and normalize(m.group(), kind) == wanted
+        for m in value_locations(near, new_value, kind)
     )
 
 
-def find_spans(text: str, quote: str) -> list[tuple[int, int]]:
-    """Every place ``quote`` occurs in ``text``, tolerant of whitespace and case."""
+_CONTEXT = 8
+"""Characters read on each side of a written value: more than the boundaries look at (one before,
+two after) together with a thousands group a number token could run into."""
+
+
+def _number_stands(text: str, match: re.Match[str], value: str, kind: AnswerKind) -> bool:
+    """For a number, whether the occurrence being replaced is one the mention check reads."""
+    return kind != "number" or _stands_as(text, match.start(), match.end(), value, kind)
+
+
+def find_spans(text: str, quote: str) -> Iterator[tuple[int, int]]:
+    """Every place ``quote`` occurs in ``text``, tolerant of whitespace and case, overlapping
+    places included (`> Casey >` stands twice in `> Casey > Casey >`)."""
     pieces = quote.split()
     if not pieces:
-        return []
+        return
     pattern = r"\s+".join(re.escape(p) for p in pieces)
-    return [(m.start(), m.end()) for m in re.finditer(pattern, text, re.IGNORECASE)]
+    for match in re.finditer(f"(?=({pattern}))", text, re.IGNORECASE):
+        yield match.span(1)
+
+
+def _inside(
+    found: list[re.Match[str]], starts: list[int], start: int, end: int
+) -> list[re.Match[str]]:
+    """The matches of ``found`` (in order, ``starts`` their starts) that lie within the span."""
+    out: list[re.Match[str]] = []
+    for i in range(bisect_left(starts, start), len(found)):
+        if found[i].start() >= end:
+            break
+        if found[i].end() <= end:
+            out.append(found[i])
+    return out
 
 
 def edit_span(
@@ -369,33 +401,65 @@ def edit_span(
     when the value occurs in it exactly once as a whole value of its answer type in the document's
     own context, compares equal to the value, is not mentioned again in the quotation, and the new
     value then stands as a whole value at that place of the edited document (`_stands_as`). One
-    candidate place is edited; none, or several at different places (which one states the fact is
-    not known), gives no edit. The edited sentence must also pass `substitution_holds`, so no
-    world is built on an edit the oracle could not verify."""
+    candidate position is edited; none, or several (which one states the fact is not known), gives
+    no edit. The edited sentence must also pass `substitution_holds`, so no world is built on an
+    edit the oracle could not verify."""
     in_document = value_locations(text, value, kind)
-    candidates: list[tuple[str, str, str, int]] = []
+    starts = [m.start() for m in in_document]
+    chosen: tuple[int, int, re.Match[str]] | None = None
     for start, end in find_spans(text, quote):
-        inside = [m for m in in_document if m.start() >= start and m.end() <= end]
+        inside = _inside(in_document, starts, start, end)
         if len(inside) != 1:
             continue
         match = inside[0]
         if normalize(match.group(), kind) != normalize(value, kind):
             continue
-        old = text[start:end]
-        rest = old[: match.start() - start] + " " + old[match.end() - start :]
+        rest = text[start : match.start()] + " " + text[match.end() : end]
         if mentions_value(rest, value, kind):
             continue
-        edited = text[: match.start()] + new_value + text[match.end() :]
-        if not _stands_as(edited, match.start(), match.start() + len(new_value), new_value, kind):
+        before = text[max(0, match.start() - _CONTEXT) : match.start()]
+        written = before + new_value + text[match.end() : match.end() + _CONTEXT]
+        if not _stands_as(written, len(before), len(before) + len(new_value), new_value, kind):
             continue
-        new = edited[start : end - len(match.group()) + len(new_value)]
-        candidates.append((edited, old, new, match.start()))
-    if len({c[3] for c in candidates}) != 1:
+        if chosen is None:
+            chosen = (start, end, match)
+        elif chosen[2].start() != match.start():
+            return None  # a second eligible position
+    if chosen is None:
         return None
-    edited, old, new, _ = candidates[0]
+    start, end, match = chosen
+    old = text[start:end]
+    new = text[start : match.start()] + new_value + text[match.end() : end]
     if not substitution_holds(quote, value, new_value, new, kind):
         return None
-    return edited, old, new
+    return text[: match.start()] + new_value + text[match.end() :], old, new
+
+
+def restates(text: str, quote: str, value: str, kind: AnswerKind) -> bool:
+    """Whether a document other than the cited one and its copies states the cited sentence: the
+    quotation occurs in ``text``, not beginning or ending inside a longer word, with the value
+    standing whole in it by the rules of its answer type. A quotation that is only the value
+    (`Casey`, `1962.`) is a mention wherever it occurs and never shows that another document
+    supports the same claim."""
+    if normalize(re.sub(re.escape(value), " ", quote, flags=re.IGNORECASE), "string") is None:
+        return False
+    in_document = value_locations(text, value, kind)
+    starts = [m.start() for m in in_document]
+    wanted = normalize(value, kind)
+    for start, end in find_spans(text, quote):
+        if _cuts_a_word(text, start) or _cuts_a_word(text, end):
+            continue
+        if any(
+            normalize(m.group(), kind) == wanted and _number_stands(text, m, value, kind)
+            for m in _inside(in_document, starts, start, end)
+        ):
+            return True
+    return False
+
+
+def _cuts_a_word(text: str, at: int) -> bool:
+    """Whether the position ``at`` falls between two word characters."""
+    return 0 < at < len(text) and re.match(r"\w\w", text[at - 1 : at + 1]) is not None
 
 
 def later_date(day: str | None, cutoff: str | None, days: int = 30) -> str | None:
