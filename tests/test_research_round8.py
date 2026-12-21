@@ -115,6 +115,16 @@ def test_several_eligible_places_give_no_edit(
     assert _proposals(mutator, text, quote, value, kind, alt) == []
 
 
+@pytest.mark.parametrize("mutator", MUTATORS, ids=MUTATOR_IDS)
+def test_a_short_citation_glued_to_a_word_in_its_document_gives_no_edit(mutator: Any) -> None:
+    """The quotation `#Casey` alone would take `Jordan` cleanly, but in its document it follows a
+    letter (`x#Casey`): the edit would write `xJordan`, no whole `Jordan`. The check is made in
+    the document, so nothing is edited."""
+    text = "Ask x#Casey today."
+    assert edit_span(text, "#Casey", "#Casey", "Jordan", "string") is None
+    assert _proposals(mutator, text, "#Casey", "#Casey", "string", "Jordan") == []
+
+
 def test_a_full_sentence_citation_is_edited_as_before() -> None:
     text = "Session summary. On 1962-04-12 the bridge opened in 1962. The panel met."
     quote = "On 1962-04-12 the bridge opened in 1962."
