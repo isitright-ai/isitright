@@ -507,8 +507,6 @@ class Restatement:
     unambiguous: bool
     """The whole sentence with a value of the answer type in the value's place and the shape of the
     original's (for a name the same number of capitalized words): certain. Otherwise uncertain."""
-    whole: bool = False
-    """The whole sentence, whatever the shape of the value."""
     span: str = ""
     """Set where the words that stand in the value's place are an open run of capitalized words
     (the claim's own words end on one side only): where a name begins or ends cannot be told, so
@@ -689,7 +687,6 @@ def restatements(text: str, quote: str, value: str, kind: AnswerKind) -> list[Re
         out[key] = Restatement(
             other,
             (whole and shaped) or (last is not None and last.unambiguous),
-            whole or (last is not None and last.whole),
             other if spanning else (last.span if last is not None else ""),
         )
     return list(out.values())

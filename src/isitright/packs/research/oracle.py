@@ -307,7 +307,7 @@ def _says_it_is_newer(doc: Entity, fact: dict[str, Any], value: str, kind: Answe
     # no sentence recorded: the edition must itself state the quoted claim with the new value
     wanted = normalize(value, kind)
     return any(
-        r.whole and normalize(r.value, kind) == wanted
+        r.unambiguous and normalize(r.value, kind) == wanted
         for r in restatements(text, str(fact["quote"]), str(fact["value"]), kind)
     )
 

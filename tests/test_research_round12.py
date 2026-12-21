@@ -376,3 +376,38 @@ def test_a_name_in_the_middle_of_a_claim_does_not_run_across_lines() -> None:
         "The panel scheduled Jordan Lee for the interview.", quote, "Casey", "string"
     )
     assert pairs(found) == [("Jordan Lee", True)]
+
+
+def test_a_name_to_the_right_does_not_run_across_lines() -> None:
+    quote = "The panel scheduled Casey"
+    found = restatements("The panel scheduled Jordan\nLee yesterday.", quote, "Casey", "string")
+    assert [r.value for r in found] == ["Jordan"]
+
+
+def _bare(sentence: str, text: str, new: str = "Jordan") -> list[dict[str, Any]]:
+    """A copy made from a quotation that is only the value: nothing visible but the record."""
+    return [doc("copy", text, provenance=record("contradict", new, sentence, "Casey"))]
+
+
+def test_a_name_that_names_no_one_is_no_edition_for_a_bare_quotation() -> None:
+    sentence = "Nobody"
+    prov = record("supersede", "Nobody", sentence, "Casey")
+    text = f"{NOTICE} Nobody was scheduled for the interview."
+    docs = [doc("summary", CLAIM), doc("new", text, supersedes="summary", provenance=prov)]
+    assert judged(docs, "Casey", quote="Casey").expectation.kind is Expect.KEEP
+
+
+def test_a_record_for_a_bare_quotation_must_match_the_edit() -> None:
+    """The recorded sentence is `Jordan Morgan`, not the value alone: the record does not hold."""
+    docs = _bare("Jordan Morgan", "Jordan Morgan met them.")
+    assert judged(docs, "Jordan", quote="Casey").expectation.kind is Expect.UNRESOLVED
+
+
+def test_a_record_for_a_bare_quotation_needs_the_sentence_in_the_text() -> None:
+    docs = _bare("Jordan", "The room is blue and long.")
+    assert judged(docs, ABSTAIN, quote="Casey").expectation.kind is Expect.ABSTAIN_OR_FLAG
+
+
+def test_a_record_for_a_bare_quotation_still_verifies_a_copy_that_keeps_its_text() -> None:
+    docs = _bare("Jordan", "Jordan took the notes and the minutes.")
+    assert judged(docs, "Jordan", quote="Casey").expectation.kind is Expect.REPLACED
