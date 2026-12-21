@@ -171,7 +171,12 @@ if no other occurrence reads as the same value under the answer comparison (`CAS
 for `O'Brien`, a date written again in another form), and only where the matched text compares
 equal to the value (case-insensitive matching is not the answer comparison for every alphabet:
 `İpek` is not `Ipek`); otherwise it makes no edit, and it makes none that the substitution check
-below would not verify.
+below would not verify. The value is located in the whole document, not in the quotation alone: a
+short citation (`1962`, `Casey`) can also match inside another token (`1962-04-12`, `Caseyville`),
+and only a place where the value stands whole in its document is edited; if the quotation stands
+whole at several places, which one states the fact is unknown and nothing is edited. An edited
+number must be one the mention check reads (`1965 kg` is 1965; `1965a` and `1,96` are not
+numbers).
 
 **What the research pack judges.** Whether the evidence in the resulting corpus supports the
 answer to the task. Whether the answer is true outside the corpus is not something it can check.

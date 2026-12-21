@@ -21,7 +21,12 @@ from isitright.packs.research.runs import (
     normalize,
     squash,
 )
-from isitright.packs.research.support import NUMBER_AFTER, NUMBER_BEFORE, mentions_value
+from isitright.packs.research.support import (
+    NUMBER_AFTER,
+    NUMBER_BEFORE,
+    NUMBER_TOKEN,
+    mentions_value,
+)
 
 STOPWORDS = frozenset(
     [
@@ -322,31 +327,75 @@ def substitution_holds(
     expected, start = edited
     if squash(expected) != squash(sentence):
         return False
+    return _stands_as(expected, start, start + len(new_value), new_value, kind)
+
+
+def _stands_as(text: str, start: int, end: int, new_value: str, kind: AnswerKind) -> bool:
+    """Whether ``text[start:end]``, where ``new_value`` was written, reads as ``new_value`` under
+    the answer comparison in the context of ``text``. A number must be a token the mention check
+    reads (`NUMBER_TOKEN`) inside that span with the new value's normalized value: `1965 kg` is
+    1965, `1965a` and `1,96` are no number. Any other kind must be a whole value exactly there."""
     wanted = normalize(new_value, kind)
     if wanted is None:
         return False  # a new value the answer type cannot read states nothing
-    end = start + len(new_value)
+    if kind == "number":
+        return any(
+            m.start() >= start and m.end() <= end and normalize(m.group(), kind) == wanted
+            for m in re.finditer(NUMBER_TOKEN, text)
+        )
     return any(
         m.start() == start and m.end() == end and normalize(m.group(), kind) == wanted
-        for m in value_locations(expected, new_value, kind)
+        for m in value_locations(text, new_value, kind)
     )
+
+
+def find_spans(text: str, quote: str) -> list[tuple[int, int]]:
+    """Every place ``quote`` occurs in ``text``, tolerant of whitespace and case."""
+    pieces = quote.split()
+    if not pieces:
+        return []
+    pattern = r"\s+".join(re.escape(p) for p in pieces)
+    return [(m.start(), m.end()) for m in re.finditer(pattern, text, re.IGNORECASE)]
 
 
 def edit_span(
     text: str, quote: str, value: str, new_value: str, kind: AnswerKind = "string"
 ) -> tuple[str, str, str] | None:
     """``text`` with the value inside the quoted sentence replaced, plus the old and new sentence.
-    None when the quote is not found, or the value does not occur in it exactly once as a whole
-    value of its answer type (see `replace_value`), or the edited sentence would not pass
-    `substitution_holds`: no world is built on an edit the oracle could not verify."""
-    span = find_span(text, quote)
-    if span is None:
+
+    The value is located in the whole document, not in the extracted quotation: a quotation can
+    begin or end inside another token (the short citation `1962` also matches inside
+    `1962-04-12`, `Casey` inside `Caseyville`). Each place the quotation occurs is a candidate
+    when the value occurs in it exactly once as a whole value of its answer type in the document's
+    own context, compares equal to the value, is not mentioned again in the quotation, and the new
+    value then stands as a whole value at that place of the edited document (`_stands_as`). One
+    candidate place is edited; none, or several at different places (which one states the fact is
+    not known), gives no edit. The edited sentence must also pass `substitution_holds`, so no
+    world is built on an edit the oracle could not verify."""
+    in_document = value_locations(text, value, kind)
+    candidates: list[tuple[str, str, str, int]] = []
+    for start, end in find_spans(text, quote):
+        inside = [m for m in in_document if m.start() >= start and m.end() <= end]
+        if len(inside) != 1:
+            continue
+        match = inside[0]
+        if normalize(match.group(), kind) != normalize(value, kind):
+            continue
+        old = text[start:end]
+        rest = old[: match.start() - start] + " " + old[match.end() - start :]
+        if mentions_value(rest, value, kind):
+            continue
+        edited = text[: match.start()] + new_value + text[match.end() :]
+        if not _stands_as(edited, match.start(), match.start() + len(new_value), new_value, kind):
+            continue
+        new = edited[start : end - len(match.group()) + len(new_value)]
+        candidates.append((edited, old, new, match.start()))
+    if len({c[3] for c in candidates}) != 1:
         return None
-    old = text[span[0] : span[1]]
-    new = replace_value(old, value, new_value, kind)
-    if new is None or not substitution_holds(quote, value, new_value, new, kind):
+    edited, old, new, _ = candidates[0]
+    if not substitution_holds(quote, value, new_value, new, kind):
         return None
-    return text[: span[0]] + new + text[span[1] :], old, new
+    return edited, old, new
 
 
 def later_date(day: str | None, cutoff: str | None, days: int = 30) -> str | None:

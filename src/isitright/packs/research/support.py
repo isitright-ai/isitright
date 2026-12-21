@@ -164,6 +164,10 @@ _BEFORE, _AFTER = NUMBER_BEFORE, NUMBER_AFTER
 
 
 _TOKEN = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?"
+NUMBER_TOKEN = rf"{NUMBER_BEFORE}(?:{_TOKEN}){NUMBER_AFTER}"
+"""A whole number in text, as the mention check reads one: the token grammar between the
+boundaries. Shared with the substitution in `hints`, which accepts an edited number only where
+this rule finds it."""
 
 
 def _present(quote: str, wanted: str, kind: AnswerKind) -> bool:
@@ -173,7 +177,7 @@ def _present(quote: str, wanted: str, kind: AnswerKind) -> bool:
     ``1,962`` is 1962, but ``1962.5``, ``-1962``, ``1962a`` and the year of ``1962-04-12`` are
     not."""
     if kind == "number":
-        found = re.finditer(rf"{_BEFORE}(?:{_TOKEN}){_AFTER}", squash(quote))
+        found = re.finditer(NUMBER_TOKEN, squash(quote))
         return any(normalize(m.group(), kind) == wanted for m in found)
     if kind == "string":
         # both sides normalized alike, whole words: Anne-Marie and O'Brien are found

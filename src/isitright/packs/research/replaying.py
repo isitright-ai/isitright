@@ -397,8 +397,12 @@ def cases_markdown(report: CaseReport) -> str:
             "retraction the checks cannot establish whether a remaining document supports the "
             "answer. Counts per mutator: "
             f"{json.dumps(skipped['by_mutator'])}. Not judged is not right: a high count in one "
-            "family means the audit is incomplete there. Full list with every answer: "
-            "`cannot-judge.jsonl` beside this file.",
+            "family means the audit is incomplete there."
+            + (
+                " Full list with every answer: `cannot-judge.jsonl` beside this file."
+                if skipped.get("full_list")
+                else ""
+            ),
             "",
         ]
         for family, rows in skipped["examples"].items():

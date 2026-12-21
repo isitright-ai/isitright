@@ -35,7 +35,10 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   case-insensitively but compares as another value (`İpek` for `Ipek`); neither does an edit the
   substitution check would not verify (`plant`, `contradict` and `supersede` alike). Before, the
   first matching substring was replaced, which could rename another word and leave the fact
-  unchanged while the world counted it as replaced.
+  unchanged while the world counted it as replaced. The value is located in the whole document,
+  so a short citation (`1962`, `Casey`) is edited where it stands whole, not inside `1962-04-12`
+  or `Caseyville`; a citation that stands whole at several places gets no edit; and an edited
+  number must be a number the mention check reads (no `1965a`, no `1,96`).
 - An added account that cannot be verified but still names the original value keeps that value
   uncertain: an agent that reads Casey from "At Jordanville, Casey was scheduled ..." is not judged
   (it was not met). A digest or other added material is not read as a mention.
