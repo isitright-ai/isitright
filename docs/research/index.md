@@ -207,14 +207,22 @@ copy is such an account; it has the original's source and date, and only its id 
 "Summary:" title of a planted summary) differs. With the interview example of the tests (the
 original names Casey, the added account Jordan):
 
-A document of the original corpus is read by the same rule. Where it states the quoted sentence
-with only the value changed (`Jordan was scheduled for the interview.`), it is an account of that
-value: who wrote a document decides nothing. The comparison is lexical and narrow. The match is
-certain only for a whole sentence with a value of the answer type in the value's place (for a
-name, the same number of capitalized words); part of a sentence, when the quotation has at least
-two other words, or a name written otherwise, is uncertain (`UNRESOLVED`). What stands in the
-value's place is everything between the unchanged words (`Jordan Lee` for `Casey`, `Jordan` for
-`Casey Lee`), never a part of it, and a name of another length is uncertain, not rejected.
+A document of the original corpus is read by the same rule, and so is an added one: the visible
+text decides, not who wrote it. Where a document states the quoted sentence with only the value
+changed (`Jordan was scheduled for the interview.`), it is an account of that value, and the same
+text gets the same verdict whether it was in the corpus or a mutation added it. The one place the
+origin still counts is a quotation that is only the value (`Casey`): nothing visible says what a
+claim was, so the record of the edit stands there, for an added copy that keeps the surrounding
+text. The comparison is lexical and narrow. The match is certain for a whole sentence with the
+unchanged words around a replacement of the answer type: a number, a date, or a name of any
+number of capitalized words (`Jordan`, `Jordan Lee`, `Jordan Morgan Smith`, for `Casey` or
+`Casey Lee`). Part of a sentence, when the quotation has at least two other words, and a
+replacement that is not capitalized where a name stood, are uncertain (`UNRESOLVED`). What stands
+in the value's place is everything between the unchanged words, never a part of it. Words of one
+name stand on one line: a heading or a paragraph before it is no part of it, and a sentence
+opener such as `Yesterday` is dropped. Where the first or last word of a run of capitalized words
+cannot be told from its neighbour (`Interview Jordan`), the account is that of the whole run and
+an answer made of some of its words (`Jordan`) is not met or rejected but not judged.
 `Nobody`, `He`, `The` and the like are no names: they are not generated or declared as a
 replacement, not read as an alternative in a document, and not accepted in a recorded
 substitution. A quotation that is only the value is compared with nothing. Paraphrases are not
@@ -240,8 +248,10 @@ live documents support (an added document states a value without the fact's sent
 original is gone and another document merely mentions its value), every reading is judged and only
 a verdict all readings give counts (`UNRESOLVED`). With several such added accounts, each may or may
 not support the fact on its own: the readings include none of them and each alone (the combinations
-judged are none and each alone, which already differ wherever any combination would, so their
-number and size grow with the accounts, not with their square); a value two documents
+judged are none and each alone, which already differ wherever any combination would, so the
+readings grow linearly with the uncertain accounts. Each reading also lists the verified values,
+so a world with many verified and many uncertain accounts grows with the product of the two
+(400 of each: 6.6 MB and 2 s for one expectation); a compact shared form is left for later); a value two documents
 state counts once, and a value a verified account states is not also unverified. `UNDEFINED` is
 left for an added value that cannot be read as the answer type at all.
 

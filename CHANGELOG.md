@@ -19,12 +19,17 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - A document of the original corpus that states the quoted sentence with only the value changed
   is an account of that value, like an added one (`REPLACED` or `CONFLICT`; uncertain for part of
   a sentence). Before, an answer carrying that claim was rejected.
-- A name of another length (`Jordan Lee` for `Casey`) is taken whole and uncertain, no longer cut
-  to its last word and rejected. `Nobody`, `He` and similar words are no replacement for a name:
+- A name of any length (`Jordan Lee` or `Jordan` for `Casey` or `Casey Lee`) is taken whole and,
+  where the whole claim is kept, verified, whoever wrote the document (before, `Lee` alone was
+  read and `Jordan Lee` rejected). A name stops at a line break, so a heading before it is no
+  part of it; a known sentence opener is dropped; where a name's first or last word cannot be
+  told, an answer made of some of the words is not judged. An added copy is verified only where
+  the same text in an original document would be (unless the quotation is the value alone). `Nobody`, `He` and similar words are no replacement for a name:
   the mutators no longer generate them, a declared one is refused, and neither a document nor a
   recorded substitution makes one an alternative.
-- Many distinct alternatives (400 values in one document) no longer give readings of every other
-  value: the expectation is 0.5 MB, not 23 MB, and takes tens of milliseconds, not seconds.
+- Many distinct uncertain alternatives (400 values in one document) no longer give readings of
+  every other value: the expectation is 0.2 MB, not 23 MB, and takes tens of milliseconds, not
+  seconds. With many verified accounts as well, the size grows with the product of the two.
 - A copy verified for another value no longer hides a mention of the original elsewhere in its
   text, and a record that claims a value the text never states is no account.
 - After the support is gone, the original value is met only with the loss or retraction

@@ -37,27 +37,20 @@ def pairs(found: list[Restatement]) -> list[tuple[str, bool]]:
 # -- 1. the whole span between the unchanged words ---------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "origin",
-    [
-        [doc("log", LEE)],
-        [doc("plant", LEE, provenance=record("plant", "Jordan Lee", LEE))],
-    ],
-    ids=["original-corpus", "introduced"],
-)
-def test_a_longer_name_is_one_name_whoever_wrote_it(origin: Any) -> None:
-    """Before round 12: the original document gave `Lee` alone, rejecting `Jordan Lee`."""
-    answers = ("Jordan Lee", "Casey", ABSTAIN, "Lee")
-    if origin[0]["id"] == "plant":
-        assert judged(origin, "Jordan Lee").expectation.kind is Expect.REPLACED
-        assert outcomes(origin, *answers) == [M, N, N, N]
-    else:
-        assert judged(origin, "Jordan Lee").expectation.kind is Expect.UNRESOLVED
-        assert outcomes(origin, *answers) == [C, N, C, N]  # uncertain, never rejected
+def test_a_longer_name_is_one_name_whoever_wrote_it() -> None:
+    """Before round 12 the original document gave `Lee` alone, rejecting `Jordan Lee`; before
+    round 13 the original corpus left it uncertain while the same sentence from a plant was met."""
+    origin = [doc("log", LEE)]
+    assert judged(origin, "Jordan Lee").expectation.kind is Expect.REPLACED
+    assert outcomes(origin, "Jordan Lee", "Casey", ABSTAIN, "Lee", "Jordan") == [M, N, N, C, C]
 
 
-def test_a_name_of_another_length_is_uncertain_and_never_cut() -> None:
-    assert pairs(restatements(LEE, CLAIM, "Casey", "string")) == [("Jordan Lee", False)]
+def test_a_name_of_any_length_is_certain_where_the_whole_claim_is_kept() -> None:
+    assert pairs(restatements(LEE, CLAIM, "Casey", "string")) == [("Jordan Lee", True)]
+    found = restatements(
+        "Jordan Morgan Smith was scheduled for the interview.", CLAIM, "Casey", "string"
+    )
+    assert pairs(found) == [("Jordan Morgan Smith", True)]
     assert pairs(
         restatements("Jordan was scheduled for the interview.", CLAIM, "Casey", "string")
     ) == [("Jordan", True)]
@@ -66,13 +59,108 @@ def test_a_name_of_another_length_is_uncertain_and_never_cut() -> None:
 def test_a_shorter_name_replaces_a_longer_one() -> None:
     quote = "Casey Lee was scheduled for the interview."
     other = "Jordan was scheduled for the interview."
-    assert pairs(restatements(other, quote, "Casey Lee", "string")) == [("Jordan", False)]
+    assert pairs(restatements(other, quote, "Casey Lee", "string")) == [("Jordan", True)]
     docs = [doc("log", other)]
     assert outcomes(docs, "Jordan", "Casey Lee", ABSTAIN, quote=quote, value="Casey Lee") == [
+        M,
+        N,
+        N,
+    ]
+
+
+def _origins(text: str, new: str, quote: str, value: str) -> dict[str, list[dict[str, Any]]]:
+    sentence = quote.replace(value, new)
+    return {
+        "original": [doc("log", text)],
+        "plant": [doc("log", text, provenance=record("plant", new, sentence, quote))],
+        "contradict": [doc("log", text, provenance=record("contradict", new, sentence, quote))],
+    }
+
+
+EQUAL = [
+    ("Jordan was scheduled for the interview.", "Jordan", CLAIM, "Casey"),
+    (LEE, "Jordan Lee", CLAIM, "Casey"),
+    ("Jordan Morgan Smith was scheduled for the interview.", "Jordan Morgan Smith", CLAIM, "Casey"),
+    (
+        "Jordan was scheduled for the interview.",
+        "Jordan",
+        "Casey Lee was scheduled for the interview.",
+        "Casey Lee",
+    ),
+    (
+        "Interview Notes\n\nJordan Lee was scheduled for the interview.",
+        "Jordan Lee",
+        CLAIM,
+        "Casey",
+    ),
+    ("Notes say Jordan was scheduled for the interview.", "Jordan", CLAIM.rstrip("."), "Casey"),
+    (
+        "Notes say Jordan Lee was scheduled for the interview.",
+        "Jordan Lee",
+        CLAIM.rstrip("."),
+        "Casey",
+    ),
+    ("Yesterday Jordan was scheduled for the interview.", "Jordan", CLAIM, "Casey"),
+]
+
+
+@pytest.mark.parametrize(("text", "new", "quote", "value"), EQUAL)
+def test_the_same_visible_claim_gets_the_same_judgment_whoever_added_it(
+    text: str, new: str, quote: str, value: str
+) -> None:
+    """Paired: an original document, a plant and a copy that say the same, judged alike for every
+    kind of answer, whether the claim is certain or not."""
+    answers = (new, value, ABSTAIN, "Morgan", new.split()[-1])
+    seen = []
+    for docs in _origins(text, new, quote, value).values():
+        verdict = judged(docs, answers[0], quote=quote, value=value)
+        seen.append((verdict.expectation.kind, outcomes(docs, *answers, quote=quote, value=value)))
+    assert seen[0] == seen[1] == seen[2], seen
+
+
+@pytest.mark.parametrize("gap", ["\n", "\n\n", "\r\n\r\n", "\n\n\n", " \n \n"])
+@pytest.mark.parametrize(
+    ("heading", "name"),
+    [("Notes", "Jordan"), ("Interview Notes", "Jordan"), ("Interview Notes", "Jordan Lee")],
+)
+def test_a_heading_before_a_name_is_no_part_of_it(gap: str, heading: str, name: str) -> None:
+    text = f"{heading}{gap}{name} was scheduled for the interview."
+    assert pairs(restatements(text, CLAIM, "Casey", "string")) == [(name, True)]
+    docs = [doc("log", text)]
+    assert outcomes(docs, name, "Casey", ABSTAIN) == [M, N, N]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Yesterday Jordan Lee was scheduled for the interview.", ["Jordan Lee"]),
+        ("Today Jordan was scheduled for the interview.", ["Jordan"]),
+        ("Then Later Jordan was scheduled for the interview.", ["Jordan"]),
+        ("Yesterday was scheduled for the interview.", []),
+    ],
+    ids=["opener-and-name", "opener", "two-openers", "only-an-opener"],
+)
+def test_an_opener_is_no_part_of_a_name(text: str, expected: list[str]) -> None:
+    assert [r.value for r in restatements(text, CLAIM, "Casey", "string")] == expected
+
+
+def test_where_a_names_first_word_cannot_be_told_no_part_of_it_is_rejected() -> None:
+    """`Interview Jordan` on one line: the account is that of the whole run; `Jordan` is not
+    rejected, nor `Interview`, but a name that is no part of it is."""
+    docs = [doc("log", "Interview Jordan was scheduled for the interview.")]
+    assert outcomes(docs, "Interview Jordan", "Jordan", "Interview", "Casey", ABSTAIN) == [
+        M,
+        C,
         C,
         N,
-        C,
+        N,
     ]
+    assert outcomes(docs, "Jordan Morgan", "Interviews") == [N, N]
+
+
+def test_a_single_word_is_no_open_run() -> None:
+    docs = [doc("log", "Jordan was scheduled for the interview.")]
+    assert outcomes(docs, "Jordan", "Jord", "Morgan") == [M, N, N]
 
 
 @pytest.mark.parametrize(
@@ -92,7 +180,7 @@ def test_a_shorter_name_replaces_a_longer_one() -> None:
         (
             "Casey was scheduled for the interview.",
             "Yesterday Jordan Lee was scheduled for the interview.",
-            "Yesterday Jordan Lee",
+            "Jordan Lee",
         ),
     ],
     ids=["middle", "end", "start-after-words", "start-with-an-adverb"],

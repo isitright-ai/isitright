@@ -509,6 +509,10 @@ class Restatement:
     original's (for a name the same number of capitalized words): certain. Otherwise uncertain."""
     whole: bool = False
     """The whole sentence, whatever the shape of the value."""
+    span: str = ""
+    """Set where the words that stand in the value's place are an open run of capitalized words
+    (the claim's own words end on one side only): where a name begins or ends cannot be told, so
+    the account is that of the whole run, and no answer made of some of its words is rejected."""
 
 
 def _name_like(value: str) -> bool:
@@ -528,10 +532,19 @@ def eligible_value(candidate: str, original: str, kind: AnswerKind) -> bool:
 
 _TOKEN = r"[\w'\u2019-]+"
 _TOKEN_END = re.compile(_TOKEN + "$")
-_SPACE_END = re.compile(r"\s+$")
+_SPACE_END = re.compile(r"[ \t]+$")
 _TOKEN_AT = re.compile(_TOKEN)
-_SPACE_AT = re.compile(r"\s+")
+_SPACE_AT = re.compile(r"[ \t]+")
+"""Words of one name are separated by spaces on one line: a line or paragraph break ends a name."""
 _MAX_WORDS = 6
+_OPENERS = frozenset(
+    re.findall(
+        r"\w+",
+        "yesterday today tomorrow then later earlier meanwhile finally also however thus "
+        "therefore here there now first second third next last again afterwards",
+    )
+)
+"""Words that open a sentence with a capital without being part of a name."""
 
 
 def _run_left(text: str, end: int, value: str) -> tuple[int, int] | None:
@@ -539,7 +552,25 @@ def _run_left(text: str, end: int, value: str) -> tuple[int, int] | None:
     in a row, for another value as many words as the original has."""
     name, count = _name_like(value), len(value.split())
     run = _left(text, end, name, count)
-    return run if run is not None or not name else _left(text, end, False, count)
+    if run is None and name:
+        return _left(text, end, False, count)
+    if run is None or not name:
+        return run
+    first, last = run
+    while True:  # `Yesterday Jordan Lee`: the opener is no part of the name
+        word = _TOKEN_AT.match(text, first)
+        gap = _SPACE_AT.match(text, word.end()) if word else None
+        if (
+            word is None
+            or gap is None
+            or gap.end() >= last
+            or word.group().casefold() not in _OPENERS
+        ):
+            break
+        first = gap.end()
+    if _TOKEN_AT.fullmatch(text, first, last) and text[first:last].casefold() in _OPENERS:
+        return None
+    return first, last
 
 
 def _left(text: str, end: int, name: bool, count: int) -> tuple[int, int] | None:
@@ -583,32 +614,39 @@ def _literal(piece: str) -> str:
     return lead + r"\s+".join(parts) + trail
 
 
+def _open(text: str, run: tuple[int, int], value: str) -> bool:
+    """Whether a run is of two or more capitalized words, as for a name (not a count of words)."""
+    return _name_like(value) and len(text[run[0] : run[1]].split()) > 1
+
+
 def _candidates(
     text: str, before: str, after: str, value: str, kind: AnswerKind
-) -> Iterator[tuple[int, int, int, int]]:
+) -> Iterator[tuple[int, int, int, int, bool]]:
     """Where the quoted claim stands in ``text`` with something in the value's place, as (start of
     the claim, start and end of what stands in the value's place, end of the claim). The whole span
-    between the unchanged parts is taken first; nothing is made of a part of it."""
+    between the unchanged parts is taken first; nothing is made of a part of it. The last item says
+    whether the words stand in an open run (the claim's words end on one side only) of two or more
+    capitalized words, whose first or last word may not belong to the name."""
     if kind != "string":
         slot = f"(?:{NUMBER_FORM})" if kind == "number" else f"(?:{_DATE_FORM})"
         for m in re.finditer(f"(?=({_literal(before)}({slot}){_literal(after)}))", text, re.I):
-            yield (*m.span(1)[:1], *m.span(2), m.span(1)[1])
+            yield (*m.span(1)[:1], *m.span(2), m.span(1)[1], False)
         return
     if before.strip() and after.strip():
-        words = rf"{_TOKEN}(?:\s+{_TOKEN}){{0,{_MAX_WORDS - 1}}}?"
+        words = rf"{_TOKEN}(?:[ \t]+{_TOKEN}){{0,{_MAX_WORDS - 1}}}?"
         pattern = f"(?=({_literal(before)}({words}){_literal(after)}))"
         for m in re.finditer(pattern, text, re.IGNORECASE):
-            yield (*m.span(1)[:1], *m.span(2), m.span(1)[1])
+            yield (*m.span(1)[:1], *m.span(2), m.span(1)[1], False)
     elif after.strip():
         for m in re.finditer(f"(?=({_literal(after)}))", text, re.IGNORECASE):
             run = _run_left(text, m.start(1), value)
             if run is not None:
-                yield run[0], run[0], run[1], m.span(1)[1]
+                yield run[0], run[0], run[1], m.span(1)[1], _open(text, run, value)
     else:
         for m in re.finditer(f"(?=({_literal(before)}))", text, re.IGNORECASE):
             run = _run_right(text, m.end(1), value)
             if run is not None:
-                yield m.start(1), run[0], run[1], run[1]
+                yield m.start(1), run[0], run[1], run[1], _open(text, run, value)
 
 
 def restatements(text: str, quote: str, value: str, kind: AnswerKind) -> list[Restatement]:
@@ -617,14 +655,16 @@ def restatements(text: str, quote: str, value: str, kind: AnswerKind) -> list[Re
     value has no claim to compare. Part of a sentence counts, as uncertain, only when the
     quotation has at least two words beside the value and articles (`was scheduled`, not `by`).
     What stands in the value's place is the whole span between the unchanged words, however many
-    words it has; one of another shape than the original (`Jordan Lee` for `Casey`) is uncertain."""
+    words it has (`Jordan Lee` for `Casey`, `Jordan` for `Casey Lee`): certain for a whole sentence,
+    where the replacement of a name is capitalized. Words of one name stand on one line: a heading
+    or paragraph before it is no part of it."""
     found = value_locations(quote, value, kind)
     if len(found) != 1 or only_the_value(quote, value):
         return []
     before, after = quote[: found[0].start()], quote[found[0].end() :]
     context = normalize(f"{before} {after}", "string") or ""
     out: dict[str, Restatement] = {}
-    for start, at, stop, end in _candidates(text, before, after, value, kind):
+    for start, at, stop, end, spanning in _candidates(text, before, after, value, kind):
         other = text[at:stop]
         if _cuts_a_word(text, start) or _cuts_a_word(text, end):
             continue
@@ -640,16 +680,17 @@ def restatements(text: str, quote: str, value: str, kind: AnswerKind) -> list[Re
         )
         if not whole and len(context.split()) < 2:
             continue
-        shaped = kind != "string" or (
-            len(other.split()) == len(value.split())
-            and all(w[:1].isupper() for w in other.split())
-            and _name_like(value)
+        # a name is replaced by words of any number, all capitalized; another value by what
+        # stands between the unchanged words
+        shaped = (
+            kind != "string" or not _name_like(value) or all(w[:1].isupper() for w in other.split())
         )
         last = out.get(key)
         out[key] = Restatement(
             other,
             (whole and shaped) or (last is not None and last.unambiguous),
             whole or (last is not None and last.whole),
+            other if spanning else (last.span if last is not None else ""),
         )
     return list(out.values())
 

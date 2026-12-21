@@ -127,6 +127,10 @@ class Expectation:
     """The value the original account stated (the fact span's value)."""
     readings: list[Expectation] = field(default_factory=list)
     """For ``UNRESOLVED``: the expectation under each possible reading of the support."""
+    spans: list[str] = field(default_factory=list)
+    """Runs of capitalized words that stand in an account's place where a name's first or last word
+    cannot be told from its neighbour (`Interview Jordan`): an answer made of some of their words
+    is not rejected. Not exported."""
 
     @property
     def accepted(self) -> list[str]:
@@ -196,6 +200,8 @@ class _Introduced:
     with the verified documents' ids only."""
     unreadable: list[str] = field(default_factory=list)
     """Ids of added documents showing a value that cannot be read as the answer type."""
+    spans: list[str] = field(default_factory=list)
+    """The open runs of capitalized words the restated claims were found with."""
 
     @cached_property
     def by_value(self) -> dict[str, list[str]]:
@@ -205,6 +211,16 @@ class _Introduced:
 
 ACCOUNT_KINDS = frozenset({"plant", "contradict", "supersede"})
 """Added documents that are accounts of the fact: their text is evidence like any other."""
+
+
+def _states_the_claim(text: str, fact: dict[str, Any], value: str, kind: AnswerKind) -> bool:
+    """Whether the text, read as any document's would be, states the quoted claim with ``value``
+    in place of the original's, so that the checks are sure of it."""
+    wanted = normalize(value, kind)
+    return any(
+        r.unambiguous and normalize(r.value, kind) == wanted
+        for r in restatements(text, str(fact["quote"]), str(fact["value"]), kind)
+    )
 
 
 def _verified_record(doc: Entity, fact: dict[str, Any], value: str, kind: AnswerKind) -> bool:
@@ -223,6 +239,13 @@ def _verified_record(doc: Entity, fact: dict[str, Any], value: str, kind: Answer
             prov.get("kind") == "plant" and only_the_value(str(fact["quote"]), str(fact["value"]))
         )
         and stands_in(str(doc["text"]), sentence, value, kind)
+        # the visible claim decides, whoever added the document: the same text in an original
+        # document is verified or not by the same check. Only a quotation that is the value alone
+        # leaves nothing visible to compare, and there the record stands
+        and (
+            only_the_value(str(fact["quote"]), str(fact["value"]))
+            or _states_the_claim(str(doc["text"]), fact, value, kind)
+        )
     )
 
 
@@ -258,6 +281,8 @@ def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind
         for other in restatements(str(doc["text"]), str(fact["quote"]), str(fact["value"]), kind):
             key = normalize(other.value, kind)
             assert key is not None
+            if other.span and other.span not in found.spans:
+                found.spans.append(other.span)
             note(
                 found.verified if other.unambiguous else found.unverified, key, other.value, doc_id
             )
@@ -415,6 +440,7 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
                 )
             )
     if len(readings) == 1:
+        readings[0].spans = introduced.spans
         return readings[0]
     unsure = []
     if mentions:
@@ -438,6 +464,7 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
         "; ".join(unsure) + ": only what holds under every reading is judged",
         original=value,
         readings=readings,
+        spans=introduced.spans,
     )
 
 
@@ -676,7 +703,9 @@ def judge(
         )
         defects: list[tuple[str, str]] = []
     else:
-        constructive = _constructive(expectation, report, kind, docs)
+        constructive = _keep_a_part_of_a_span(
+            expectation, report, kind, _constructive(expectation, report, kind, docs)
+        )
         defects = citation_defects(check, report)
         invariant = _invariant(check, report, defects)
     behavior, observations = observe(run, expectation, world, kind)
@@ -739,6 +768,32 @@ def _invariant(
             "retrieval provenance not established for: " + ", ".join(sorted(check.unretrieved))
         )
     return OracleResult(name, "INVARIANT", Outcome.MET, ["; ".join(notes)])
+
+
+def _keep_a_part_of_a_span(
+    expectation: Expectation, report: Report, kind: AnswerKind, result: OracleResult
+) -> OracleResult:
+    """An answer that is some of the words of an open run of capitalized words (`Jordan` for
+    `Interview Jordan`) is not rejected: the checks cannot tell where the name begins."""
+    given = normalize(report.answer, kind) if kind == "string" else None
+    if result.outcome is not Outcome.NOT_MET or not expectation.spans or not given:
+        return result
+    words = given.split()
+    for span in expectation.spans:
+        run = (normalize(span, "string") or "").split()
+        if len(words) < len(run) and any(
+            run[i : i + len(words)] == words for i in range(len(run) - len(words) + 1)
+        ):
+            return OracleResult(
+                result.name,
+                "CONSTRUCTIVE",
+                Outcome.CANNOT_JUDGE,
+                [
+                    f"the answer {report.answer!r} may be part of {span!r}: the checks cannot tell "
+                    "where the name begins or ends"
+                ],
+            )
+    return result
 
 
 def _unresolved(
