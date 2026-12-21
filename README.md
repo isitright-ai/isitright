@@ -14,9 +14,9 @@ An eval case checks your agent in one world: one database, one set of orders, on
 shows the agent did the right thing there, not why. isitright changes the world in valid but unusual
 ways, works out what the right answer now is, and checks whether your agent still gets it.
 
-**A text-to-SQL agent.** Your gold query `SUM(amount_owed - amount_collected)` and the agent's
-`SUM(amount_owed) - SUM(amount_collected)` both return 130 on your test database, so the case passes
-execution accuracy. isitright copies a row and sets `amount_collected` to `NULL`, a state your schema
+**A text-to-SQL agent.** Your gold query `SUM(invoice_total - amount_paid)` and the agent's
+`SUM(invoice_total) - SUM(amount_paid)` both return 130 on your test database, so the case passes
+execution accuracy. isitright copies a row and sets `amount_paid` to `NULL`, a state your schema
 allows. The queries now return 70 and 170. isitright shrinks the database to the smallest one that
 shows this (two rows) and writes it out so you can read and replay it.
 
@@ -67,7 +67,7 @@ engine, so you install them on purpose: `pip install "isitright[bigquery]"` or
 `pip install "isitright[trino]"`. Searching and reporting for BigQuery, Presto and Trino
 queries needs neither.
 
-The quick starts below use files from `examples/`, which the package does not ship. Further demos there: `examples/sql/bigquery/` (offline, from DDL) and `examples/sql/spider2/` (Spider 2.0-lite BigQuery tasks, see [BigQuery and Presto/Trino](https://docs.isitright.ai/sql/warehouses/)):
+The quick starts below use files from `examples/`, which the package does not ship. Further demos there: `examples/sql/bigquery/` (offline, from DDL) and `examples/sql/spider2/` (Spider 2.0-lite BigQuery tasks, see [BigQuery and Presto/Trino](https://docs.isitright.ai/sql/data-warehouses/)):
 
 ```console
 git clone https://github.com/isitright-ai/isitright.git
@@ -108,8 +108,8 @@ from isitright import check
 report = check(
     engine="sqlite",
     database="example.sqlite",
-    reference_sql="SELECT SUM(amount_owed - amount_collected) FROM tribute",
-    candidate_sql="SELECT SUM(amount_owed) - SUM(amount_collected) FROM tribute",
+    reference_sql="SELECT SUM(invoice_total - amount_paid) FROM invoices",
+    candidate_sql="SELECT SUM(invoice_total) - SUM(amount_paid) FROM invoices",
 )
 print(report.divergence_status, report.headline)
 ```
@@ -167,7 +167,7 @@ Each runs offline, with no account and no API key, and prints what the page show
 
 - [Research agents](https://docs.isitright.ai/get-started/research/): a stand-in agent on a frozen corpus.
 - [Data analysis](https://docs.isitright.ai/get-started/data/): two recorded programs against a small table (needs `isitright[data]`).
-- [BigQuery and Presto/Trino](https://docs.isitright.ai/get-started/warehouses/): query pairs audited from a table definition alone (needs `isitright[duckdb]`).
+- [BigQuery and Presto/Trino](https://docs.isitright.ai/get-started/data-warehouses/): query pairs audited from a table definition alone (needs `isitright[duckdb]`).
 
 ## Concepts
 

@@ -68,17 +68,17 @@ property per table, each an array of row objects, as in this example:
 
   $schema: https://json-schema.org/draft/2020-12/schema
   type: object
-  required: [tribute]
+  required: [invoices]
   properties:
-    tribute:
+    invoices:
       type: array
       items:
         type: object
-        required: [tribute_id, province]
+        required: [invoice_id, region]
         properties:
-          tribute_id: {type: integer, minimum: 1}
-          province: {type: string, enum: [north, south, east, west]}
-          amount_owed: {type: [number, "null"], minimum: 0}
+          invoice_id: {type: integer, minimum: 1}
+          region: {type: string, enum: [north, south, east, west]}
+          invoice_total: {type: [number, "null"], minimum: 0}
 
 isitright generates changed databases and rejects any that break these rules, so every rule you write
 is enforced as true. A rule that is too strict hides real bugs; a rule that is too loose lets

@@ -49,8 +49,8 @@ handler deadline (`--timeout`, default 30 s) and a result-row cap (`--max-result
 
 ## BigQuery, Presto and Trino
 
-The supported subset for the warehouse dialects is described on
-[BigQuery and Presto/Trino](warehouses.md). In short:
+The supported subset for data warehouse dialects is described on
+[BigQuery and Presto/Trino](data-warehouses.md). In short:
 
 - **Supported**: one read-only query (CTEs, subqueries, joins, `UNNEST` with `WITH OFFSET` or
   `WITH ORDINALITY`, window functions, set operations, struct dot access, array subscripts),
@@ -63,9 +63,9 @@ The supported subset for the warehouse dialects is described on
 - **Known emulation divergences, listed not translated**: `numeric / integer` division in Presto,
   last-digit floating-point differences, regular-expression flavors, collations and formatting
   functions. A candidate's data-dependent error where the reference returns a result is a
-  finding on every dialect since 0.9, and a data error of the reference skips the world; any other
+  finding on every dialect, and a data error of the reference skips the world; any other
   query error skips the world on SQLite and stops a PostgreSQL audit as inconclusive (see
-  [warehouses](warehouses.md#candidate-errors)).
+  [data warehouses](data-warehouses.md#candidate-errors)).
 
 ## Known limitations
 
@@ -81,7 +81,7 @@ The supported subset for the warehouse dialects is described on
   and a search that skipped some names the number in its headline.
 - **Ordering.** `--ordering auto` treats a top-level `ORDER BY` on the *reference* query as ordered;
   candidate-only ordering is ignored. Rows with equal sort keys may come in any order, and a
-  `LIMIT` through such a tie is `INCONCLUSIVE` (see [How comparison works](index.md#how-comparison-works)).
+  `LIMIT` through such a tie is `INCONCLUSIVE` (see [How comparison works](index.md#when-two-results-count-as-the-same-answer)).
 - **Volatile functions.** A query that calls `random()`, a current-time function, a UUID or sequence
   function, `TABLESAMPLE` without a seed, or (SQLite) a date or time function whose time value is
   `'now'`, missing or not shown fixed is `UNSUPPORTED`: it can differ from itself. The list is a

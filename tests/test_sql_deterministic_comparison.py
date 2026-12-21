@@ -315,17 +315,17 @@ def test_limit_one_over_a_tie_is_inconclusive(tmp_path: Path) -> None:
 
 
 def test_the_quick_start_tie_is_no_false_counterexample(tmp_path: Path) -> None:
-    """Q1: reference ORDER BY amount_owed against ORDER BY amount_owed, province DESC."""
-    database = tmp_path / "tribute.sqlite"
+    """Q1: reference ORDER BY invoice_total against ORDER BY invoice_total, region DESC."""
+    database = tmp_path / "invoices.sqlite"
     root = Path(__file__).parent.parent / "examples" / "sqlite"
     with sqlite3.connect(database) as connection:
         connection.executescript((root / "schema.sql").read_text(encoding="utf-8"))
         connection.executescript((root / "seed.sql").read_text(encoding="utf-8"))
     result = check(
         database=database,
-        reference_sql="SELECT province, amount_owed FROM tribute ORDER BY amount_owed",
+        reference_sql="SELECT region, invoice_total FROM invoices ORDER BY invoice_total",
         candidate_sql=(
-            "SELECT province, amount_owed FROM tribute ORDER BY amount_owed, province DESC"
+            "SELECT region, invoice_total FROM invoices ORDER BY invoice_total, region DESC"
         ),
     )
     assert result.divergence_status is DivergenceStatus.NOT_FOUND_WITHIN_BUDGET

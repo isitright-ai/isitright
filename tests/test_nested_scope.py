@@ -495,7 +495,7 @@ def test_the_two_scopes_agree_that_equal_queries_have_no_counterexample_and_sear
 def test_a_constraint_on_a_nested_column_no_query_reads_is_still_not_generated() -> None:
     """Documented limitation, the same in both scopes: a column that no query reads is NULL where
     the type allows it, so a constraint that needs a value there leaves no valid world. This test
-    records the behavior; it is not a goal. See docs/sql/warehouses.md."""
+    records the behavior; it is not a goal. See docs/sql/data-warehouses.md."""
     needs_meta = {"properties": {"orders": {"items": {"properties": {"meta": {"type": "object"}}}}}}
     fixture = {"ref": "SELECT id FROM d.orders", "cand": "SELECT id + 0 FROM d.orders"}
     column = constrained(fixture, "column", needs_meta)

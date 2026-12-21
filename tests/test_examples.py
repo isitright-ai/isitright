@@ -54,7 +54,7 @@ def test_sqlite_example_suite_has_two_counterexamples_and_one_agreement(tmp_path
     )
     assert {case.case_id: case.divergence_status.value for case in suite.cases} == {
         "null-shortfall": "COUNTEREXAMPLE_FOUND",
-        "province-count": "COUNTEREXAMPLE_FOUND",
+        "invoices-by-region": "COUNTEREXAMPLE_FOUND",
         "equivalent": "NOT_FOUND_WITHIN_BUDGET",
     }
 

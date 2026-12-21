@@ -24,7 +24,7 @@ Each example runs offline after installation. You don’t need a model API key. 
 | [Research agents](research.md) | A change to a source affects the answer to a question. | None |
 | [Tool-using agents](agents.md) | Agents handle the same refund request differently. | `python -m pip install -e ".[mcp]"` |
 | [Data analysis](data.md) | Two Python programs run on changed data. | `python -m pip install -e ".[data]"` |
-| [Data warehouses](warehouses.md) | DuckDB runs queries written for BigQuery or Presto/Trino using table definitions alone. | `python -m pip install -e ".[duckdb]"` |
+| [Data warehouses](data-warehouses.md) | DuckDB runs queries written for BigQuery or Presto/Trino using table definitions alone. | `python -m pip install -e ".[duckdb]"` |
 
 For several examples, install the combined set with `python -m pip install -e ".[all]"`. If you’re developing isitright with uv, `uv sync --locked --extra dev --extra all` also installs the development tools.
 
@@ -52,7 +52,7 @@ python -m pip install "isitright[postgres]"
 | `parquet` | Read Parquet files with PyArrow. |
 | `all` | Install all the extras above. |
 
-**Confirming a result on your own data warehouse?** The BigQuery and Trino clients are separate from `all`. Install `"isitright[bigquery]"` or `"isitright[trino]"` with pip only when you need to run queries on the service. See [data warehouse setup](../sql/warehouses.md).
+**Confirming a result on your own data warehouse?** The BigQuery and Trino clients are separate from `all`. Install `"isitright[bigquery]"` or `"isitright[trino]"` with pip only when you need to run queries on the service. See [data warehouse setup](../sql/data-warehouses.md).
 
 For a pre-release, use `python -m pip install --pre isitright` in a fresh environment. To select a particular release, replace `<version>` in `python -m pip install "isitright==<version>"` with the version you want.
 

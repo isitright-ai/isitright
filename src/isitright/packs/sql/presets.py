@@ -36,7 +36,7 @@ Basis (fetched 2026-12-11):
   (duplicates count); NaN and NULL are read as 0.
 
 Where isitright cannot express a rule of the evaluator it is not in the preset and is listed in
-``docs/sql/warehouses.md``: ``condition_cols`` per instance is ``--reference-columns``, and the
+``docs/sql/data-warehouses.md``: ``condition_cols`` per instance is ``--reference-columns``, and the
 evaluator's reading of CSV text (a date written as text) is only approximated.
 """
 

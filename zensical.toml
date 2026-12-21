@@ -16,7 +16,7 @@ nav = [
     { "Quick start: agents" = "get-started/agents.md" },
     { "Quick start: research" = "get-started/research.md" },
     { "Quick start: data analysis" = "get-started/data.md" },
-    { "Quick start: BigQuery and Presto/Trino" = "get-started/warehouses.md" },
+    { "Data warehouses (BigQuery and Presto/Trino)" = "get-started/data-warehouses.md" },
   ] },
   { "Onboarding with an LLM" = [
     { "What to automate" = "onboarding/index.md" },
@@ -42,7 +42,7 @@ nav = [
     { "Audit a suite" = "sql/audit-a-suite.md" },
     { "Domain constraints" = "sql/domain-constraints.md" },
     { "Engines and large databases" = "sql/engines.md" },
-    { "BigQuery and Presto/Trino" = "sql/warehouses.md" },
+    { "Data warehouses (BigQuery and Presto/Trino)" = "sql/data-warehouses.md" },
     { "Supported SQL" = "sql/supported-sql.md" },
   ] },
   { "Agents" = [
@@ -63,6 +63,7 @@ nav = [
   ] },
   { "Reference" = [
     { "CLI" = "reference/cli.md" },
+    { "SQL result comparison" = "reference/sql-comparison.md" },
     { "Report schema" = "reference/report.md" },
     { "Python API" = "reference/python-api.md" },
   ] },

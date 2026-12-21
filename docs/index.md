@@ -15,7 +15,7 @@ Choose an example that matches what you’re evaluating. Each quick start includ
 | What does your agent do? | Try it with your own inputs |
 |---|---|
 | [Writes SQL](get-started/sql.md) | Compare a generated query with a reference query on a SQLite database or a schema for [another engine](sql/engines.md). |
-| [Queries a data warehouse](get-started/warehouses.md) | Start with BigQuery or Presto/Trino table definitions. You can look for differences locally without a cloud account. |
+| [Queries a data warehouse](get-started/data-warehouses.md) | Start with BigQuery or Presto/Trino table definitions. You can look for differences locally without a cloud account. |
 | [Takes actions with tools](get-started/agents.md) | Describe the service, task and expected actions in a [scenario](agents/write-a-scenario.md). Connect your agent over the Model Context Protocol (MCP). |
 | [Answers questions from documents](get-started/research.md) | Give the agent a fixed collection of documents and a question. Check how its answer and citations change when a source changes. |
 | [Analyzes data with Python](get-started/data.md) | Supply a question, data files and a reference program. Compare [recorded programs or a live agent](data.md). |
@@ -28,9 +28,9 @@ If you already have an eval set, [use a language model to draft the setup files]
 
 ### A text-to-SQL agent
 
-Your billing team wants to know how much customers still owe. You’re testing an agent that turns questions like this into SQL queries.
+Suppose you work for an equipment manufacturer. Your billing team wants to know how much customers still owe. You’re testing an agent that turns questions like this into SQL queries.
 
-Your team’s reference query adds up individual balances. The agent’s query adds up all the debts and subtracts all the payments. Both give **130** on your test database.
+Your team’s reference query adds up individual balances. The agent’s query adds up the invoice totals and subtracts all the payments. Both give **130** on your test database.
 
 What happens when a payment amount is missing? isitright finds a [two-row example](get-started/sql.md#step-3-explain-the-difference) where one query returns **70** and the other **170**. Now you can decide whether a record with a missing payment should count toward the total.
 

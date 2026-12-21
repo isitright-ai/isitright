@@ -1,4 +1,4 @@
-# BigQuery and Presto/Trino
+# Data warehouses (BigQuery and Presto/Trino)
 
 The SQL pack audits queries written for BigQuery and for Presto or Trino (including Presto over
 Hive tables). You give it the table definitions, not the data. The search runs on DuckDB; a finding
@@ -64,7 +64,7 @@ Names: a table is named by the last part of its qualified name (`project.dataset
 trailing part of the full name (`table`, `dataset.table`, `project.dataset.table`); a name that
 fits two tables is an error that lists both.
 
-**Keys are optional.** A table without one works in every dialect. Keys a warehouse declares but
+**Keys are optional.** A table without one works in every dialect. Keys a data warehouse declares but
 does not enforce (BigQuery `PRIMARY KEY (...) NOT ENFORCED`) are imported as keys and reported as
 declared, not enforced.
 
@@ -73,10 +73,7 @@ declared, not enforced.
 
 ### Why declaring uniqueness matters
 
-Without a declared key the search may build two rows with the same identifier. In a warehouse that
-is often impossible in the domain, and it is the main source of false findings. For
-`COUNT(DISTINCT user_id)` against `COUNT(user_id)` the search finds two rows with the same
-`user_id`, at the `STRUCTURAL` tier, and the report says so:
+Without a declared key, the search may build two rows with the same identifier. If your business rules require unique identifiers, those duplicates can lead to false findings. For example, when comparing `COUNT(DISTINCT user_id)` with `COUNT(user_id)`, isitright finds two rows with the same `user_id`. The report marks the finding as `STRUCTURAL` and explains why.
 
 > the divergence needs equal values in t.user_id, which has no declared key or unique rule: this may
 > be a validity gap rather than a query defect
@@ -103,8 +100,7 @@ error that names it. The values and the original texts are recorded in
 
 - State values are JSON: a struct is a mapping, an array a list, a map a list of `[key, value]`
   pairs. The declared type stays with the column, so loading into an engine is exact.
-- **Generation is scoped to the paths the queries read** (new in 0.9; 0.7 and 0.8 scoped to the
-  column). A nested column no query reads is NULL if it can be, else its smallest valid value. In a
+- **By default, isitright generates data for the paths the queries read.** A nested column no query reads is NULL if it can be, else its smallest valid value. In a
   column a query reads, only the fields it reads are generated and mutated: if a query reads only
   `items[].qty`, `sku` and every other field of `items` start as NULL (where the type allows it) and
   no mutation touches them, so a Google Analytics row (hundreds of nested fields) stays small and a
@@ -135,15 +131,13 @@ error that names it. The values and the original texts are recorded in
   that no query reads is not generated: the column is NULL where it may be, and if the constraint
   needs a value there, no valid world exists and the audit is inconclusive. That holds for both
   scopes.
-- **`--nested-scope column`** (or `CheckConfig(nested_scope="column")`) restores the 0.7 behavior.
+- **`--nested-scope column`** (or `CheckConfig(nested_scope="column")`) generates data for the entire column when a query reads any of its fields.
   The report records which scope ran and the paths per column in `extensions.sql.nested_scope`
   (`[*].qty` is a field of every element; `(column) (array only)` is an array iterated without
   reading its elements; `*` is the whole column). Per-path against per-column is tested on every
   nested fixture of the suite: where the defect is known, both find it with the same validity tier,
   the same change and difference, and a replay that reproduces it.
-- **The default changed in 0.9.** Existing warehouse audits can generate different worlds, spend
-  different attempts and find different things than under 0.8. Replay never regenerates a world: a
-  report from an earlier run reproduces on the states it recorded.
+- **Changing the scope** can change which examples the search finds and how many attempts it takes. Replay uses the data saved in the report.
 - **Mutations**: an array emptied or set to NULL, an element set to NULL, removed or duplicated,
   elements reversed, a struct field or a struct set to NULL, a map entry removed. Map entries are
   never reordered. Numeric leaves are moved by the JSON family.
@@ -294,8 +288,7 @@ against `--trino-host`, `--trino-port`, `--trino-catalog` and `--trino-schema`. 
 enough, since the query reads no table.
 
 If you have no Trino server, run one in Docker. The repository has a compose file
-(`examples/sql/trino/docker-compose.yml`) that starts the version the 0.7 fixtures were confirmed
-on, on `127.0.0.1:8080` with the `memory` catalog (the defaults of `--trino-host`, `--trino-port`
+(`examples/sql/trino/docker-compose.yml`) that starts Trino on `127.0.0.1:8080` with the `memory` catalog (the defaults of `--trino-host`, `--trino-port`
 and `--trino-catalog`):
 
 ```console
@@ -314,8 +307,8 @@ no data of yours: the confirmation queries read no table.
 
 ## Costs and safety
 
-- The search never runs on the warehouse.
-- Schema-only is the default: no production row leaves the warehouse.
+- The search runs locally.
+- By default, isitright uses only the table definitions. Production rows stay in your data warehouse.
 - A confirmation is two queries per world, at most two worlds.
 - The host cannot be made to run DDL, DML or a second statement.
 - Not protected: a function you supply is trusted code, and a query that is itself expensive on
@@ -340,7 +333,7 @@ and the difference say so). Example: the reference uses `SAFE_CAST(s AS INT64)` 
   artifact and is excluded, as for any other divergence. On BigQuery the error must come from running
   the query: an error at the dry run is a static error and leaves the finding unverified. A Trino
   server reports static and run-time errors alike, so there the check cannot tell them apart.
-- This applies to every dialect and engine since 0.9. On **PostgreSQL** (SQLSTATE class 22, data
+- This applies to every dialect and engine. On **PostgreSQL** (SQLSTATE class 22, data
   exceptions such as an invalid integer, a division by zero, a numeric overflow, and class 21, a
   scalar subquery that returns several rows), on the **DuckDB emulation of PostgreSQL**
   (conversion, out-of-range and invalid-input errors) and on **SQLite** (`integer overflow`,
@@ -438,7 +431,7 @@ The presets are benchmark-inspired: 37 synthetic cases do not establish conforma
     missing letter. `--write-results DIR` saves the candidate's results to run the evaluator on them.
     Of the 73 tasks' published files, one does not match its column lists (`bq060`: four lists, five
     files).
-  - `clean_cases.py` runs hand-written worlds for `bq402`, `bq025` and `bq398`, the three findings the 0.7 review found hard to read, under both comparisons, and writes the inline text for confirmation on BigQuery. `bigquery_steps.py smoke-detected` sends the fixtures the pack refuses (`LIMIT` inside `ARRAY_AGG`, geography) so BigQuery's outcome can be recorded; the wildcard-table fixture needs real tables and is not tested. The `bq398` gold result is what DuckDB returned: its `LIMIT 3` has no outer `ORDER BY`, and one of its two column lists cannot be evaluated, so it is not a confirmed benchmark failure.
+  - `clean_cases.py` runs hand-written worlds for `bq402`, `bq025` and `bq398`, under both comparisons, and writes the inline text for confirmation on BigQuery. `bigquery_steps.py smoke-detected` sends the fixtures the pack refuses (`LIMIT` inside `ARRAY_AGG`, geography) so BigQuery's outcome can be recorded; the wildcard-table fixture needs real tables and is not tested. The `bq398` gold result is what DuckDB returned: its `LIMIT 3` has no outer `ORDER BY`, and one of its two column lists cannot be evaluated, so it is not a confirmed benchmark failure.
 
 ## Not supported
 
@@ -446,4 +439,4 @@ Wildcard tables (rewritten in the Spider demo copy only), scripting (`DECLARE`, 
 statements), `MERGE` and other DML, geography types and `ST_` functions, BigQuery `JSON`,
 `BIGNUMERIC`, `INTERVAL`, an implicit correlated unnest (`FROM t, t.arr`), `LIMIT` inside
 `ARRAY_AGG`, `EXTRACT(WEEK ...)`, `DATE_TRUNC` on an expression whose type cannot be determined,
-Snowflake, Spark SQL, BigQuery ML, and running the search on a warehouse.
+Snowflake, Spark SQL, BigQuery ML, and running the search on a data warehouse.
