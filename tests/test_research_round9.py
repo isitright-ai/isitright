@@ -250,3 +250,11 @@ def test_the_new_value_is_read_with_its_neighbours_far_into_a_document() -> None
     assert edit_span(glued, "#Casey", "#Casey", "Jordan") is None
     result = edit_span(prefix + "Ask #Casey today.", "#Casey", "#Casey", "Jordan")
     assert result is not None and result[0] == prefix + "Ask Jordan today."
+
+
+def test_a_new_value_next_to_the_written_place_does_not_count() -> None:
+    """The written `Jordan` is glued to a letter; the one beside it is not the edited place."""
+    sentence = "Ask x#Casey, Jordan."
+    written = "Ask xJordan, Jordan."
+    assert not substitution_holds(sentence, "#Casey", "Jordan", written, "string")
+    assert edit_span(sentence, sentence, "#Casey", "Jordan") is None
