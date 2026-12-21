@@ -12,8 +12,10 @@ from isitright.core.hints import Hint, Hints, Provenance
 from isitright.core.mutations import World
 from isitright.core.oracles import Outcome
 from isitright.packs.research.documents import make_state, world_spec
+from isitright.packs.research.hints import fact_span_from_run, locate_value
 from isitright.packs.research.mutators import Contradict, Plant, Remove, Retract
 from isitright.packs.research.oracle import Expect, Verdict, judge
+from isitright.packs.research.runs import Citation, Claim
 
 from .test_research_conflicts import ABSTAIN, run_of
 
@@ -145,3 +147,45 @@ def test_a_citation_failure_still_fails_beside_the_unresolved_value() -> None:
     )
     assert verdict.constructive.outcome is Outcome.CANNOT_JUDGE
     assert verdict.outcome is Outcome.NOT_MET
+
+
+# -- harvesting reads the answer by the same rules as the later stages ----------------------------
+
+
+@pytest.mark.parametrize(
+    ("quote", "answer", "kind", "located"),
+    [
+        ("Caseyville hosted it.", "Casey", "string", None),
+        ("Caseyville hosted casey.", "Casey", "string", "casey"),
+        ("Opened on 1962-04-12.", "1962", "number", None),
+        ("Part 1962a shipped.", "1962", "number", None),
+        ("Opened 1962-04-12 as number 1962.", "1962", "number", "1962"),
+        ("It weighs 1,962 kg.", "1962", "number", "1,962"),
+    ],
+)
+def test_harvesting_reads_only_a_whole_value(
+    quote: str, answer: str, kind: str, located: str | None
+) -> None:
+    assert locate_value(quote, answer, kind) == located  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("first", "quote", "answer", "kind"),
+    [
+        ("Caseyville hosted it.", "Caseyville hosted it.", "Casey", "string"),
+        ("Caseyville hosted it.", "Casey", "Casey", "string"),
+        ("Opened on 1962-04-12.", "1962", "1962", "number"),
+    ],
+    ids=["longer-word", "short-quote-in-a-word", "short-quote-in-a-date"],
+)
+def test_harvesting_passes_over_a_citation_without_the_value(
+    first: str, quote: str, answer: str, kind: str
+) -> None:
+    """The first citation gave the fact span although its document does not hold the value."""
+    documents = {"a": {"id": "a", "text": first}, "b": {"id": "b", "text": f"Log: {answer}."}}
+    run = run_of(answer, "a", quote)
+    run.report.claims.append(
+        Claim(text="c", citations=[Citation(doc_id="b", quote=f"Log: {answer}.")])
+    )
+    hint = fact_span_from_run(run, kind, documents)  # type: ignore[arg-type]
+    assert hint is not None and hint.args["doc_id"] == "b"

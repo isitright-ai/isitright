@@ -133,16 +133,20 @@ _DATE_PATTERNS = (
 
 
 def locate_value(quote: str, answer: str, kind: AnswerKind) -> str | None:
-    """The text inside ``quote`` that is the answer, as written there, or None."""
+    """The text inside ``quote`` that is the answer, as written there, or None. A name or a
+    number must stand whole there, by the rules the later stages use (`value_locations`,
+    `NUMBER_TOKEN`): `Casey` is not read from `Caseyville`, nor `1962` from `1962-04-12`."""
     wanted = normalize(answer, kind)
     if wanted is None:
         return None
     if kind == "string":
-        match = re.search(re.escape(answer.strip()), quote, re.IGNORECASE)
-        return match.group() if match else None
+        found = value_locations(quote, answer.strip(), kind)
+        return found[0].group() if found else None
     if kind == "number":
         for match in _NUMBER.finditer(quote):
-            if normalize(match.group(), "number") == wanted:
+            if normalize(match.group(), "number") == wanted and _number_stands(
+                quote, match, match.group(), kind
+            ):
                 return match.group()
         return None
     for pattern in _DATE_PATTERNS:
@@ -168,6 +172,11 @@ def fact_span_from_run(
                 if doc is None or not quote_in(str(doc["text"]), citation.quote):
                     continue
             value = locate_value(citation.quote, answer, kind)
+            if value and documents is not None:
+                # also whole in the cited document: a short quotation can cut a longer token
+                text = str(documents[citation.doc_id]["text"])
+                if not _whole_at_a_citation(text, citation.quote, value, kind):
+                    continue
             if value:
                 return Hint(
                     kind="fact_span",
@@ -465,6 +474,17 @@ def stands_in(text: str, quote: str, value: str, kind: AnswerKind) -> bool:
         ):
             return True
     return False
+
+
+def _whole_at_a_citation(text: str, quote: str, value: str, kind: AnswerKind) -> bool:
+    """Whether some occurrence of ``quote`` in ``text`` holds ``value`` whole in ``text``."""
+    in_document = value_locations(text, value, kind)
+    starts = [m.start() for m in in_document]
+    return any(
+        _number_stands(text, m, value, kind)
+        for start, end in find_spans(text, quote)
+        for m in _inside(in_document, starts, start, end)
+    )
 
 
 def _cuts_a_word(text: str, at: int) -> bool:
