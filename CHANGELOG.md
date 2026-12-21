@@ -16,6 +16,8 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   another document mentions the value in other words or in another role (`UNRESOLVED`). Before, an
   answer supported by a differently worded passage was a counterexample, and an abstention there
   counted as a reached control.
+- An added document that is only the replacement value (a planted summary made from a citation of
+  the value alone) is no verified account: the mutation's record does not make it one.
 - Another document supports the cited sentence only when the quotation stands there with the value
   whole by its answer type and holds more than the value: a short citation (`Casey`, `1962`) is no
   longer found in `Caseyville`, in `1962-04-12` or, as support, in an unrelated sentence that

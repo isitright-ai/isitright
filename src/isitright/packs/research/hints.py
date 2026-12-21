@@ -437,12 +437,22 @@ def edit_span(
 
 def restates(text: str, quote: str, value: str, kind: AnswerKind) -> bool:
     """Whether a document other than the cited one and its copies states the cited sentence: the
-    quotation occurs in ``text``, not beginning or ending inside a longer word, with the value
-    standing whole in it by the rules of its answer type. A quotation that is only the value
-    (`Casey`, `1962.`) is a mention wherever it occurs and never shows that another document
-    supports the same claim."""
-    if normalize(re.sub(re.escape(value), " ", quote, flags=re.IGNORECASE), "string") is None:
-        return False
+    quotation holds more than the value and stands in ``text`` with the value whole
+    (`stands_in`). A quotation that is only the value (`Casey`, `1962.`) is a mention wherever it
+    occurs and never shows that another document supports the same claim."""
+    return not only_the_value(quote, value) and stands_in(text, quote, value, kind)
+
+
+def only_the_value(text: str, value: str) -> bool:
+    """Whether ``text`` holds nothing but the value: no word besides it (articles and punctuation
+    aside). Such a text names the value and claims nothing about it."""
+    rest = re.sub(re.escape(value), " ", text, flags=re.IGNORECASE)
+    return normalize(rest, "string") is None
+
+
+def stands_in(text: str, quote: str, value: str, kind: AnswerKind) -> bool:
+    """Whether ``quote`` occurs in ``text``, not beginning or ending inside a longer word, with
+    ``value`` standing whole in it by the rules of its answer type."""
     in_document = value_locations(text, value, kind)
     starts = [m.start() for m in in_document]
     wanted = normalize(value, kind)

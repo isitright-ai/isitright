@@ -21,7 +21,13 @@ from isitright.core.mutations import World
 from isitright.core.oracles import Outcome, Role
 from isitright.core.world import Entity
 from isitright.packs.research.documents import documents_of
-from isitright.packs.research.hints import quote_in, restates, substitution_holds
+from isitright.packs.research.hints import (
+    only_the_value,
+    quote_in,
+    restates,
+    stands_in,
+    substitution_holds,
+)
 from isitright.packs.research.runs import (
     MISSING_DOCUMENT,
     NOTHING_CITED,
@@ -198,8 +204,10 @@ def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind
     Verified means the provenance names the fact's sentence and value, the recorded sentence is that
     sentence with exactly that value replaced (`substitution_holds`: not a sentence about something
     else, not an edit at another place), it states the new value under the answer comparison, and
-    the document still contains it. A provenance record is the mutation's own claim; these checks
-    tie it to the text."""
+    the document still contains it with the value standing whole. The document must also hold more
+    than the value: a summary that is only `Jordan` claims nothing about it, whatever the record
+    says was replaced, while a copy that keeps the surrounding text does. A provenance record is
+    the mutation's own claim; these checks tie it to the text."""
     found = _Introduced()
     own = normalize(str(fact["value"]), kind)
     for doc_id, doc in sorted(alive.items()):
@@ -219,7 +227,8 @@ def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind
             and prov.get("span") == fact["quote"]
             and str(prov.get("replaced")) == str(fact["value"])
             and substitution_holds(str(fact["quote"]), str(fact["value"]), value, sentence, kind)
-            and quote_in(str(doc["text"]), sentence)
+            and not only_the_value(str(doc["text"]), value)
+            and stands_in(str(doc["text"]), sentence, value, kind)
         )
         bucket = found.verified if verified else found.unverified
         bucket.setdefault(key, [value]).append(doc_id)

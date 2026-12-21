@@ -193,7 +193,10 @@ changes no verdict.
 with only the value changed, the same check the original passes. The mutation's own record of what
 it changed is checked against the text: the recorded sentence must be the fact's sentence with
 exactly that value replaced at its one whole-value occurrence, it must state the new value under the
-answer comparison, and the document must still contain it. An account that fails these checks (a
+answer comparison, and the document must still contain it. The document must also hold more than
+the value: where the cited quotation was the value alone, a planted summary that says only
+`Jordan` claims nothing about the question and is one more reading of an unresolved world, while
+an edited copy keeps the surrounding text and counts. An account that fails these checks (a
 sentence about something else, an edit at another place) is not support; it is one more reading of
 an unresolved world. A planted summary or an edited
 copy is such an account; it has the original's source and date, and only its id (and the
