@@ -362,3 +362,17 @@ def test_a_recorded_sentence_does_not_make_an_edition_of_a_word_that_names_no_on
         doc("new", f"{NOTICE} {sentence}", supersedes="summary", provenance=prov),
     ]
     assert judged(docs, "Casey").expectation.kind is Expect.KEEP
+
+
+def test_a_name_in_the_middle_of_a_claim_does_not_run_across_lines() -> None:
+    quote = "The panel scheduled Casey for the interview."
+    assert (
+        restatements(
+            "The panel scheduled Jordan\n\nLee for the interview.", quote, "Casey", "string"
+        )
+        == []
+    )
+    found = restatements(
+        "The panel scheduled Jordan Lee for the interview.", quote, "Casey", "string"
+    )
+    assert pairs(found) == [("Jordan Lee", True)]
