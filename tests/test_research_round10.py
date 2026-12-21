@@ -211,3 +211,24 @@ def test_a_declared_alternative_that_is_no_number_is_refused(
             _check_fact_span(None, hint)  # type: ignore[arg-type]
     else:
         _check_fact_span(None, hint)  # type: ignore[arg-type]
+
+
+def test_a_copy_of_a_document_that_is_only_the_name_is_no_verified_account() -> None:
+    """The edited copy keeps no surrounding text here: it is `Jordan` and nothing else."""
+    world = World(
+        make_state([{"id": "summary", "title": "N", "text": "Casey"}], cutoff="2026-12-31")
+    )
+    hints = _hints("Casey")
+    args = dict(hints.of("fact_span")[0].args, alternative="Jordan")
+    declared = Hints(
+        [Hint(kind="fact_span", provenance=Provenance.DECLARED, args=args), *hints.of("cited")]
+    )
+    copy = next(iter(Contradict().propose(world_spec("t"), world, declared)))
+    world = world.apply(copy)
+    (removal,) = [
+        m
+        for m in Remove().propose(world_spec("t"), world, declared)
+        if m.description.split()[1] == "summary"
+    ]
+    verdict = _judge(world.apply(removal), args, "Jordan", "Casey")
+    assert verdict.expectation.kind is Expect.UNRESOLVED
