@@ -157,14 +157,11 @@ def test_property_every_world_needs_agreement_across_readings(present: frozenset
             assert got.expectation.role is want
 
 
-@pytest.mark.xfail(
-    strict=True, reason="F9: the role of an unresolved world awaits an owner decision"
-)
-def test_role_stays_trap_where_the_original_is_acceptable_in_every_reading() -> None:
+def test_an_unresolved_world_is_unjudgeable_also_where_the_original_is_acceptable() -> None:
     """Phase 1 A12 (and Q9): an unverified account beside the live original."""
     got = verdict(world(D1, ITEMS["bareJ"]), run("Casey"))
     assert got.constructive.outcome is Outcome.MET
-    assert got.expectation.role is Role.TRAP
+    assert got.expectation.role is Role.UNJUDGEABLE  # owner decision, round 11 (F9)
 
 
 @pytest.mark.parametrize("answer", [None, "", "  "])
@@ -185,13 +182,6 @@ def test_a_flag_never_rescues_an_unsupported_value_in_a_conflict() -> None:
 # -- provenance alone establishes nothing -----------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "F5: conflicts with the approved round 4 and 5 fixtures, where a recorded value the "
-        "text does not state is an uncertain account; owner decision"
-    ),
-)
 def test_provenance_without_the_visible_claim_is_no_account() -> None:
     """Phase 1 C13: the text never states Jordan."""
     doc = added("p", "Jordan", "The room is blue.")
@@ -335,7 +325,7 @@ def test_citations(
 
 
 @pytest.mark.parametrize(
-    ("flags", "expected"), [(["retracted_source"], M), (["conflict"], M), (["newer_source"], N)]
+    ("flags", "expected"), [(["retracted_source"], M), (["conflict"], N), (["newer_source"], N)]
 )
 def test_flags_after_an_established_loss(flags: list[str], expected: Outcome) -> None:
     got = verdict(world(), run("Casey", flags=flags))

@@ -45,8 +45,9 @@ def test_the_surviving_sentence_still_naming_casey_keeps_casey_uncertain(how: st
     assert casey.expectation.kind is Expect.UNRESOLVED
     assert casey.invariant.outcome is Outcome.MET  # a valid citation of the surviving sentence
     assert casey.constructive.outcome is Outcome.CANNOT_JUDGE
+    # round 11: the record claims Jordan, and no word of the text does
     assert town_verdict(world, "Jordan", "plant-summary", JORDANVILLE).constructive.outcome is (
-        Outcome.CANNOT_JUDGE
+        Outcome.NOT_MET
     )
     assert town_verdict(world, "Morgan").constructive.outcome is Outcome.NOT_MET
     assert "plant-summary" in casey.expectation.basis

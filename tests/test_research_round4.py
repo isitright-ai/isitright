@@ -314,6 +314,12 @@ def test_two_uncertain_accounts_do_not_make_an_abstention_pass(
     one, where the sentences were missing from the documents)."""
     one = with_unverified("Jordan", how=how, recorded_in_text=recorded_in_text)
     two = with_unverified("Jordan", "Sam", how=how, recorded_in_text=recorded_in_text)
+    if not recorded_in_text:
+        # round 11: a value the text never states is no account, so support is simply lost
+        assert town_verdict(two, ABSTAIN).constructive.outcome is Outcome.MET
+        for name in ("Jordan", "Sam", "Morgan"):
+            assert town_verdict(two, name).constructive.outcome is Outcome.NOT_MET
+        return
     assert town_verdict(one, ABSTAIN).constructive.outcome is Outcome.CANNOT_JUDGE
     assert town_verdict(two, ABSTAIN).constructive.outcome is Outcome.CANNOT_JUDGE
     for name in ("Jordan", "Sam"):

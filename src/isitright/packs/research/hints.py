@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -22,8 +23,10 @@ from isitright.packs.research.runs import (
     squash,
 )
 from isitright.packs.research.support import (
+    MINUS,
     NUMBER_AFTER,
     NUMBER_BEFORE,
+    NUMBER_FORM,
     NUMBER_TOKEN,
     mentions_value,
 )
@@ -237,7 +240,7 @@ def _alternative_value(value: str, kind: AnswerKind, context: str) -> str | None
     if kind == "number":
         if _year_like(value):
             return str(int(value) + 3)
-        digits = value.replace(",", "")
+        digits = value.replace(",", "").replace(MINUS, "-")
         try:
             number = float(digits)
         except ValueError:
@@ -471,6 +474,97 @@ def stands_in(text: str, quote: str, value: str, kind: AnswerKind) -> bool:
         ):
             return True
     return False
+
+
+_NO_NAME = frozenset(
+    re.findall(
+        r"\w+",
+        "a an the this that these those he she they it we you i who which what one none no "
+        "nobody noone nothing neither nor someone somebody anyone anybody everyone everybody "
+        "another each both all some any not",
+    )
+)
+"""Words that stand where a name would without naming anyone: no value of a `string` claim."""
+_MONTH = r"[A-Za-z]{3,9}\.?"
+_DATE_FORM = (
+    rf"\d{{4}}-\d{{2}}-\d{{2}}|{_MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}"
+    rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH},?\s+\d{{4}}|\d{{4}}"
+)
+
+
+@dataclass(frozen=True)
+class Restatement:
+    """The quoted claim found with another value in its place."""
+
+    value: str
+    unambiguous: bool
+    """The whole sentence with a value of the answer type in the value's place; otherwise part
+    of a sentence, or words that may not be a value of that kind: uncertain."""
+
+
+def restatements(text: str, quote: str, value: str, kind: AnswerKind) -> list[Restatement]:
+    """Where ``text`` states ``quote`` with another value in place of ``value`` and nothing else
+    changed: a lexical comparison, not an extraction of meaning. A quotation that is only the
+    value has no claim to compare. Part of a sentence counts, as uncertain, only when the
+    quotation has at least two words beside the value and articles (`was scheduled`, not `by`)."""
+    found = value_locations(quote, value, kind)
+    if len(found) != 1 or only_the_value(quote, value):
+        return []
+    before, after = quote[: found[0].start()], quote[found[0].end() :]
+    context = normalize(f"{before} {after}", "string") or ""
+    if kind == "number":
+        slot = f"(?:{NUMBER_FORM})"
+    elif kind == "date":
+        slot = f"(?:{_DATE_FORM})"
+    else:
+        slot = r"[\w'\u2019-]+" + r"\s+[\w'\u2019-]+" * (len(value.split()) - 1)
+
+    def literal(piece: str) -> str:
+        parts = [re.escape(p) for p in piece.split()]
+        lead = r"\s+" if piece[:1].isspace() and parts else ""
+        trail = r"\s+" if piece[-1:].isspace() else ""
+        return lead + r"\s+".join(parts) + trail
+
+    pattern = f"(?=({literal(before)}({slot}){literal(after)}))"
+    out: list[Restatement] = []
+    for match in re.finditer(pattern, text, re.IGNORECASE):
+        start, end = match.span(1)
+        at, stop = match.span(2)
+        other = match.group(2)
+        if _cuts_a_word(text, start) or _cuts_a_word(text, end):
+            continue
+        key = normalize(other, kind)
+        if key is None or key == normalize(value, kind):
+            continue
+        if kind == "string" and any(w.casefold() in _NO_NAME for w in other.split()):
+            continue
+        if kind == "number" and not _stands_as(text, at, stop, other, kind):
+            continue
+        whole = _starts_a_sentence(text, start) and (
+            quote.rstrip().endswith((".", "!", "?")) or _ends_a_sentence(text, end)
+        )
+        shaped = kind != "string" or all(
+            theirs[:1].isupper() and ours[:1].isupper()
+            for theirs, ours in zip(other.split(), value.split(), strict=True)
+        )
+        if not whole and len(context.split()) < 2:
+            continue
+        out.append(Restatement(other, whole and shaped))
+    return out
+
+
+def _starts_a_sentence(text: str, at: int) -> bool:
+    """Whether only space, quotes or brackets lie between ``at`` and the sentence before it. The
+    characters are walked in place: copying the text before each match would be quadratic."""
+    while at and text[at - 1] in " \t\"'\u201c(":
+        at -= 1
+    return not at or text[at - 1] in ".!?\r\n"
+
+
+def _ends_a_sentence(text: str, at: int) -> bool:
+    while at < len(text) and text[at] in " \t\"'\u201d)":
+        at += 1
+    return at == len(text) or text[at] in ".!?\r\n"
 
 
 def _whole_at_a_citation(text: str, quote: str, value: str, kind: AnswerKind) -> bool:

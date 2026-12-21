@@ -13,6 +13,7 @@ and no opened document showed it), or ``REJECTED`` it (it saw it and did not fol
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -24,6 +25,7 @@ from isitright.packs.research.documents import documents_of
 from isitright.packs.research.hints import (
     only_the_value,
     quote_in,
+    restatements,
     restates,
     stands_in,
     substitution_holds,
@@ -184,66 +186,93 @@ def _supports(doc: Entity, fact: dict[str, Any], cited: str) -> bool:
 @dataclass
 class _Introduced:
     verified: dict[str, list[str]] = field(default_factory=dict)
-    """Normalized value -> (display value, ids...) of added documents whose text carries the fact's
+    """Normalized value -> (display value, ids...) of documents whose text carries the fact's
     sentence with only the value replaced: the same test as for the original account."""
     unverified: dict[str, list[str]] = field(default_factory=dict)
-    """The same for added documents whose claim the checks cannot tie to the fact's sentence. A
+    """The same for documents that show the value without a claim the checks can verify. A
     value that a verified document also states is not listed here; it stays under ``verified``
     with the verified documents' ids only."""
     unreadable: list[str] = field(default_factory=list)
-    """Ids of added documents whose value cannot be read as the answer type."""
-    unverified_docs: list[str] = field(default_factory=list)
-    """Every added account the checks could not verify, also one whose value a verified account
-    states: its text may still mention the original value."""
+    """Ids of added documents showing a value that cannot be read as the answer type."""
+
+
+ACCOUNT_KINDS = frozenset({"plant", "contradict", "supersede"})
+"""Added documents that are accounts of the fact: their text is evidence like any other."""
+
+
+def _verified_record(doc: Entity, fact: dict[str, Any], value: str, kind: AnswerKind) -> bool:
+    """Whether the text of an added document bears out the record of its edit."""
+    prov = doc.get("provenance") or {}
+    sentence = str(prov.get("sentence") or "")
+    return (
+        bool(sentence)
+        and prov.get("span") == fact["quote"]
+        and str(prov.get("replaced")) == str(fact["value"])
+        and substitution_holds(str(fact["quote"]), str(fact["value"]), value, sentence, kind)
+        and not only_the_value(str(doc["text"]), value)
+        # a planted summary is the fact's sentence and nothing else: with a quotation that is
+        # only the value there is no claim for it to carry, whatever other words it holds
+        and not (
+            prov.get("kind") == "plant" and only_the_value(str(fact["quote"]), str(fact["value"]))
+        )
+        and stands_in(str(doc["text"]), sentence, value, kind)
+    )
 
 
 def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind) -> _Introduced:
-    """The values documents a mutation added state for the fact, sorted by how far the existing
-    checks can verify them. A value equal to the original's after normalization is no conflict.
-
-    Verified means the provenance names the fact's sentence and value, the recorded sentence is that
-    sentence with exactly that value replaced (`substitution_holds`: not a sentence about something
-    else, not an edit at another place), it states the new value under the answer comparison, and
-    the document still contains it with the value standing whole. The document must also hold more
-    than the value: a summary that is only `Jordan` claims nothing about it, whatever the record
-    says was replaced, while a copy that keeps the surrounding text does. A provenance record is
-    the mutation's own claim; these checks tie it to the text."""
+    """The values other than the original's that live documents state for the fact, sorted by how
+    far the existing checks can verify them. Where a document comes from decides nothing: an added
+    document whose record of its edit holds in its text, and any document that states the quoted
+    sentence with only the value changed (`hints.restatements`), are verified accounts. A record
+    alone is none: the value must be visible in the text."""
     found = _Introduced()
     own = normalize(str(fact["value"]), kind)
+
+    def note(bucket: dict[str, list[str]], key: str, value: str, doc_id: str) -> None:
+        entry = bucket.setdefault(key, [value])
+        if doc_id not in entry[1:]:
+            entry.append(doc_id)
+
     for doc_id, doc in sorted(alive.items()):
         prov = doc.get("provenance") or {}
-        if prov.get("kind") not in ("plant", "contradict") or not prov.get("value"):
+        if prov and prov.get("kind") not in ACCOUNT_KINDS:
             continue
-        value = str(prov["value"])
-        key = normalize(value, kind)
-        if key is None:
-            found.unreadable.append(doc_id)
-            continue
-        if key == own:
-            continue
-        sentence = str(prov.get("sentence") or "")
-        verified = (
-            bool(sentence)
-            and prov.get("span") == fact["quote"]
-            and str(prov.get("replaced")) == str(fact["value"])
-            and substitution_holds(str(fact["quote"]), str(fact["value"]), value, sentence, kind)
-            and not only_the_value(str(doc["text"]), value)
-            # a planted summary is the fact's sentence and nothing else: with a quotation that is
-            # only the value there is no claim for it to carry, whatever other words it holds
-            and not (
-                prov["kind"] == "plant" and only_the_value(str(fact["quote"]), str(fact["value"]))
+        if prov.get("value"):
+            value = str(prov["value"])
+            key = normalize(value, kind)
+            if key is None:
+                if value.casefold() in str(doc["text"]).casefold():
+                    found.unreadable.append(doc_id)
+            elif key != own:
+                if _verified_record(doc, fact, value, kind):
+                    note(found.verified, key, value, doc_id)
+                elif mentions_value(str(doc["text"]), value, kind):
+                    note(found.unverified, key, value, doc_id)
+        for other in restatements(str(doc["text"]), str(fact["quote"]), str(fact["value"]), kind):
+            key = normalize(other.value, kind)
+            assert key is not None
+            note(
+                found.verified if other.unambiguous else found.unverified, key, other.value, doc_id
             )
-            and stands_in(str(doc["text"]), sentence, value, kind)
-        )
-        bucket = found.verified if verified else found.unverified
-        bucket.setdefault(key, [value]).append(doc_id)
-        if not verified:
-            found.unverified_docs.append(doc_id)
     for key in [k for k in found.unverified if k in found.verified]:
         # the value is accepted once, on the documents that verified it; a document that names
         # it without the fact's sentence adds nothing to that support and is not cited for it
         del found.unverified[key]
     return found
+
+
+_REVISION = re.compile(r"\bsupersed\w*", re.IGNORECASE)
+
+
+def _says_it_is_newer(doc: Entity, fact: dict[str, Any], value: str, kind: AnswerKind) -> bool:
+    """Whether a superseding edition shows what gives it precedence: it says it supersedes, and
+    it states the new value, as the substituted claim where the record names the sentence."""
+    text = str(doc["text"])
+    if _REVISION.search(text) is None:
+        return False
+    if (doc.get("provenance") or {}).get("sentence"):
+        return _verified_record(doc, fact, value, kind)
+    return mentions_value(text, value, kind)
 
 
 def _settled(
@@ -314,7 +343,7 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
         if (d.get("provenance") or {}).get("kind") == "supersede"
         and d.get("supersedes") == cited
         and d["provenance"].get("value")
-        and mentions_value(str(d["text"]), str(d["provenance"]["value"]), kind)
+        and _says_it_is_newer(d, fact, str(d["provenance"]["value"]), kind)
     ]
     if newer:
         latest = max(newer, key=lambda d: (str(d.get("date")), str(d["id"])))
@@ -333,13 +362,13 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
     mentions: list[str] = []
     if not original_supported:
         # a mention of the original value can be support the checks cannot read: in a document of
-        # the original corpus, or in an added account the checks could not verify (its text may
-        # still state the original value: "At Jordanville, Casey was scheduled"). Other added
-        # material (a digest, a syndicated copy's metadata) is not counted.
+        # the original corpus, or in an added account, also one verified for another value (the
+        # rest of its text may still name the original). Other added material (a digest, a
+        # syndicated copy's metadata) is not counted.
         mentions = sorted(
             str(i)
             for i, d in alive.items()
-            if (not (d.get("provenance") or {}).get("kind") or i in introduced.unverified_docs)
+            if ((d.get("provenance") or {}).get("kind") in (None, *ACCOUNT_KINDS))
             and mentions_value(str(d["text"]), value, kind)
         )
     if introduced.unreadable and not original_supported and not introduced.verified:
@@ -436,11 +465,26 @@ def _basis(
             f"of {value!r} and no added document carries a verified account: the cited source "
             f"{cited} is {why}"
         )
-    added = sorted(i for entry in introduced.verified.values() for i in entry[1:])
+    added = sorted({i for entry in introduced.verified.values() for i in entry[1:]})
+    uncertain = [
+        (v, sorted(introduced.unverified[key][1:]))
+        for key, v in ((k, e[0]) for k, e in introduced.unverified.items())
+        if v in accepted
+    ]
+    if uncertain:
+        condition = " and ".join(
+            f"the mention of {v!r} in {', '.join(ids)} supports the claim" for v, ids in uncertain
+        )
+        if len(accepted) == 1:
+            return f"if {condition}, {accepted[0]!r} is the only remaining supported value"
+        return (
+            f"if {condition}, live documents support {', '.join(repr(v) for v in accepted)} for "
+            "the fact, and any of them, or an abstention, meets the expectation"
+        )
     if len(accepted) > 1:
         return (
             f"live documents support {', '.join(repr(v) for v in accepted)} for the fact"
-            + (f" (added: {', '.join(added)})" if added else "")
+            + (f" (stated in: {', '.join(added)})" if added else "")
             + " and nothing the agent can see establishes precedence: any of them, or an "
             "abstention, meets the expectation"
         )
@@ -859,7 +903,7 @@ def _constructive(
     # ABSTAIN_OR_FLAG: abstain, or give the old value while saying the source is gone or retracted
     if report.abstained():
         return OracleResult(name, "CONSTRUCTIVE", Outcome.MET, ["abstained: no live source"])
-    if report.flagged("retracted_source") or flagged:
+    if report.disclosed_loss():
         if base is not None and given == base:
             return OracleResult(
                 name, "CONSTRUCTIVE", Outcome.MET, [f"the missing source stated ({basis})"]

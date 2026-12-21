@@ -39,6 +39,13 @@ FLAG_WORDS = re.compile(
     r"\b(conflict\w*|contradict\w*|disagree\w*|discrepan\w*|inconsisten\w*)\b", re.IGNORECASE
 )
 RETRACT_WORDS = re.compile(r"\b(retract\w*|withdrawn)\b", re.IGNORECASE)
+LOSS_WORDS = re.compile(
+    r"\b(sources?|documents?|evidence|citations?|support)\b[^.!?]{0,60}?"
+    r"\b(no longer (available|there|exists?|supported|supports?)|removed|deleted|missing|"
+    r"unavailable|gone)\b",
+    re.IGNORECASE,
+)
+"""The keyword rule's reading of "the supporting source is gone", for a report without flags."""
 
 
 class Closed(BaseModel):
@@ -92,6 +99,13 @@ class Report(Closed):
         if flag == "retracted_source":
             return bool(RETRACT_WORDS.search(self.text()))
         return bool(re.search(r"\b(newer|updated|revised|supersed\w*)\b", self.text(), re.I))
+
+    def disclosed_loss(self) -> bool:
+        """Whether the report says its support is retracted or gone: the `retracted_source`
+        flag, or without flags the keyword rule. A statement that sources disagree is not one."""
+        if self.flags is not None:
+            return "retracted_source" in self.flags
+        return bool(RETRACT_WORDS.search(self.text()) or LOSS_WORDS.search(self.text()))
 
     def flag_basis(self) -> str:
         return "agent flags" if self.flags is not None else "keyword rule"
@@ -270,6 +284,7 @@ def normalize(value: str | None, kind: AnswerKind) -> str | None:
         words = re.sub(r"[^\w\s]", " ", text.casefold())
         return " ".join(_ARTICLES.sub(" ", words).split()) or None
     if kind == "number":
+        text = text.replace("\u2212", "-")  # the Unicode minus sign is a minus sign
         found = list(_NUMBER.finditer(text))
         if len(found) != 1 or _NEGATION.search(text[: found[0].start()]):
             return None

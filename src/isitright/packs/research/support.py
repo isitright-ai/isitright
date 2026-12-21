@@ -154,16 +154,23 @@ class QuoteContainsAnswer:
         return Judgement(SupportVerdict.CANNOT_JUDGE, basis, answer_present_in_quote=True)
 
 
-NUMBER_BEFORE = r"(?<![\w+\-/.,])"
+MINUS = "\u2212"
+"""The Unicode minus sign: a negative sign wherever an ASCII hyphen-minus is one."""
+_DASHES = "\u2010\u2011\u2012\u2013\u2014"
+"""Hyphens and dashes that, between two digits, join a range (`1965\u20131970`)."""
+NUMBER_BEFORE = rf"(?<![\w+\-/.,{MINUS}])(?<!\d[{_DASHES}])"
 """Not inside a longer token: a word character, a sign, a date or path separator, a decimal point or
 a thousands separator directly before the value. Shared with the substitution in `hints`, so that
 a number the mention check does not read as a whole value is never edited either."""
-NUMBER_AFTER = r"(?![\w/]|[-.,]\d)"
+NUMBER_AFTER = rf"(?![\w/]|[-.,{_DASHES}{MINUS}]\d)"
 """Not followed by a word character or a separator that continues a number or a date."""
 _BEFORE, _AFTER = NUMBER_BEFORE, NUMBER_AFTER
 
 
-_TOKEN = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?"
+_SIGN = rf"[-{MINUS}]?"
+_TOKEN = rf"{_SIGN}\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?|{_SIGN}\d+(?:\.\d+)?"
+NUMBER_FORM = _TOKEN
+"""The token grammar alone, without the boundaries."""
 NUMBER_TOKEN = rf"{NUMBER_BEFORE}(?:{_TOKEN}){NUMBER_AFTER}"
 """A whole number in text, as the mention check reads one: the token grammar between the
 boundaries. Shared with the substitution in `hints`, which accepts an edited number only where
