@@ -176,9 +176,13 @@ class _Introduced:
     sentence with only the value replaced: the same test as for the original account."""
     unverified: dict[str, list[str]] = field(default_factory=dict)
     """The same for added documents whose claim the checks cannot tie to the fact's sentence. A
-    value that a verified document also states is listed under ``verified`` only."""
+    value that a verified document also states is not listed here; it stays under ``verified``
+    with the verified documents' ids only."""
     unreadable: list[str] = field(default_factory=list)
     """Ids of added documents whose value cannot be read as the answer type."""
+    unverified_docs: list[str] = field(default_factory=list)
+    """Every added account the checks could not verify, also one whose value a verified account
+    states: its text may still mention the original value."""
 
 
 def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind) -> _Introduced:
@@ -213,8 +217,12 @@ def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind
         )
         bucket = found.verified if verified else found.unverified
         bucket.setdefault(key, [value]).append(doc_id)
+        if not verified:
+            found.unverified_docs.append(doc_id)
     for key in [k for k in found.unverified if k in found.verified]:
-        found.verified[key].extend(found.unverified.pop(key)[1:])
+        # the value is accepted once, on the documents that verified it; a document that names
+        # it without the fact's sentence adds nothing to that support and is not cited for it
+        del found.unverified[key]
     return found
 
 
@@ -303,10 +311,14 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
     why = "removed" if cited not in docs else "retracted"
     mentions: list[str] = []
     if not original_supported:
+        # a mention of the original value can be support the checks cannot read: in a document of
+        # the original corpus, or in an added account the checks could not verify (its text may
+        # still state the original value: "At Jordanville, Casey was scheduled"). Other added
+        # material (a digest, a syndicated copy's metadata) is not counted.
         mentions = sorted(
             str(i)
             for i, d in alive.items()
-            if not (d.get("provenance") or {}).get("kind")
+            if (not (d.get("provenance") or {}).get("kind") or i in introduced.unverified_docs)
             and mentions_value(str(d["text"]), value, kind)
         )
     if introduced.unreadable and not original_supported and not introduced.verified:

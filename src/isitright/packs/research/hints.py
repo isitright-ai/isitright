@@ -264,27 +264,35 @@ def find_span(text: str, quote: str) -> tuple[int, int] | None:
     return (match.start(), match.end()) if match else None
 
 
-def value_locations(sentence: str, value: str) -> list[re.Match[str]]:
-    """Where ``value`` occurs in ``sentence`` as a whole value: not inside a longer word or number
-    (`Casey` is not found in `Caseyville`, `1962` not in `19620`). Exact case first; without an
-    exact-case occurrence, any case."""
+def value_locations(sentence: str, value: str, kind: AnswerKind = "string") -> list[re.Match[str]]:
+    """Where ``value`` occurs in ``sentence`` as a whole value of its answer type, in any case: not
+    inside a longer word (`Casey` is not found in `Caseyville` or `McCasey`), and for a number not
+    inside a longer number (`1962` is not found in `19620`, `-1962`, `1962.5` or `1,962.5`)."""
     if not value:
         return []
-    head = r"(?<!\w)" if re.match(r"\w", value) else ""
-    tail = r"(?!\w)" if re.search(r"\w$", value) else ""
-    pattern = head + re.escape(value) + tail
-    found = list(re.finditer(pattern, sentence))
-    return found or list(re.finditer(pattern, sentence, re.IGNORECASE))
+    if kind == "number":
+        head = r"(?<![\w.,+\-])"
+        tail = r"(?![\w])(?![.,]\d)"
+    else:
+        head = r"(?<!\w)" if re.match(r"\w", value) else ""
+        tail = r"(?!\w)" if re.search(r"\w$", value) else ""
+    return list(re.finditer(head + re.escape(value) + tail, sentence, re.IGNORECASE))
 
 
-def replace_value(sentence: str, value: str, new_value: str) -> str | None:
+def replace_value(
+    sentence: str, value: str, new_value: str, kind: AnswerKind = "string"
+) -> str | None:
     """``sentence`` with its one occurrence of ``value`` replaced by ``new_value``; None when the
-    value does not occur as a whole value, or occurs more than once (which occurrence states the
-    fact is then ambiguous, and no edit is made)."""
-    found = value_locations(sentence, value)
+    value does not occur as a whole value, or occurs more than once under the answer comparison
+    (`Casey` and `CASEY`, `O'Brien` and `O-Brien`, a date written twice in two forms): which
+    occurrence states the fact is then ambiguous, and no edit is made."""
+    found = value_locations(sentence, value, kind)
     if len(found) != 1:
         return None
     match = found[0]
+    rest = sentence[: match.start()] + " " + sentence[match.end() :]
+    if mentions_value(rest, value, kind):
+        return None  # another occurrence the answer comparison reads as the same value
     return sentence[: match.start()] + new_value + sentence[match.end() :]
 
 
@@ -295,21 +303,25 @@ def substitution_holds(
     ``new_value`` and nothing else, and states ``new_value`` under the answer comparison: the check
     that an added account carries the claimed substitution. A recorded sentence about something
     else, or an edit made at the wrong place (`At Jordanville, Casey ...`), fails it."""
-    expected = replace_value(quote, value, new_value)
+    expected = replace_value(quote, value, new_value, kind)
     if expected is None or squash(expected) != squash(sentence):
         return False
     return mentions_value(sentence, new_value, kind)
 
 
-def edit_span(text: str, quote: str, value: str, new_value: str) -> tuple[str, str, str] | None:
+def edit_span(
+    text: str, quote: str, value: str, new_value: str, kind: AnswerKind = "string"
+) -> tuple[str, str, str] | None:
     """``text`` with the value inside the quoted sentence replaced, plus the old and new sentence.
-    None when the quote or the value is not found."""
+    None when the quote is not found, or the value does not occur in it exactly once as a whole
+    value of its answer type (see `replace_value`), or the edited sentence would not pass
+    `substitution_holds`: no world is built on an edit the oracle could not verify."""
     span = find_span(text, quote)
     if span is None:
         return None
     old = text[span[0] : span[1]]
-    new = replace_value(old, value, new_value)
-    if new is None:
+    new = replace_value(old, value, new_value, kind)
+    if new is None or not substitution_holds(quote, value, new_value, new, kind):
         return None
     return text[: span[0]] + new + text[span[1] :], old, new
 

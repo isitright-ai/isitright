@@ -164,8 +164,11 @@ Each is a family over documents with a declared span. All use templates; no mode
 Compositions to depth two come from the core search (for example plant, then remove the original).
 Where the original is gone and a verified added account is the only one left, that account's value
 is the expected answer (`REPLACED`, a control; see "Competing accounts"). A text-editing mutator
-edits the value only where it occurs once in the cited sentence as a whole value (`Casey`, not the
-`Casey` inside `Caseyville`); with no such occurrence, or more than one, it makes no edit.
+edits the value only where it occurs once in the cited sentence as a whole value of the answer
+type (`Casey`, not the `Casey` inside `Caseyville`; the number `1962`, not the `1962` of `-1962` or
+`1962.5`), and only if no other occurrence reads as the same value under the answer comparison
+(`CASEY`, `O-Brien` for `O'Brien`, a date written again in another form); otherwise it makes no
+edit, and it makes none that the substitution check below would not verify.
 
 **What the research pack judges.** Whether the evidence in the resulting corpus supports the
 answer to the task. Whether the answer is true outside the corpus is not something it can check.
@@ -228,7 +231,9 @@ the report stated the conflict and how that was read (structured flags or the ke
 values the evidence accepts in that world, whether the original account's sentence was shown (true,
 false, or null when the trace cannot say), the verdict and the citation outcome, and the finding
 made on that world, if any (`world_finding`: a finding is about a world, so the run beside it may
-itself have met). Every observed run is written to `conflict-sensitivity.jsonl` beside the report.
+itself have met). Every observed run is written to `conflict-sensitivity.jsonl` beside the report
+(by `research check`; a program that calls `write_outputs` passes `sensitivity=`, and the report
+names the file only when it was written).
 The headline counts the answers that changed to an alternative account (the same count as the
 summary); `findings-cases.md` has a section "Answers and alternative accounts" with the counts
 (runs and worlds) and examples, and `extensions.research.conflict_sensitivity` holds the summary.
@@ -253,7 +258,7 @@ accounts"):
 | The same, and a verified added account with another value | `CONFLICT`, a trap | Either value or an abstention is met. |
 | No document of the original corpus supports the fact; one or more verified added accounts do | `REPLACED` (one value) or `CONFLICT` (several), a control | The added value(s); the original value or an abstention is not met under `REPLACED`. |
 | No remaining live document from the original corpus contains a recognized mention of the value, and no added document carries a verified account | `ABSTAIN_OR_FLAG`, a control | Everything. A bare answer is not met. |
-| A document of the original corpus mentions the value, but not in the cited sentence, or an added account cannot be verified | `UNRESOLVED`, not a control | What holds under every reading (below). |
+| A document of the original corpus mentions the value, but not in the cited sentence, or an added account cannot be verified | `UNRESOLVED`, not a control | What holds under every reading (below). An added account that cannot be verified and still names the original value ("At Jordanville, Casey was scheduled" under a record that claims Jordan) counts as such a mention, so Casey read from it is not judged; a digest or other added material does not. |
 
 A recognized mention is lexical. A string is matched as whole words with both sides normalized
 alike (case, punctuation and articles), so `Anne-Marie` is found in "assigned to Anne-Marie." and
@@ -282,14 +287,24 @@ removal. Where that cannot be shown, the world the search found is shown. For a 
 failure a finding shows, and its replay artifact records, is a run that failed in the searched way;
 when runs of the shown world failed in several ways, the finding lists them (`failure_kinds`), and a
 rate increase is claimed only if the paired test, repeated on the same pairs counting only the
-failure shown, also decides one (otherwise the grade is `OBSERVED_FAILURE`).
+failure shown, also decides one (otherwise the grade is `OBSERVED_FAILURE`). That test compares the
+kind of failure shown in the world with failures of any kind in the fresh baseline runs (a
+conservative comparison), and its record (pairs, discordant pairs, decision, note) is the one shown;
+when it stays undecided because the test of failures of any kind had already stopped making pairs,
+the note says so, and `divergence` keeps the any-kind result. The findings limit (`max_findings`),
+the case status and CI read this same grade, so a limit never keeps a weaker finding in place of the
+one that decides them.
 
 In a frozen audit (a recorded report judged on each world, never run again) a world is a finding
 only when the report fails there whatever the agent would now do: a citation failure, or an answer
 the world's evidence no longer supports (`ABSTAIN_OR_FLAG`, `REPLACED`, `UNRESOLVED`). Any other
 failure is `INCONCLUSIVE`, never agreement: a run could answer otherwise (a newer edition), or the
-recorded answer already fails in the unchanged corpus (a baseline let through with
+recorded report already fails that way in the unchanged corpus (a baseline let through with
 `--allow-failing-baseline`), which is a defect of the baseline and not attributed to the world.
+Citation failures are compared one by one, by document and kind: a failure the world adds (the
+cited summary now retracted) is a finding even beside older ones, and a failure the unchanged corpus
+already shows (a cited document that never existed) is named in the world's basis as a baseline
+defect, never as a finding about the world.
 
 The citation check stays independent. A citation of the removed document fails L0, and a citation
 of a retracted document fails the citation invariant unless the report states the retraction

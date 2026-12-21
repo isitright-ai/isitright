@@ -54,7 +54,13 @@ def _plan(
     )
     if not new:
         return None
-    edited = edit_span(str(doc["text"]), str(args["quote"]), str(args["value"]), str(new))
+    edited = edit_span(
+        str(doc["text"]),
+        str(args["quote"]),
+        str(args["value"]),
+        str(new),
+        args.get("answer_type") or "string",
+    )
     if edited is None:
         return None
     return dict(args), doc, str(new), edited[0], edited[2]

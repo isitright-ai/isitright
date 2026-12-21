@@ -27,9 +27,15 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   fact's sentence with exactly that value replaced, and must state the new value; an account that
   fails this (a sentence about something else, an edit at another place) is not support.
 - Text-editing mutators replace the value only at its one whole-value occurrence in the cited
-  sentence: `Casey` is no longer replaced inside `Caseyville`, and a sentence that holds the value
-  twice gets no edit. Before, the first matching substring was replaced, which could rename
-  another word and leave the fact unchanged while the world counted it as replaced.
+  sentence, by the answer type: `Casey` is no longer replaced inside `Caseyville`, a number not
+  inside `-1962` or `1962.5`, and a sentence that holds the value twice under the answer comparison
+  (`Casey` and `CASEY`, a date in two forms) gets no edit; neither does an edit the substitution
+  check would not verify (`plant`, `contradict` and `supersede` alike). Before, the first matching
+  substring was replaced, which could rename another word and leave the fact unchanged while the
+  world counted it as replaced.
+- An added account that cannot be verified but still names the original value keeps that value
+  uncertain: an agent that reads Casey from "At Jordanville, Casey was scheduled ..." is not judged
+  (it was not met). A digest or other added material is not read as a mention.
   - Both accounts live (`CONFLICT`, now a trap): either supported value is met, with or without the
     conflict stated, and so is an abstention; a value no account supports is not met. Before 0.9
     (`KEEP_OR_FLAG`) the original value was met and the added value was not met unless the conflict
@@ -48,10 +54,10 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
     which now carries its `readings`). With several unverified accounts, each may support the fact
     or not on its own; the readings cover every combination's verdict (none, each alone, all, all
     but each), so adding one more uncertain document never turns an abstention into a pass. A value
-    stated by a verified and an unverified document counts once. `UNDEFINED` remains for an added
-    value that cannot be read as the answer type. An answer no reading accepts is not met; what
-    depends on the reading is `CANNOT_JUDGE` with the reason. Such a world is never a reached
-    control.
+    stated by a verified and an unverified document counts once, on the verified documents only.
+    `UNDEFINED` remains for an added value that cannot be read as the answer type. An answer no
+    reading accepts is not met; what depends on the reading is `CANNOT_JUDGE` with the reason. Such
+    a world is never a reached control.
   - An abstention is deliberate: an answer saying it cannot answer. A missing or blank answer, or a
     completed run with no report at all, is no abstention and is not judged (`CANNOT_JUDGE`); before,
     it counted as an abstention and could be met. Subject errors and timeouts stay errors.
@@ -64,9 +70,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   claims were shown, whether the original account's sentence was shown, the values the evidence
   accepts, whether the report stated the conflict and on what basis, the verdict, the citation
   outcome and the finding about the run's world (`world_finding`). Every observed run is written to
-  `conflict-sensitivity.jsonl`. The headline counts the answers that changed to an alternative
-  account (the same count as the summary); `findings-cases.md` has a section "Answers and
-  alternative accounts"; `extensions.research.conflict_sensitivity` holds counts and examples.
+  `conflict-sensitivity.jsonl` (`write_outputs(..., sensitivity=...)`); a report names that file,
+  or `cannot-judge.jsonl`, only when it was written. The headline counts the answers that changed
+  to an alternative account (the same count as the summary); `findings-cases.md` has a section
+  "Answers and alternative accounts"; `extensions.research.conflict_sensitivity` holds counts and
+  examples.
   Observations only: no finding, control, CI failure or eval case by themselves, and no causal
   claim (a stochastic agent's baseline answers are listed beside them). `cannot-judge.jsonl`
   holds only runs not judged; its rows gain `behavior`, `answer_changed` and `baseline_answer`.
@@ -74,8 +82,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   account remains, is a finding; a world where the recorded answer cannot be judged is
   `INCONCLUSIVE`, and so is one where it fails without that holding whatever the agent would now
   do (a newer edition), or where it already fails in the unchanged corpus (a baseline let through
-  with `--allow-failing-baseline`); before, such a world counted as agreement. A case (live or
-  frozen) whose mutated worlds give no usable judged evidence, including only worlds no recorded
+  with `--allow-failing-baseline`); before, such a world counted as agreement. Citation failures
+  are compared one by one with the unchanged corpus, by document and kind: one the world adds is a
+  finding beside older ones; one already there is named as a baseline defect and is no longer a
+  finding about every world. A case (live or frozen) whose mutated worlds give no usable judged
+  evidence, including only worlds no recorded
   query could retrieve, is `INCONCLUSIVE`. `--screen` takes no world with competing or unresolved
   accounts as right unchanged.
 - A citation of a retracted document fails the citation invariant unless the report states the
@@ -90,7 +101,10 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   a run that failed in the searched way (before, an errored run or a run failing in another way
   could be recorded); `divergence.failure_kinds` lists the kinds of failure, and with more than one
   a rate increase is claimed only if the paired test, repeated on the same pairs for the kind
-  shown, decides one.
+  shown, decides one. That test compares the kind shown in the world with failures of any kind in
+  the baseline, and its note says so and why it stopped. `max_findings`, the case status and CI
+  read this same grade, so the limit no longer keeps a finding graded on failures of any kind in
+  place of one whose own kind of failure decides a rate increase.
 - `research replay` runs the subject again only for a built-in stand-in it can rebuild exactly,
   parameters included (`mixed(0.9)` is rebuilt as `Mixed(0.9)`, `careful(k=2)` as `Careful(k=2)`,
   read as plain numbers), and the replay artifact promises that rerun only then: an agent of your

@@ -186,10 +186,20 @@ def test_research_minimization_does_not_count_an_errored_run_as_passing() -> Non
         _change(_set("documents", doc, "title", "two"), name="two"),
     )
 
+    from isitright.core.oracles import Outcome
+    from isitright.packs.research.oracle import Expect
+
+    # the failure minimization must reproduce (only the fields its signature reads)
+    failure = SimpleNamespace(
+        expectation=SimpleNamespace(kind=Expect.KEEP),
+        constructive=SimpleNamespace(outcome=Outcome.NOT_MET),
+        invariant=SimpleNamespace(outcome=Outcome.MET, messages=[]),
+    )
+
     class Runner:
         def run(self, target: Any, tag: str, after_search: bool = False) -> Any:
             if len(target.world.path) == 2:
-                target.result.judged.append(SimpleNamespace(expectation=None))
+                target.result.judged.append(failure)
                 return SimpleNamespace(outcome=BAD)
             return SimpleNamespace(outcome=ERRORED)
 
@@ -200,8 +210,8 @@ def test_research_minimization_does_not_count_an_errored_run_as_passing() -> Non
         None,  # type: ignore[arg-type]
         [GOOD, ERRORED],
         None,
-        None,
         Budget(),
+        failure,  # type: ignore[arg-type]
     )
     assert record["status"] == "INCONSISTENT" and len(final.path) == 2
     assert record["reference_basis"].startswith("0 failed of 1 judged baseline runs")

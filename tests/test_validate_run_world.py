@@ -683,8 +683,9 @@ def test_the_research_minimization_checks_each_subset(monkeypatch: pytest.Monkey
         None,  # type: ignore[arg-type]
         [],
         None,
-        None,
         Budget(),
+        # no failure to compare with: minimization is captured before any run
+        None,  # type: ignore[arg-type]
     )
     empty = World(audit.base.state.evolve(collections={"documents": ()}))
     assert seen["valid"](audit.base) is ValidityStatus.VALID

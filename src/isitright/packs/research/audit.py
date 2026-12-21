@@ -59,6 +59,7 @@ from isitright.core.stochastic import (
     EvidenceGrade,
     PairedRuns,
     RunOutcome,
+    Stability,
     SubjectRunner,
     count,
     counted,
@@ -758,9 +759,11 @@ class ResearchAudit:
         budget: Budget,
     ) -> list[Finding]:
         def kind(found: Disagreement) -> tuple[bool, bool, bool]:
+            # the grade the finding will carry (for the kind of failure it shows), not the grade
+            # of failures of any kind: the cap must keep what decides the case and CI
             wr = results[found.candidate.world.fingerprint()]
             return (
-                not subject.stochastic or grade_of(wr.sequential) is EvidenceGrade.RATE_INCREASE,
+                not subject.stochastic or _effective_grade(wr) is EvidenceGrade.RATE_INCREASE,
                 ValidityTier.DOMAIN_VALIDATED in found.validity.tiers,
                 self.spec.fault_model(found.candidate.world.path) == "UNDECLARED",
             )
@@ -861,17 +864,18 @@ class ResearchAudit:
         grade of the searched one. A minimized world that does not reproduce is not shown."""
         case_id = f"{self.task.id}:{subject.label.name}"
         original = results[world.fingerprint()]
-        kind = original.judged[0].expectation.kind if original.judged else None
         found_grade = grade_of(original.sequential) if subject.stochastic else None
         final = world
         minimization: dict[str, Any] = {"minimized": False}
-        if minimize and budget.can_run_after_search():
-            found = next((v for v in original.judged if v.outcome is Outcome.NOT_MET), None)
+        # A world is a finding because a run of it failed, and every failed run is a judged
+        # verdict whose outcome is NOT_MET (an invariant failure makes the verdict NOT_MET; an
+        # errored run fails nothing): the searched world always has a not-met verdict.
+        searched_failure = next((v for v in original.judged if v.outcome is Outcome.NOT_MET), None)
+        if minimize and budget.can_run_after_search() and searched_failure is not None:
             final, minimization = self._minimize(
-                world, subject, baseline, baseline_outcomes, fact, kind, budget, found
+                world, subject, baseline, baseline_outcomes, fact, budget, searched_failure
             )
         shown_world, shown = world, original
-        searched_failure = next((v for v in original.judged if v.outcome is Outcome.NOT_MET), None)
         if final.fingerprint() != world.fingerprint():
             still = surviving_path(final.path, final, self.state)
             tested = WorldResult(final, self.spec.validate_shown(self.state, final.state, still))
@@ -981,7 +985,13 @@ class ResearchAudit:
             validity=validity_record(shown.validity, shown.unobservable),
             fault_model=self.spec.fault_model(shown_world.path),
             oracles=_oracle_records(worst),
-            stability=stability_sequential(shown.paired_baseline, shown.outcomes, k, test)
+            stability=_explain_kind_test(
+                stability_sequential(shown.paired_baseline, shown.outcomes, k, test),
+                failure_signature(worst) if worst is not None else None,
+                shown.sequential,
+            )
+            if test is not None and category_grade is not None
+            else stability_sequential(shown.paired_baseline, shown.outcomes, k, test)
             if test is not None
             else stability_counts_only(baseline_outcomes, shown.outcomes, k)
             if subject.stochastic
@@ -1062,10 +1072,12 @@ class ResearchAudit:
         baseline: RecordedRun,
         baseline_outcomes: list[RunOutcome],
         fact: dict[str, Any] | None,
-        kind: Expect | None,
         budget: Budget,
-        found: Judged | None = None,
+        found: Judged,
     ) -> tuple[World, dict[str, Any]]:
+        """A smaller world that fails the same way as ``found``, the searched world's first
+        not-met verdict (its failure signature: expectation, constructive outcome and citation
+        failure categories)."""
         refused = False
         unjudged = 0
 
@@ -1086,9 +1098,8 @@ class ResearchAudit:
                 return None
             if not is_bad(executed.outcome):
                 return False
-            if found is not None:  # the same kind of failure, not merely the same expectation
-                return failure_signature(wr.judged[0]) == failure_signature(found)
-            return kind is None or wr.judged[0].expectation.kind is kind
+            # the same kind of failure, not merely the same expectation
+            return failure_signature(wr.judged[0]) == failure_signature(found)
 
         protected = _edited_documents(world, self.state)
 
@@ -1261,38 +1272,51 @@ class ResearchAudit:
                 return Evaluation(
                     Verdict.INCONCLUSIVE, validity, detail=wr, reason="unobservable_change"
                 )
-            objective = _objective(verdict)
+            # what fails here, compared failure by failure with the unchanged corpus: a citation
+            # failure by document and category, the answer by its constructive outcome
+            here = _citation_failures(verdict)
+            before = _citation_failures(unchanged) if unchanged is not None else set()
+            new_citations = here - before
+            old_citations = here & before
+            answer_fails = verdict.constructive.outcome is Outcome.NOT_MET
+            answer_failed_before = (
+                unchanged is not None and unchanged.constructive.outcome is Outcome.NOT_MET
+            )
+            new_answer_failure = (
+                answer_fails and _objective_kind(verdict) and not answer_failed_before
+            )
+            defects = [
+                f"{doc}: {category}" if doc else category for doc, category in sorted(old_citations)
+            ]
+            if answer_fails and answer_failed_before:
+                defects.append("the recorded answer already fails in the unchanged corpus")
+            if defects:
+                # visible beside the world, and never attributed to it
+                wr.not_objective = (
+                    "baseline defect(s) already present in the unchanged corpus, not attributed "
+                    f"to this world: {'; '.join(defects)}"
+                )
+            objective = bool(new_citations) or new_answer_failure
             wr.outcomes = [
                 RunOutcome(Outcome.NOT_MET if objective else Outcome.MET, violated=objective)
             ]
-            new_citation_failure = verdict.invariant.outcome is Outcome.NOT_MET and (
-                unchanged is None or unchanged.invariant.outcome is not Outcome.NOT_MET
-            )
-            pre_existing = (
-                unchanged is not None
-                and unchanged.constructive.outcome is Outcome.NOT_MET
-                and verdict.constructive.outcome is Outcome.NOT_MET
-                and not new_citation_failure
-            )
-            if objective and not pre_existing:
+            if objective:
                 return Evaluation(Verdict.DISAGREE, validity, detail=wr)
-            if verdict.constructive.outcome is Outcome.NOT_MET:
-                # the recorded answer fails here, but not in a way this world can be held to:
-                # it already fails in the unchanged corpus (a baseline the gate let through), or
-                # a run could answer otherwise (a newer edition). Never agreement.
+            if answer_fails or old_citations:
+                # the recorded report fails here, but not in a way this world can be held to: a
+                # defect it already had (a baseline the gate let through), or an answer a run
+                # could change (a newer edition). Never agreement.
                 wr.outcomes = [RunOutcome(Outcome.CANNOT_JUDGE)]
-                wr.not_objective = (
-                    "the recorded answer already fails in the unchanged corpus (the baseline "
-                    "gate was bypassed): a defect of the baseline, not attributed to this world"
-                    if pre_existing
-                    else "the recorded answer fails here, but a run could answer otherwise: only "
-                    "a run shows it"
-                )
+                if not defects:
+                    wr.not_objective = (
+                        "the recorded answer fails here, but a run could answer otherwise: only "
+                        "a run shows it"
+                    )
                 return Evaluation(
                     Verdict.INCONCLUSIVE,
                     validity,
                     detail=wr,
-                    reason="failing_baseline" if pre_existing else "not_objective",
+                    reason="failing_baseline" if defects else "not_objective",
                 )
             if verdict.constructive.outcome is Outcome.CANNOT_JUDGE:
                 # unresolved support, or no defined right answer, is no evidence that the
@@ -1692,7 +1716,7 @@ class ResearchAudit:
                 [
                     (
                         wr.outcomes,
-                        grade_of(wr.sequential) if any(is_bad(o) for o in wr.outcomes) else None,
+                        _effective_grade(wr) if any(is_bad(o) for o in wr.outcomes) else None,
                     )
                     for wr in mutated
                 ],
@@ -2193,14 +2217,32 @@ def _sensitivity_statement(row: dict[str, Any]) -> str:
 def _objective(verdict: Judged) -> bool:
     """Whether a recorded (frozen) report fails on this world whatever the agent would now do: a
     citation failure, or an answer the evidence of this world no longer supports at all (the only
-    account is gone, or replaced by another account)."""
+    account is gone, or replaced by another account). Frozen minimization uses it; the frozen
+    evaluation also compares each failure with the unchanged corpus."""
     if verdict.invariant.outcome is Outcome.NOT_MET:
         return True
-    return verdict.constructive.outcome is Outcome.NOT_MET and verdict.expectation.kind in (
+    return verdict.constructive.outcome is Outcome.NOT_MET and _objective_kind(verdict)
+
+
+def _objective_kind(verdict: Judged) -> bool:
+    """An expectation under which a failed answer fails whatever the agent would now do."""
+    return verdict.expectation.kind in (
         Expect.ABSTAIN_OR_FLAG,
         Expect.REPLACED,
         Expect.UNRESOLVED,
     )
+
+
+def _citation_failures(verdict: Judged) -> set[tuple[str, str]]:
+    """A run's citation failures as (document, category), for comparing one world with another:
+    the same document failing the same way is the same failure."""
+    if verdict.invariant.outcome is not Outcome.NOT_MET:
+        return set()
+    out: set[tuple[str, str]] = set()
+    for message in verdict.invariant.messages:
+        doc, sep, category = message.partition(": ")
+        out.add((doc, category) if sep else ("", message))
+    return out
 
 
 def _fact_mismatch(
@@ -2336,6 +2378,54 @@ def _signature_test(
         if test.add(is_bad(base), world_bad) is not Decision.CONTINUE:
             break
     return test
+
+
+def _explain_kind_test(
+    stability: Stability,
+    signature: tuple[Expect, Outcome, frozenset[str]] | None,
+    aggregate: PairedSprt | None,
+) -> Stability:
+    """The stability record of a finding whose paired test counts one kind of failure, with notes
+    that say what that test compares and why it stopped."""
+    record = stability.sequential
+    if record is None or signature is None:
+        return stability
+    kind = f"expectation {signature[0].value}, constructive {signature[1].value}" + (
+        f", citation failures {', '.join(sorted(signature[2]))}" if signature[2] else ""
+    )
+    what = (
+        f"paired test of the kind of failure shown ({kind}) in this world against failures of "
+        "any kind in the fresh baseline runs, on the pairs made for the world's own test of "
+        "failures of any kind (a conservative comparison: a baseline failure of any kind counts "
+        "against the world)"
+    )
+    if record.decision is Decision.CONTINUE:
+        ended = aggregate.decision.value if aggregate is not None else "an end"
+        why = (
+            f"undecided: no boundary was reached for this kind on the {record.pairs} pair(s), and "
+            f"no more pairs were made because the test of failures of any kind ended ({ended})"
+        )
+    else:
+        why = record.note
+    note = f"{what}; {why}"
+    flaky = "the baseline itself is flaky, which weakens any finding. "
+    return stability.model_copy(
+        update={
+            "sequential": record.model_copy(update={"note": note}),
+            "note": (flaky if stability.note.startswith(flaky) else "") + note,
+        }
+    )
+
+
+def _effective_grade(wr: WorldResult) -> EvidenceGrade:
+    """The grade a finding on this world carries as found by the search: the paired test for the
+    kind of failure it would show (its first failing run's), when its runs failed in more than one
+    way; otherwise the world's paired test. The same rule `_finding` applies to the world it shows,
+    so the findings cap, the case status and CI read one grade."""
+    failing = [j for j in wr.judged if j.outcome is Outcome.NOT_MET]
+    if len(_failure_categories(failing)) > 1:
+        return _signature_grade(wr, failure_signature(failing[0]))
+    return grade_of(wr.sequential)
 
 
 def _signature_grade(

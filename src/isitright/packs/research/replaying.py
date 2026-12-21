@@ -243,8 +243,16 @@ def write_outputs(
     (when any world had competing accounts) conflict-sensitivity.jsonl with every observed run.
 
     A finding graded ``OBSERVED_FAILURE`` gets its replay artifact but no eval case unless
-    ``include_observed``: no paired test decided that its world raises the failure rate."""
+    ``include_observed``: no paired test decided that its world raises the failure rate.
+
+    The report names a full list only when it is written here: without ``cannot_judge`` or
+    ``sensitivity``, its ``full_list`` entry is cleared rather than pointing at a missing file."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    research = report.extensions.get("research") or {}
+    for key, rows in (("cannot_judge", cannot_judge), ("conflict_sensitivity", sensitivity)):
+        summary = research.get(key)
+        if isinstance(summary, dict) and summary.get("full_list") and not rows:
+            summary["full_list"] = None
     written: list[Path] = []
     for finding in report.findings:
         number = finding.finding_id.rsplit(":", 1)[1]
