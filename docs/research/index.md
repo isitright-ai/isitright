@@ -201,7 +201,8 @@ citation is never verified. An account that fails these checks (a
 sentence about something else, an edit at another place) is not support; it is one more reading of
 an unresolved world, provided its text shows the value: a record that claims a value the text
 never states adds nothing. A newer edition takes precedence only when its text says it
-supersedes and states the claim with the new value. A planted summary or an edited
+supersedes and states the claim with the new value (where the record names no sentence, the
+whole claim in the edition's text; a mention alone leaves the value uncertain). A planted summary or an edited
 copy is such an account; it has the original's source and date, and only its id (and the
 "Summary:" title of a planted summary) differs. With the interview example of the tests (the
 original names Casey, the added account Jordan):
@@ -211,9 +212,13 @@ with only the value changed (`Jordan was scheduled for the interview.`), it is a
 value: who wrote a document decides nothing. The comparison is lexical and narrow. The match is
 certain only for a whole sentence with a value of the answer type in the value's place (for a
 name, the same number of capitalized words); part of a sentence, when the quotation has at least
-two other words, or a name written otherwise, is uncertain (`UNRESOLVED`); `Nobody`, `He` and the
-like are no names; a quotation that is only the value is compared with nothing. Paraphrases are
-not read.
+two other words, or a name written otherwise, is uncertain (`UNRESOLVED`). What stands in the
+value's place is everything between the unchanged words (`Jordan Lee` for `Casey`, `Jordan` for
+`Casey Lee`), never a part of it, and a name of another length is uncertain, not rejected.
+`Nobody`, `He`, `The` and the like are no names: they are not generated or declared as a
+replacement, not read as an alternative in a document, and not accepted in a recorded
+substitution. A quotation that is only the value is compared with nothing. Paraphrases are not
+read.
 
 | What is live | Answer | Verdict |
 |---|---|---|
@@ -235,7 +240,9 @@ live documents support (an added document states a value without the fact's sent
 original is gone and another document merely mentions its value), every reading is judged and only
 a verdict all readings give counts (`UNRESOLVED`). With several such added accounts, each may or may
 not support the fact on its own: the readings include none of them, each alone, all of them and all
-but each one, which gives every verdict that any combination would give; a value two documents
+but each one, which gives every verdict that any combination would give (the combinations
+judged are none, each alone and each beside its neighbour in a ring, so their number and size
+grow with the accounts, not with their square); a value two documents
 state counts once, and a value a verified account states is not also unverified. `UNDEFINED` is
 left for an added value that cannot be read as the answer type at all.
 

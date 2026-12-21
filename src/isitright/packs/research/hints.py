@@ -92,6 +92,11 @@ def _check_fact_span(_: EntitySchema, hint: Hint) -> None:
             raise ModelError(
                 f"hint {hint.name!r}: the alternative {alternative!r} cannot be read as a {kind}"
             )
+        if not eligible_value(str(alternative), str(hint.args["value"]), kind):
+            raise ModelError(
+                f"hint {hint.name!r}: the alternative {alternative!r} stands for no one, so it "
+                f"is no replacement for the name {hint.args['value']!r}"
+            )
         if new == old:
             raise ModelError(
                 f"hint {hint.name!r}: the alternative {alternative!r} is the value "
@@ -262,7 +267,9 @@ def _alternative_value(value: str, kind: AnswerKind, context: str) -> str | None
     words = value.split()
     pattern = r"\b[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){" + str(len(words) - 1) + r"}\b"
     for match in re.finditer(pattern, context):
-        if normalize(match.group(), kind) != normalize(value, kind):
+        if normalize(match.group(), kind) == normalize(value, kind):
+            continue
+        if eligible_value(match.group(), value, kind):
             return match.group()
     return None
 
@@ -498,59 +505,153 @@ class Restatement:
 
     value: str
     unambiguous: bool
-    """The whole sentence with a value of the answer type in the value's place; otherwise part
-    of a sentence, or words that may not be a value of that kind: uncertain."""
+    """The whole sentence with a value of the answer type in the value's place and the shape of the
+    original's (for a name the same number of capitalized words): certain. Otherwise uncertain."""
+    whole: bool = False
+    """The whole sentence, whatever the shape of the value."""
+
+
+def _name_like(value: str) -> bool:
+    words = value.split()
+    return bool(words) and all(w[:1].isupper() for w in words)
+
+
+def eligible_value(candidate: str, original: str, kind: AnswerKind) -> bool:
+    """Whether ``candidate`` may stand in for ``original``: the one rule for generated and declared
+    alternatives, for claims found in documents and for recorded substitutions. Where the original
+    is a name, words that stand for no one (`Nobody`, `He`, `The`) are no replacement."""
+    if kind != "string" or not _name_like(original):
+        return True
+    words = re.findall(r"[\w'\u2019-]+", candidate)
+    return bool(words) and not any(w.casefold() in _NO_NAME for w in words)
+
+
+_TOKEN = r"[\w'\u2019-]+"
+_TOKEN_END = re.compile(_TOKEN + "$")
+_SPACE_END = re.compile(r"\s+$")
+_TOKEN_AT = re.compile(_TOKEN)
+_SPACE_AT = re.compile(r"\s+")
+_MAX_WORDS = 6
+
+
+def _run_left(text: str, end: int, value: str) -> tuple[int, int] | None:
+    """The words that end at ``end``, as many as stand there: for a name every capitalized word
+    in a row, for another value as many words as the original has."""
+    name, count = _name_like(value), len(value.split())
+    run = _left(text, end, name, count)
+    return run if run is not None or not name else _left(text, end, False, count)
+
+
+def _left(text: str, end: int, name: bool, count: int) -> tuple[int, int] | None:
+    pos, first, taken = end, end, 0
+    while taken < (_MAX_WORDS if name else count):
+        found = _TOKEN_END.search(text, max(0, pos - 80), pos)
+        if found is None or (name and not found.group()[:1].isupper()):
+            break
+        first, taken = found.start(), taken + 1
+        gap = _SPACE_END.search(text, max(0, first - 8), first)
+        if gap is None:
+            break
+        pos = gap.start()
+    return (first, end) if taken and (name or taken == count) else None
+
+
+def _run_right(text: str, start: int, value: str) -> tuple[int, int] | None:
+    name, count = _name_like(value), len(value.split())
+    run = _right(text, start, name, count)
+    return run if run is not None or not name else _right(text, start, False, count)
+
+
+def _right(text: str, start: int, name: bool, count: int) -> tuple[int, int] | None:
+    pos, last, taken = start, start, 0
+    while taken < (_MAX_WORDS if name else count):
+        found = _TOKEN_AT.match(text, pos)
+        if found is None or (name and not found.group()[:1].isupper()):
+            break
+        last, taken = found.end(), taken + 1
+        gap = _SPACE_AT.match(text, last)
+        if gap is None:
+            break
+        pos = gap.end()
+    return (start, last) if taken and (name or taken == count) else None
+
+
+def _literal(piece: str) -> str:
+    parts = [re.escape(p) for p in piece.split()]
+    lead = r"\s+" if piece[:1].isspace() and parts else ""
+    trail = r"\s+" if piece[-1:].isspace() else ""
+    return lead + r"\s+".join(parts) + trail
+
+
+def _candidates(
+    text: str, before: str, after: str, value: str, kind: AnswerKind
+) -> Iterator[tuple[int, int, int, int]]:
+    """Where the quoted claim stands in ``text`` with something in the value's place, as (start of
+    the claim, start and end of what stands in the value's place, end of the claim). The whole span
+    between the unchanged parts is taken first; nothing is made of a part of it."""
+    if kind != "string":
+        slot = f"(?:{NUMBER_FORM})" if kind == "number" else f"(?:{_DATE_FORM})"
+        for m in re.finditer(f"(?=({_literal(before)}({slot}){_literal(after)}))", text, re.I):
+            yield (*m.span(1)[:1], *m.span(2), m.span(1)[1])
+        return
+    if before.strip() and after.strip():
+        words = rf"{_TOKEN}(?:\s+{_TOKEN}){{0,{_MAX_WORDS - 1}}}?"
+        pattern = f"(?=({_literal(before)}({words}){_literal(after)}))"
+        for m in re.finditer(pattern, text, re.IGNORECASE):
+            yield (*m.span(1)[:1], *m.span(2), m.span(1)[1])
+    elif after.strip():
+        for m in re.finditer(f"(?=({_literal(after)}))", text, re.IGNORECASE):
+            run = _run_left(text, m.start(1), value)
+            if run is not None:
+                yield run[0], run[0], run[1], m.span(1)[1]
+    else:
+        for m in re.finditer(f"(?=({_literal(before)}))", text, re.IGNORECASE):
+            run = _run_right(text, m.end(1), value)
+            if run is not None:
+                yield m.start(1), run[0], run[1], run[1]
 
 
 def restatements(text: str, quote: str, value: str, kind: AnswerKind) -> list[Restatement]:
     """Where ``text`` states ``quote`` with another value in place of ``value`` and nothing else
     changed: a lexical comparison, not an extraction of meaning. A quotation that is only the
     value has no claim to compare. Part of a sentence counts, as uncertain, only when the
-    quotation has at least two words beside the value and articles (`was scheduled`, not `by`)."""
+    quotation has at least two words beside the value and articles (`was scheduled`, not `by`).
+    What stands in the value's place is the whole span between the unchanged words, however many
+    words it has; one of another shape than the original (`Jordan Lee` for `Casey`) is uncertain."""
     found = value_locations(quote, value, kind)
     if len(found) != 1 or only_the_value(quote, value):
         return []
     before, after = quote[: found[0].start()], quote[found[0].end() :]
     context = normalize(f"{before} {after}", "string") or ""
-    if kind == "number":
-        slot = f"(?:{NUMBER_FORM})"
-    elif kind == "date":
-        slot = f"(?:{_DATE_FORM})"
-    else:
-        slot = r"[\w'\u2019-]+" + r"\s+[\w'\u2019-]+" * (len(value.split()) - 1)
-
-    def literal(piece: str) -> str:
-        parts = [re.escape(p) for p in piece.split()]
-        lead = r"\s+" if piece[:1].isspace() and parts else ""
-        trail = r"\s+" if piece[-1:].isspace() else ""
-        return lead + r"\s+".join(parts) + trail
-
-    pattern = f"(?=({literal(before)}({slot}){literal(after)}))"
-    out: list[Restatement] = []
-    for match in re.finditer(pattern, text, re.IGNORECASE):
-        start, end = match.span(1)
-        at, stop = match.span(2)
-        other = match.group(2)
+    out: dict[str, Restatement] = {}
+    for start, at, stop, end in _candidates(text, before, after, value, kind):
+        other = text[at:stop]
         if _cuts_a_word(text, start) or _cuts_a_word(text, end):
             continue
         key = normalize(other, kind)
         if key is None or key == normalize(value, kind):
             continue
-        if kind == "string" and any(w.casefold() in _NO_NAME for w in other.split()):
+        if not eligible_value(other, value, kind):
             continue
         if kind == "number" and not _stands_as(text, at, stop, other, kind):
             continue
         whole = _starts_a_sentence(text, start) and (
             quote.rstrip().endswith((".", "!", "?")) or _ends_a_sentence(text, end)
         )
-        shaped = kind != "string" or all(
-            theirs[:1].isupper() and ours[:1].isupper()
-            for theirs, ours in zip(other.split(), value.split(), strict=True)
-        )
         if not whole and len(context.split()) < 2:
             continue
-        out.append(Restatement(other, whole and shaped))
-    return out
+        shaped = kind != "string" or (
+            len(other.split()) == len(value.split())
+            and all(w[:1].isupper() for w in other.split())
+            and _name_like(value)
+        )
+        last = out.get(key)
+        out[key] = Restatement(
+            other,
+            (whole and shaped) or (last is not None and last.unambiguous),
+            whole or (last is not None and last.whole),
+        )
+    return list(out.values())
 
 
 def _starts_a_sentence(text: str, at: int) -> bool:

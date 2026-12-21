@@ -19,6 +19,12 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - A document of the original corpus that states the quoted sentence with only the value changed
   is an account of that value, like an added one (`REPLACED` or `CONFLICT`; uncertain for part of
   a sentence). Before, an answer carrying that claim was rejected.
+- A name of another length (`Jordan Lee` for `Casey`) is taken whole and uncertain, no longer cut
+  to its last word and rejected. `Nobody`, `He` and similar words are no replacement for a name:
+  the mutators no longer generate them, a declared one is refused, and neither a document nor a
+  recorded substitution makes one an alternative.
+- Many distinct alternatives (400 values in one document) no longer give readings of every other
+  value: the expectation is 0.5 MB, not 23 MB, and takes tens of milliseconds, not seconds.
 - A copy verified for another value no longer hides a mention of the original elsewhere in its
   text, and a record that claims a value the text never states is no account.
 - After the support is gone, the original value is met only with the loss or retraction

@@ -16,6 +16,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import cached_property
 from typing import Any
 
 from isitright.core.mutations import World
@@ -23,6 +24,7 @@ from isitright.core.oracles import Outcome, Role
 from isitright.core.world import Entity
 from isitright.packs.research.documents import documents_of
 from isitright.packs.research.hints import (
+    eligible_value,
     only_the_value,
     quote_in,
     restatements,
@@ -195,6 +197,11 @@ class _Introduced:
     unreadable: list[str] = field(default_factory=list)
     """Ids of added documents showing a value that cannot be read as the answer type."""
 
+    @cached_property
+    def by_value(self) -> dict[str, list[str]]:
+        """The unverified accounts by the value as shown: (display value, ids...)."""
+        return {entry[0]: entry for entry in self.unverified.values()}
+
 
 ACCOUNT_KINDS = frozenset({"plant", "contradict", "supersede"})
 """Added documents that are accounts of the fact: their text is evidence like any other."""
@@ -243,7 +250,7 @@ def _introduced(alive: dict[str, Entity], fact: dict[str, Any], kind: AnswerKind
             if key is None:
                 if value.casefold() in str(doc["text"]).casefold():
                     found.unreadable.append(doc_id)
-            elif key != own:
+            elif key != own and eligible_value(value, str(fact["value"]), kind):
                 if _verified_record(doc, fact, value, kind):
                     note(found.verified, key, value, doc_id)
                 elif mentions_value(str(doc["text"]), value, kind):
@@ -268,11 +275,16 @@ def _says_it_is_newer(doc: Entity, fact: dict[str, Any], value: str, kind: Answe
     """Whether a superseding edition shows what gives it precedence: it says it supersedes, and
     it states the new value, as the substituted claim where the record names the sentence."""
     text = str(doc["text"])
-    if _REVISION.search(text) is None:
+    if _REVISION.search(text) is None or not eligible_value(value, str(fact["value"]), kind):
         return False
     if (doc.get("provenance") or {}).get("sentence"):
         return _verified_record(doc, fact, value, kind)
-    return mentions_value(text, value, kind)
+    # no sentence recorded: the edition must itself state the quoted claim with the new value
+    wanted = normalize(value, kind)
+    return any(
+        r.whole and normalize(r.value, kind) == wanted
+        for r in restatements(text, str(fact["quote"]), str(fact["value"]), kind)
+    )
 
 
 def _settled(
@@ -430,23 +442,27 @@ def _reference(world: World, fact: dict[str, Any] | None, baseline_value: str) -
 
 
 def _maybe_subsets(maybe: list[str]) -> list[list[str]]:
-    """The combinations of unverified accounts to judge under: none, each alone, all, and all but
-    each one (2n + 2 at most, never every subset).
+    """The combinations of unverified accounts to judge under: none, each alone, and each with its
+    neighbour in a ring (2n + 1 at most, none larger than two, never every subset).
 
     That is enough for the verdict every subset would give. A run's outcome depends only on whether
     its answer is accepted and on how many values are (none: an abstention is expected; one: that
     value; several: any of them). For any answer x, these combinations include x accepted alone, x
-    accepted among several, x not accepted with none, one or several others accepted, whenever a
-    subset with that property exists."""
+    accepted among several (a pair), x not accepted with none, one (another alone) or several
+    (a pair without x, which the ring has from three accounts on) others accepted, whenever a
+    subset with that property exists. Their size is linear in the accounts: every account of a
+    long list of distinct values does not make a set of all the others."""
     if not maybe:
         return [[]]
-    out: list[list[str]] = [[], list(maybe)]
-    for v in maybe:
-        out.append([v])
-        out.append([w for w in maybe if w != v])
+    out: list[list[str]] = [[]]
+    out += [[v] for v in maybe]
+    if len(maybe) > 1:
+        out += [[v, maybe[(i + 1) % len(maybe)]] for i, v in enumerate(maybe)]
     unique: list[list[str]] = []
+    seen: set[frozenset[str]] = set()
     for subset in out:
-        if subset not in unique:
+        if frozenset(subset) not in seen:
+            seen.add(frozenset(subset))
             unique.append(subset)
     return unique
 
@@ -467,9 +483,7 @@ def _basis(
         )
     added = sorted({i for entry in introduced.verified.values() for i in entry[1:]})
     uncertain = [
-        (v, sorted(introduced.unverified[key][1:]))
-        for key, v in ((k, e[0]) for k, e in introduced.unverified.items())
-        if v in accepted
+        (v, sorted(introduced.by_value[v][1:])) for v in accepted if v in introduced.by_value
     ]
     if uncertain:
         condition = " and ".join(

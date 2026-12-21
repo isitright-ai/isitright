@@ -337,17 +337,17 @@ def test_a_value_both_verified_and_unverified_counts_once_as_verified() -> None:
     assert v.constructive.outcome is Outcome.MET
 
 
-@pytest.mark.parametrize("n", [1, 2, 3, 4])
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6])
 @pytest.mark.parametrize("original", [False, True])
 @pytest.mark.parametrize("certain", [0, 1])
 def test_the_combinations_judged_give_what_every_subset_gives(
     n: int, original: bool, certain: int
 ) -> None:
-    """The readings used (none, each alone, all, all but each) give the same verdict as every
+    """The readings used (none, each alone, each with its neighbour) give the same verdict as every
     subset of the uncertain accounts, for every answer and flag."""
     from isitright.packs.research.oracle import _maybe_subsets
 
-    maybe = ["Ann", "Bo", "Cy", "Di"][:n]
+    maybe = ["Ann", "Bo", "Cy", "Di", "Eve", "Flo"][:n]
     sure = ["Ed"][:certain]
     answers = [*maybe, *sure, "Casey", "Zed", ABSTAIN]
 
