@@ -118,6 +118,11 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   rule that replaced it.
 - A declared `fact_span` alternative that cannot be read as the answer type, or that equals the
   fact's value once normalized, is refused as invalid input (a changed hint contract).
+- SQL (found while reviewing N15): when divergences seen on DuckDB were excluded as emulation
+  artifacts, the case's `execution_fidelity.verification` named PostgreSQL as the engine that
+  agreed, also when BigQuery, Trino or a supplied connection had confirmed it. It now names the
+  host that ran (`bigquery`, `trino`, `connection`; the note says "the supplied connection"), and
+  PostgreSQL with its version, as a verified finding does.
 
 ### N6 and N7: artifacts and reproducibility
 

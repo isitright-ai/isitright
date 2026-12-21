@@ -257,6 +257,70 @@ def test_the_unminimized_world_is_tried_when_the_minimized_one_does_not_reproduc
     )
 
 
+class _AgreeingTrinoConnection:
+    """A Trino connection whose every query returns no rows: both programs agree natively."""
+
+    class _Cursor:
+        def __init__(self) -> None:
+            self.description = [("id", "bigint"), ("tag", "bigint")]
+
+        def execute(self, sql: str) -> None:
+            pass
+
+        def fetchmany(self, n: int) -> list[Any]:
+            return []
+
+    def cursor(self) -> Any:
+        return self._Cursor()
+
+    def close(self) -> None:
+        pass
+
+
+PRESTO_DDL = "CREATE TABLE web.items (id bigint, tags array(bigint), name varchar)"
+PRESTO_LEFT = "SELECT t.id, tag FROM items AS t LEFT JOIN UNNEST(t.tags) AS u(tag) ON TRUE"
+PRESTO_CROSS = "SELECT t.id, tag FROM items AS t CROSS JOIN UNNEST(t.tags) AS u(tag)"
+
+
+@pytest.mark.parametrize(
+    ("host", "engine", "named"),
+    [
+        ("bigquery", "bigquery", "BigQuery"),
+        ("trino", "trino", "Trino"),
+        ("connection", "connection", "the supplied connection"),
+    ],
+)
+def test_an_excluded_artifact_names_the_host_that_confirmed_it(
+    host: str, engine: str, named: str
+) -> None:
+    """The case-level record of an excluded emulation artifact names the confirmation host that
+    agreed, not PostgreSQL (which never ran here)."""
+    if host == "bigquery":
+        report = _audit(FakeClient(respond=lambda sql: (["id", "tag"], [])))
+    else:
+        confirm: Any = (
+            TrinoHost(connect=_AgreeingTrinoConnection)
+            if host == "trino"
+            else ConnectionHost(run=lambda sql: (["id", "tag"], []))
+        )
+        report = check(
+            reference_sql=PRESTO_LEFT,
+            candidate_sql=PRESTO_CROSS,
+            dialect="presto",
+            ddl=PRESTO_DDL,
+            confirm=confirm,
+        )
+    assert report.divergence_status is DivergenceStatus.INCONCLUSIVE and report.findings == []
+    assert report.extensions["sql"]["native_verification"] == "ARTIFACTS_EXCLUDED"
+    verification = report.execution_fidelity.verification
+    assert verification is not None and verification.status == "EMULATION_ARTIFACT"
+    assert verification.engine == engine
+    assert f"did not reproduce on {named} and were excluded" in verification.note
+    assert "PostgreSQL" not in verification.note
+    saved = json.loads(report.model_dump_json())
+    assert saved["execution_fidelity"]["verification"]["engine"] == engine
+
+
 def test_a_world_that_minimization_did_not_change_is_confirmed_once() -> None:
     client = FakeClient(respond=lambda sql: (["id", "tag"], []))
     report = _audit(client)
