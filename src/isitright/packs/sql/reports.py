@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from isitright.core.evidence import (
     AuditReport,
@@ -188,12 +189,55 @@ def _label(case: CaseReport) -> str:
     return "Analysis incomplete"
 
 
+_UNCOVERED = re.compile(r"^(?P<names>.+?) changed with no declared rule over its content")
+
+
+def domain_rules(case: CaseReport) -> Literal["validated", "uncovered", "none"]:
+    """How the supplied domain rules relate to the evidence, from what the report records.
+
+    ``validated``: a declared rule covers what changed. ``uncovered``: a constraints file or a
+    validator was supplied and the rows passed it, but no declared rule covers the change (a rule
+    the file leaves out, a proposed file, a validator that declares no ``reads``). ``none``:
+    nothing was supplied."""
+    if "DOMAIN_VALIDATED" in case.validity.tiers:
+        return "validated"
+    supplied = "constraints" in case.inputs or "validator" in case.extensions.get("sql", {})
+    return "uncovered" if supplied else "none"
+
+
+def _uncovered_names(case: CaseReport) -> list[str]:
+    notes = case.findings[0].validity.notes if case.findings else case.validity.notes
+    names: list[str] = []
+    for note in notes:
+        if match := _UNCOVERED.match(note):
+            names.extend(name for name in match["names"].split(", ") if name not in names)
+    return names
+
+
+def _uncovered_text(case: CaseReport, engine: str) -> str:
+    names = _uncovered_names(case)
+    where = f" ({', '.join(names)})" if names else ""
+    sentence = (
+        f"The evidence passed {engine} constraints and the supplied rules, but no declared "
+        f"domain rule covers what changed{where}. Check whether those values can occur in your "
+        "data."
+    )
+    if case.inputs.get("constraints", {}).get("x-status") == "proposed":
+        sentence += " Rules marked `x-status: proposed` never cover a change."
+    validator = case.extensions.get("sql", {}).get("validator")
+    if validator is not None and not validator.get("reads"):
+        sentence += " A validator covers only the columns it lists in `reads`."
+    return sentence
+
+
 def _validity_text(case: CaseReport) -> str:
     tiers = set(case.validity.tiers)
     engine = case.extensions.get("sql", {}).get("execution_engine", "the engine")
     if "DOMAIN_VALIDATED" in tiers:
         return f"The evidence passed {engine} constraints and every supplied domain rule."
     if "STRUCTURAL" in tiers:
+        if domain_rules(case) == "uncovered":
+            return _uncovered_text(case, engine)
         return (
             f"The evidence passed {engine} constraints. No domain rule was supplied, so review "
             "whether the rows are plausible for this task."

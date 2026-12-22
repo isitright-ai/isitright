@@ -2014,6 +2014,16 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         if self.unreconciled_native
                         else {}
                     ),
+                    **(
+                        {
+                            "validator": {
+                                "name": p.validator.name,
+                                "reads": list(getattr(p.validator, "reads", ())),
+                            }
+                        }
+                        if p.validator is not None
+                        else {}
+                    ),
                     "ordering_policy": config.ordering_policy.value,
                     "seeded": p.seeded,
                     "schema_ddl": self._ddl_statements(),

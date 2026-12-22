@@ -63,7 +63,12 @@ from isitright.packs.sql.native import (
     load_env_file,
 )
 from isitright.packs.sql.presets import preset_fields
-from isitright.packs.sql.reports import ReportFormat, write_case_report, write_suite_report
+from isitright.packs.sql.reports import (
+    ReportFormat,
+    domain_rules,
+    write_case_report,
+    write_suite_report,
+)
 from isitright.packs.sql.slicing import (
     DEFAULT_CAP as DEFAULT_SLICE_CAP,
 )
@@ -1014,12 +1019,11 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
             if len(rows) > 5:
                 shown += f" (showing 5 of {len(rows)} rows)"
             typer.echo(f"  {label} returned: {shown}")
-        tiers = set(result.validity.tiers)
-        validity = (
-            "supplied domain rules passed"
-            if "DOMAIN_VALIDATED" in tiers
-            else "domain validity was not checked"
-        )
+        validity = {
+            "validated": "supplied domain rules passed",
+            "uncovered": "the supplied rules passed, but none covers what changed",
+            "none": "domain validity was not checked",
+        }[domain_rules(result)]
         checker = "DuckDB" if result.execution_fidelity.found_on == "EMULATED" else "PostgreSQL"
         typer.echo(f"{checker} accepted the supported schema; {validity}.")
         verification = finding.fidelity.verification
