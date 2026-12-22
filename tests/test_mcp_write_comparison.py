@@ -1,3 +1,4 @@
+# Proposed fixture: pending owner review
 """How the agents pack compares writes, as the limits page states it.
 
 A run meets the expected behavior only when its normalized final state equals the reference's and
