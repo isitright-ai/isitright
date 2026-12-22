@@ -1,6 +1,6 @@
 [project]
 site_name = "isitright"
-site_description = "Audit agent evals: find valid changes to the world under which a pass no longer holds."
+site_description = "Stress-test agent evals: Does your eval case still pass when the data changes?"
 site_url = "https://docs.isitright.ai/"
 repo_url = "https://github.com/isitright-ai/isitright"
 repo_name = "isitright-ai/isitright"
@@ -26,6 +26,7 @@ nav = [
   ] },
   { "Concepts" = [
     { "Overview" = "concepts/index.md" },
+    { "What an audit shows and what it does not" = "limits.md" },
     { "Glossary" = "glossary.md" },
     { "How an audit works" = "concepts/how-it-works.md" },
     { "Worlds and mutations" = "concepts/worlds-and-mutations.md" },

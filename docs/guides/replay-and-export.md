@@ -95,3 +95,12 @@ An exported case records a **disagreement**, not a decision. Before adding it to
 3. If the candidate was wrong, add the case as a regression test for your model.
 
 An exported case adds no new knowledge about which side was right.
+
+## Hold out cases and audit again
+
+An exported case describes what one audit found with one seed and one budget. If you change your agent or prompt until every exported case passes, those cases no longer test it, and a clean audit on the same cases says little. To keep the check honest:
+
+1. Split the exported cases before you tune. Tune against one part and keep the other part out of your prompts, examples and fixes.
+2. After the change, check the held-out cases first. They are the cases the change did not see.
+3. Audit again with a different `--seed`, and a larger budget if you can, so the search tries other worlds. A new seed explores other worlds from the same families; it does not repeat the earlier ones.
+4. Treat a clean result as the limits page describes: nothing was found in the worlds tried ([what a clean run establishes](../limits.md#what-a-clean-run-establishes)).

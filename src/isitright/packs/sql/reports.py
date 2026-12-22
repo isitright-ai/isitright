@@ -18,6 +18,7 @@ from isitright.core.evidence import (
     ReplayRecord,
     totals_of,
 )
+from isitright.core.limits import LIMITS_LINE
 from isitright.core.paths import replay_placeholder
 from isitright.core.record import write_audit_record
 from isitright.core.replay import write_artifact
@@ -355,6 +356,7 @@ def render_case(case: CaseReport) -> str:
             ]
         )
     lines.extend(_technical(case))
+    lines.extend(["", LIMITS_LINE])
     return "\n".join(lines)
 
 
@@ -490,6 +492,7 @@ def render_suite(report: AuditReport) -> str:
     lines.extend(
         ["", "Each case folder under `cases/` holds its report, fixture and replay file.", ""]
     )
+    lines.extend([LIMITS_LINE, ""])
     return "\n".join(lines)
 
 

@@ -27,6 +27,7 @@ from isitright.core.evidence import (
     describe_validity,
     totals_of,
 )
+from isitright.core.limits import LIMITS_LINE
 from isitright.core.mutations import World
 from isitright.core.paths import replay_placeholder
 from isitright.core.record import write_audit_record
@@ -458,6 +459,7 @@ def cases_markdown(report: CaseReport) -> str:
                 f"{row['citations']}{linked}. {row['statement']}"
             )
         lines.append("")
+    lines += [LIMITS_LINE, ""]
     return "\n".join(lines) + "\n"
 
 

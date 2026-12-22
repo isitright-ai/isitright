@@ -1,6 +1,8 @@
 # isitright
 
-isitright audits agent evals. It takes cases that your agent passes, changes the inputs and checks whether the agent still makes the right decision. When it finds a disagreement, you can inspect the example and decide whether to add it to your eval set.
+**Stress-test agent evals: Does your eval case still pass when the data changes?**
+
+isitright takes cases that your agent passes, changes the inputs and checks whether the agent still makes the right decision. When it finds a disagreement, you can inspect the example and decide whether to add it to your eval set.
 
 Suppose your airline offers free cancellation within 24 hours of booking. Your agent correctly declines a request for a five-day-old booking. Would it issue a refund if the customer had booked just under 24 hours ago?
 

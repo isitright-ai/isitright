@@ -1,6 +1,8 @@
 # isitright
 
-`isitright` audits agent evals. Point it at your agent and the eval cases that currently pass. It
+**Stress-test agent evals: Does your eval case still pass when the data changes?**
+
+`isitright` takes your agent and the eval cases that currently pass. It
 searches for small, valid changes to the world under which a pass no longer holds, and returns each
 one as a minimized, replayable counterexample. You can add each counterexample back to your eval set
 as a new case.
@@ -43,6 +45,10 @@ too, so attribution stays `UNDETERMINED` until you decide. Finding nothing
 correct. Each finding also reports how valid the changed world is, whether outputs came from the real
 engine, and for live agents the run counts against an unchanged baseline. See
 [Evidence](https://docs.isitright.ai/concepts/evidence/).
+
+**What an audit does not show.** A clean run is not a proof, the scorer of your eval is not tested,
+and detection rates are not measured. [Limits of an audit](https://docs.isitright.ai/limits/) says
+what each pack changes, what it leaves alone and what a clean run establishes.
 
 ## Install
 

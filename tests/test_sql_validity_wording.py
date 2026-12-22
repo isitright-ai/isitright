@@ -242,3 +242,12 @@ def test_the_console_keeps_the_validated_wording(
     assert "DOMAIN_VALIDATED" in case.validity.tiers
     line = _accepted_line(case, tmp_path, capsys)
     assert line == f"DuckDB accepted the supported schema; {CONSOLE_FULL}."
+
+
+def test_the_case_and_suite_reports_link_the_limits_page(tmp_path: Path) -> None:
+    from isitright.core.limits import LIMITS_URL
+    from isitright.packs.sql.reports import case_audit, render_suite
+
+    case = _invoices(tmp_path)
+    assert render_case(case).rstrip().endswith(LIMITS_URL)
+    assert LIMITS_URL in render_suite(case_audit(case))

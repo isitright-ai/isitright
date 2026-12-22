@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from isitright.cli import app
 from isitright.core.evidence import AuditReport
+from isitright.core.limits import LIMITS_URL
 from isitright.packs.research.agents import ResearchTask
 from isitright.packs.research.audit import AuditConfig, ResearchAudit
 from isitright.packs.research.retrieval import FrozenStats
@@ -50,6 +51,7 @@ def test_check_writes_report_artifacts_cases_and_exports(tmp_path: Path) -> None
     assert "Proposed classification (by the implementing assistant, not a verdict)" in (
         out / "findings-cases.md"
     ).read_text(encoding="utf-8")
+    assert LIMITS_URL in (out / "findings-cases.md").read_text(encoding="utf-8")
     replayed = invoke("replay", str(out / "1.replay.json"))
     assert replayed.exit_code == 0 and "Reproduced." in replayed.output
     exported = tmp_path / "cases"

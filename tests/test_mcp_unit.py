@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from isitright.core.entities import CollectionSpec, EntitySchema, FieldSpec
 from isitright.core.evidence import AuditReport, CaseReport, DivergenceStatus
+from isitright.core.limits import LIMITS_URL
 from isitright.core.mutations import SetField, Timer, Trigger, World
 from isitright.core.oracles import Outcome, Role
 from isitright.core.spec import ParamSpec, ToolSpec, WorldSpec
@@ -582,6 +583,7 @@ def test_report_validates_against_the_checked_in_schema(
     Draft202012Validator(schema).validate(json.loads((tmp_path / "report.json").read_text("utf-8")))
     markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert audit.cases[0].headline in markdown and "not a verdict" in markdown
+    assert LIMITS_URL in markdown
 
 
 def test_a_rate_claim_is_never_made_below_adequate_evidence(booking: McpScenario) -> None:

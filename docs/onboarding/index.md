@@ -61,7 +61,7 @@ Prompts work better when the model knows what isitright is. Either point it at
 [`llms.txt`](https://docs.isitright.ai/llms.txt) or paste this primer at the top of the session:
 
 ```text
-You are helping me set up isitright, a tool that audits agent evals. It takes a passing eval
+You are helping me set up isitright, a tool that stress-tests agent evals: does an eval case still pass when the data changes? It takes a passing eval
 case and searches for valid changes to the world (a database, a service's state) under which the
 pass no longer holds. It needs:
 - a world spec: an entity schema (collections with typed fields, keys, references), constraints

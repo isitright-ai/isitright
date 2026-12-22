@@ -3,8 +3,8 @@
 ## What isitright is for
 
 Teams building text-to-SQL or tool-using agents who have an eval set and want to know which passes are
-real. Researchers checking benchmark quality and the reliability of execution-based or state-based
-grading. Eval-infrastructure teams who want this as a diagnostic inside an existing framework. People
+real. Researchers checking whether a benchmark's passing cases survive changes to the data. isitright
+does not test the grader itself (see [what an audit does not show](limits.md)). Eval-infrastructure teams who want this as a diagnostic inside an existing framework. People
 who need the same audit in a domain isitright does not cover, and are willing to [write a mutator or a
 host](guides/extending.md).
 
@@ -21,7 +21,7 @@ These are design rules the tool holds itself to. They explain behaviors that can
 2. **[The gold is fallible](concepts/oracles-and-roles.md).** A reference program is an
    implementation too, so a disagreement does not say which side is wrong.
 3. **[Validity has tiers](concepts/validity-and-fidelity.md#validity-tiers).** Domain-validated means
-   "passed the rules provided".
+   "a declared rule covers what the change touched, and the rows passed it".
 4. **[Not found is not correct](concepts/evidence.md#not-found-is-not-correct).** Reports state
    budgets, coverage and skipped families.
 5. **[Reproducibility is mandatory](concepts/minimization-and-replay.md).** Seeds, configuration,

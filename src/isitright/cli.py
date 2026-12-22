@@ -93,7 +93,7 @@ ORDERING_HELP = (
 
 app = typer.Typer(
     name="isitright",
-    help="Audit agent evals: find valid changes to the world under which a pass no longer holds.",
+    help="Stress-test agent evals: Does your eval case still pass when the data changes?",
     no_args_is_help=True,
 )
 sql_app = typer.Typer(
@@ -160,7 +160,7 @@ def main(
         typer.Option("--version", callback=version_callback, is_eager=True, help="Show version."),
     ] = None,
 ) -> None:
-    """Audit agent evals with world perturbation, validity checks and replayable evidence."""
+    """Stress-test agent evals with valid changes to the world and replayable evidence."""
     del version
 
 
