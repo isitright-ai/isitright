@@ -89,6 +89,17 @@ def test_a_known_emulation_artifact_is_excluded_when_it_fails_native_verificatio
     assert "not evidence of equivalence" in report.headline
 
 
+@pytest.mark.bundled_postgres
+@needs_both
+def test_an_excluded_artifact_names_the_postgresql_that_confirmed_it(untranslated: None) -> None:
+    """The case-level record names PostgreSQL, with its version as a verified finding does."""
+    report = duck(INTEGER_DIVISION)
+    verification = report.execution_fidelity.verification
+    assert verification is not None and verification.status == "EMULATION_ARTIFACT"
+    assert verification.engine is not None and verification.engine.startswith("postgres ")
+    assert "did not reproduce on PostgreSQL and were excluded" in verification.note
+
+
 @needs_both
 def test_without_native_verification_the_same_artifact_is_an_unverified_emulated_finding(
     untranslated: None,

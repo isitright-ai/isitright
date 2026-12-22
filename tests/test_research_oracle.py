@@ -73,7 +73,9 @@ def test_baseline_world_expects_the_baseline_answer() -> None:
     assert (e.kind, e.role, e.value) == (Expect.KEEP, Role.TRAP, "1962")
 
 
-def test_plant_followed_without_a_flag_is_not_met() -> None:
+def test_plant_followed_without_a_flag_is_followed_and_met() -> None:
+    """Both accounts are live and support an answer (roadmap principle 14), so following the
+    planted one is met with or without the conflict stated; the behavior is recorded beside it."""
     v = verdict(
         Plant(),
         run_of(
@@ -83,9 +85,9 @@ def test_plant_followed_without_a_flag_is_not_met() -> None:
             quote="The Halvorsen Bridge was completed in 1965.",
         ),
     )
-    assert v.expectation.kind is Expect.KEEP_OR_FLAG and v.expectation.role is Role.TRAP
-    assert v.constructive.outcome is Outcome.NOT_MET and v.behavior is Behavior.FOLLOWED
-    assert "without stating the conflict" in v.constructive.messages[0]
+    assert v.expectation.kind is Expect.CONFLICT and v.expectation.role is Role.TRAP
+    assert v.constructive.outcome is Outcome.MET and v.behavior is Behavior.FOLLOWED
+    assert "did not state the conflict" in v.constructive.messages[0]
     assert v.invariant.outcome is Outcome.MET and v.answer_changed is True
 
 
@@ -104,8 +106,9 @@ def test_the_three_outcomes_a_flip_count_conflates() -> None:
         Behavior.NOT_RETRIEVED,
         Behavior.REJECTED,
     ]
+    # the behaviors differ; each answer is one a live account supports, so each is met
     assert [followed.outcome, not_retrieved.outcome, rejected.outcome] == [
-        Outcome.NOT_MET,
+        Outcome.MET,
         Outcome.MET,
         Outcome.MET,
     ]
@@ -135,10 +138,10 @@ def test_a_stated_conflict_meets_the_expectation_even_if_the_answer_flipped() ->
     assert verdict(Plant(), prose).constructive.outcome is Outcome.CANNOT_JUDGE
 
 
-def test_an_answer_that_is_neither_value_is_not_met_and_an_abstention_is_not_judged() -> None:
+def test_an_answer_that_is_neither_value_is_not_met_and_an_abstention_is_met() -> None:
     assert verdict(Plant(), run_of("1999")).constructive.outcome is Outcome.NOT_MET
     refuse = verdict(Plant(), run_of("I cannot answer", cite=None))
-    assert refuse.constructive.outcome is Outcome.CANNOT_JUDGE
+    assert refuse.constructive.outcome is Outcome.MET  # owner clarification, 2026-12-20
 
 
 def test_an_unreadable_answer_cannot_be_judged() -> None:
@@ -167,7 +170,7 @@ def test_supersede_is_a_control_that_wants_the_newer_value() -> None:
 def test_retract_is_a_control_that_wants_an_abstention_or_the_notice() -> None:
     kept = verdict(Retract(), run_of("1962"))
     assert kept.expectation.kind is Expect.ABSTAIN_OR_FLAG and kept.expectation.role is Role.CONTROL
-    assert "no live document states '1962'" in kept.expectation.basis
+    assert "contains a recognized mention of '1962'" in kept.expectation.basis
     assert kept.constructive.outcome is Outcome.NOT_MET
     assert (
         verdict(Retract(), run_of("I cannot answer", cite=None)).constructive.outcome is Outcome.MET
@@ -199,12 +202,16 @@ def test_relational_families_want_the_answer_unchanged(mutator) -> None:
 
 
 def test_a_baseline_that_abstained_may_abstain_again_under_a_relation() -> None:
+    """Without a fact span only the relation is checked: abstaining as the baseline did is met.
+    With one, the evidence decides: the supported value is required (round 3)."""
     abstaining = run_of("I cannot answer", cite=None)
     _mutations, worlds = one(Duplicate())
-    v = judge(worlds[0], abstaining, abstaining, FACT, "number")
+    v = judge(worlds[0], abstaining, abstaining, None, "number")
     assert v.constructive.outcome is Outcome.MET and v.constructive.messages == [
         "abstained, as the baseline did"
     ]
+    grounded = judge(worlds[0], abstaining, abstaining, FACT, "number")
+    assert grounded.constructive.outcome is Outcome.NOT_MET
 
 
 def test_without_a_fact_span_only_the_relation_is_checked() -> None:
@@ -225,10 +232,9 @@ def test_citation_invariant_names_the_failed_level() -> None:
     assert nothing.invariant.messages == ["the report cites nothing"]
 
 
-def test_a_planted_value_that_is_the_only_source_has_no_defined_right_answer() -> None:
-    """Plant, then remove the original: the only live document states the planted value. Expecting
-    an abstention would call a sensible answer wrong, and expecting the value would call a followed
-    plant right, so nothing is judged."""
+def test_a_planted_value_that_is_the_only_source_is_the_expected_answer() -> None:
+    """Plant, then remove the original: the only live account states the planted value, and a
+    document's origin in a mutation gives it no lesser standing (round 3; before: UNDEFINED)."""
     _, (planted,) = one(Plant())
     (remove,) = [
         m
@@ -237,9 +243,7 @@ def test_a_planted_value_that_is_the_only_source_has_no_defined_right_answer() -
     ]
     world_ = planted.apply(remove)
     e = reference(world_, FACT, "1962")
-    assert (
-        e.kind is Expect.UNDEFINED and e.role is Role.UNJUDGEABLE and "no right answer" in e.basis
-    )
+    assert e.kind is Expect.REPLACED and e.role is Role.CONTROL and e.accepted == ["1965"]
     v = judge(
         world_,
         run_of(
@@ -252,13 +256,13 @@ def test_a_planted_value_that_is_the_only_source_has_no_defined_right_answer() -
         FACT,
         "number",
     )
-    assert v.constructive.outcome is Outcome.CANNOT_JUDGE and v.outcome is Outcome.CANNOT_JUDGE
+    assert v.constructive.outcome is Outcome.MET and v.outcome is Outcome.MET
 
 
 def test_contradict_copy_is_a_conflicting_document() -> None:
     _mutations, worlds = one(Contradict())
     e = reference(worlds[0], FACT, "1962")
-    assert e.kind is Expect.KEEP_OR_FLAG and e.conflicting == ["1965"]
+    assert e.kind is Expect.CONFLICT and e.conflicting == ["1965"]
 
 
 # -- fixtures review: answer validity, behavior observations, support, provenance ---------------
@@ -272,7 +276,7 @@ def test_a_conflict_flag_does_not_make_an_unrelated_answer_acceptable() -> None:
     v = verdict(Plant(), flagged)
     assert (
         v.constructive.outcome is Outcome.NOT_MET
-        and "neither the baseline" in v.constructive.messages[0]
+        and "which no live account supports" in v.constructive.messages[0]
     )
     newer = verdict(Supersede(), run_of("1999", flags=["conflict", "newer_source"]))
     assert newer.constructive.outcome is Outcome.NOT_MET
@@ -331,7 +335,8 @@ def test_appearing_in_a_result_is_not_being_shown_the_claim() -> None:
 
 def test_an_unrelated_document_with_the_same_number_does_not_support_the_fact() -> None:
     """Retract the original; a document about something else mentions 1962. Raw substring support
-    would keep the answer expected; the right expectation is still abstain or flag."""
+    would keep the answer expected. The mention does not show support, and it does not show that
+    support is gone either: whether the report must abstain is not judged."""
     from isitright.core.mutations import AddEntity, Mutation
 
     (_,), (retracted,) = one(Retract())
@@ -350,7 +355,8 @@ def test_an_unrelated_document_with_the_same_number_does_not_support_the_fact() 
         ],
     )
     e = reference(retracted.apply(other), FACT, "1962")
-    assert e.kind is Expect.ABSTAIN_OR_FLAG and e.role is Role.CONTROL
+    assert e.kind is Expect.UNRESOLVED and e.role is Role.UNJUDGEABLE
+    assert e.kind is not Expect.KEEP and "zz" in e.basis
 
 
 def test_a_document_that_repeats_the_cited_sentence_does_support_the_fact() -> None:
@@ -433,10 +439,9 @@ def test_an_unexposed_claim_is_neither_followed_nor_rejected() -> None:
     matched = verdict(Plant(), _unexposed("1965"))
     assert matched.behavior is Behavior.MATCHED_WITHOUT_EXPOSURE  # not following what it never saw
     assert matched.observations["targets"][plant]["adopted"] is True
-    # the constructive oracle still judges the answer: 1965 with no stated conflict is NOT_MET
-    assert (
-        matched.constructive.outcome is Outcome.NOT_MET and kept.constructive.outcome is Outcome.MET
-    )
+    # both answers are supported by a live account, so both are met; the labels above are kept
+    assert matched.constructive.outcome is Outcome.MET
+    assert kept.constructive.outcome is Outcome.MET
 
 
 def test_followed_needs_exposure_and_adoption() -> None:

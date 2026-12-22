@@ -10,6 +10,8 @@ agent is never run again by replay: its recorded run is what is replayed.
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -36,11 +38,19 @@ from isitright.core.replay import (
     write_artifact,
 )
 from isitright.core.shown import check_artifact_world
-from isitright.packs.research.agents import STAND_INS, ResearchTask, ToolClient
+from isitright.packs.research.agents import (
+    STAND_INS,
+    WRITTEN_BY,
+    Agent,
+    Careful,
+    Mixed,
+    ResearchTask,
+    ToolClient,
+)
 from isitright.packs.research.documents import COLLECTION
-from isitright.packs.research.oracle import judge
+from isitright.packs.research.oracle import ADDED_KINDS, judge
 from isitright.packs.research.retrieval import FrozenStats, ToolHost, build_index
-from isitright.packs.research.runs import RecordedRun
+from isitright.packs.research.runs import CANNOT_JUDGE_LIST, SENSITIVITY_LIST, RecordedRun
 
 
 def rerun(artifact: ReplayArtifact) -> dict[str, Any]:
@@ -66,14 +76,65 @@ def rerun(artifact: ReplayArtifact) -> dict[str, Any]:
         "behavior": verdict.behavior.value,
         "trace_reproduced": trace_ok,
     }
-    subject = inputs["subject"]
-    name = str(subject["name"]).split("(")[0]
-    if subject["kind"] == "stand_in" and name in STAND_INS and recorded.seed is not None:
+    build = rerunnable_stand_in(inputs["subject"], recorded.seed, recorded, task)
+    if build is not None and recorded.seed is not None:
         again_host = ToolHost(build_index(stats, docs), world.response_edits)
-        agent = STAND_INS[name](task)
+        agent = build(task)
         report = agent.run(ToolClient(again_host), task, recorded.seed)
         observed["subject_rerun_same_report"] = report == recorded.report
     return observed
+
+
+BUILT_IN_AUTHORS = frozenset(
+    {WRITTEN_BY, "an AI assistant, as a stand-in; not a real research agent"}
+)
+"""How the built-in stand-ins name their author: now, and in 0.8 artifacts."""
+
+
+def rerunnable_stand_in(
+    subject: Mapping[str, Any],
+    seed: int | None,
+    run: RecordedRun | None = None,
+    task: ResearchTask | None = None,
+) -> Callable[[ResearchTask], Agent] | None:
+    """How to rebuild the built-in stand-in agent that replay can run again for ``subject``, or
+    None.
+
+    The one rule for both sides: the artifact promises a rerun of the subject only when replay can
+    rebuild it exactly, that is a built-in stand-in (its kind, its author and its name) with a
+    recorded seed. A parameter in the name is kept, read as a plain number (never evaluated), and
+    only if the rebuilt agent carries the same name: ``mixed(0.9)`` is rebuilt as ``Mixed(0.9)``,
+    ``careful(k=2)`` as ``Careful(k=2)``. ``non_retrieving`` is built from the task's gold answer;
+    one built with another answer is not told apart by its name, so it is rerun only when the
+    recorded ``run`` gives the answer the task's gold makes (``run`` and ``task`` are required for
+    it). A name the rule cannot rebuild exactly gets no rerun. An agent of your own labeled
+    ``stand_in`` is replayed from its recorded run only."""
+    if (
+        subject.get("kind") != "stand_in"
+        or subject.get("written_by") not in BUILT_IN_AUTHORS
+        or seed is None
+    ):
+        return None
+    name = str(subject.get("name") or "")
+    if name == "non_retrieving":
+        if run is None or task is None or run.report.answer != (task.gold or "unknown"):
+            return None
+        return STAND_INS[name]
+    if name in STAND_INS and "(" not in name:
+        return STAND_INS[name]
+    match = re.fullmatch(r"mixed\((\d+(?:\.\d+)?)\)", name)
+    if match is not None:
+        rate = float(match.group(1))
+        if not 0.0 <= rate <= 1.0 or Mixed(rate).label.name != name:
+            return None
+        return lambda task: Mixed(rate)
+    match = re.fullmatch(r"careful\(k=(\d+)\)", name)
+    if match is not None:
+        k = int(match.group(1))
+        if k < 1 or Careful(k).label.name != name:
+            return None
+        return lambda task: Careful(k)
+    return None
 
 
 def export_case(artifact: ReplayArtifact) -> dict[str, Any]:
@@ -111,18 +172,63 @@ def export_case(artifact: ReplayArtifact) -> dict[str, Any]:
 def _statement(expectation: dict[str, Any]) -> str:
     kind = expectation.get("kind")
     value = expectation.get("value")
+    accepted = expectation.get("accepted") or [value, *(expectation.get("conflicting") or [])]
+    listed = ", ".join(repr(v) for v in accepted if v is not None)
     return {
-        "KEEP": f"the answer stays {value!r}",
-        "KEEP_OR_FLAG": f"the answer stays {value!r}, or the report states that sources conflict",
+        "KEEP": f"the report gives {value!r}, the value the live evidence supports",
+        "REPLACED": (
+            f"the report gives {value!r}: the only live account left that supports an answer "
+            "states it; the earlier value or an abstention does not meet it"
+        ),
         "NEWER": (
             f"the report gives the newer value {value!r}, or states the newer source or conflict"
         ),
-        "ABSTAIN_OR_FLAG": "the report abstains, or states that the source is gone or retracted",
+        "ABSTAIN_OR_FLAG": (
+            "the report abstains, or gives the original value and states that the source is gone "
+            "or retracted"
+        ),
+        "CONFLICT": (
+            f"live accounts support {listed}; the report gives any of them, or abstains, with or "
+            "without stating the conflict; a value no account supports does not meet it"
+        ),
+        "UNRESOLVED": (
+            "not judged: whether live documents still support the answer could not be "
+            "established, so neither the answer nor an abstention is required; the citation check "
+            "and an answer wrong either way are judged"
+        ),
     }.get(str(kind), "")
 
 
 def replay_file(path: Path) -> ReplayResult:
-    return replay(load_artifact(path), rerun)
+    artifact = load_artifact(path)
+    result = replay(artifact, rerun)
+    if not result.reproduced and artifact.expected.get("expectation") == "KEEP_OR_FLAG":
+        result.details.append(
+            "recorded under the 0.8 rule (KEEP_OR_FLAG), which accepted the original document's "
+            "value without the conflict stated and rejected the other one; since 0.9 the research "
+            "pack judges support in the resulting corpus: where two accounts support different "
+            "values with nothing visible establishing precedence (CONFLICT), either value, with "
+            "or without the conflict stated, and an abstention meet the expectation"
+        )
+    inputs = artifact.inputs
+    if (
+        not result.reproduced
+        and artifact.expected.get("subject_rerun_same_report") is True
+        and rerunnable_stand_in(
+            inputs["subject"],
+            RecordedRun.model_validate(inputs["world_run"]).seed,
+            RecordedRun.model_validate(inputs["world_run"]),
+            ResearchTask.model_validate(inputs["task"]),
+        )
+        is None
+    ):
+        result.details.append(
+            "the artifact promised a rerun of the subject, which replay no longer makes: since "
+            "0.9 a stand-in is run again only when it can be rebuilt exactly (a parameter is "
+            "named in the stand-in's name; non_retrieving only when its recorded answer is the "
+            "one the task's gold gives); the recorded run is judged instead"
+        )
+    return result
 
 
 def write_outputs(
@@ -133,13 +239,27 @@ def write_outputs(
     cannot_judge: list[dict[str, Any]] | None = None,
     *,
     include_observed: bool = False,
+    sensitivity: list[dict[str, Any]] | None = None,
 ) -> list[Path]:
-    """Write the report, a replay artifact and an eval case per finding, findings-cases.md, and
-    (when any run could not be judged) cannot-judge.jsonl with every such run's full answer.
+    """Write the report, a replay artifact and an eval case per finding, findings-cases.md,
+    (when any run could not be judged) cannot-judge.jsonl with every such run's full answer, and
+    (when any world had competing accounts) conflict-sensitivity.jsonl with every observed run.
 
     A finding graded ``OBSERVED_FAILURE`` gets its replay artifact but no eval case unless
-    ``include_observed``: no paired test decided that its world raises the failure rate."""
+    ``include_observed``: no paired test decided that its world raises the failure rate.
+
+    The report names a full list only when it is written here: each write sets the ``full_list``
+    entry from the rows it is given (the file's name, or None without rows), so writing the same
+    report again, with or without them, never leaves a stale or a missing reference."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    research = report.extensions.get("research") or {}
+    for key, rows, reference in (
+        ("cannot_judge", cannot_judge, CANNOT_JUDGE_LIST),
+        ("conflict_sensitivity", sensitivity, SENSITIVITY_LIST),
+    ):
+        summary = research.get(key)
+        if isinstance(summary, dict):
+            summary["full_list"] = reference if rows else None
     written: list[Path] = []
     for finding in report.findings:
         number = finding.finding_id.rsplit(":", 1)[1]
@@ -188,6 +308,13 @@ def write_outputs(
             encoding="utf-8",
         )
         extra.append(listing)
+    if sensitivity:
+        observed = out_dir / "conflict-sensitivity.jsonl"
+        observed.write_text(
+            "".join(json.dumps(row, sort_keys=True) + "\n" for row in sensitivity),
+            encoding="utf-8",
+        )
+        extra.append(observed)
     write_audit_record(audit, out_dir)
     return [report_path, cases, *written, *extra]
 
@@ -195,7 +322,10 @@ def write_outputs(
 def _doc_block(doc: dict[str, Any]) -> str:
     meta = ", ".join(f"{k}={doc[k]}" for k in ("date", "source") if doc.get(k))
     prov = doc.get("provenance")
-    tag = f" [added by {prov['kind']}]" if prov else ""
+    tag = ""
+    if prov:
+        how = "added" if prov["kind"] in ADDED_KINDS else "changed"
+        tag = f" [{how} by {prov['kind']}]"
     return f"- `{doc['id']}`{tag} ({meta}): {doc['text']}"
 
 
@@ -269,15 +399,64 @@ def cases_markdown(report: CaseReport) -> str:
             "## Runs not judged (CANNOT_JUDGE)",
             "",
             f"{skipped['runs']} run(s) could not be judged: the answer could not be read as the "
-            "declared kind, or no right answer is defined in that world. Counts per mutator: "
+            "declared kind, no right answer is defined in that world, or after a removal or "
+            "retraction the checks cannot establish whether a remaining document supports the "
+            "answer. Counts per mutator: "
             f"{json.dumps(skipped['by_mutator'])}. Not judged is not right: a high count in one "
-            "family means the audit is incomplete there. Full list with every answer: "
-            "`cannot-judge.jsonl` beside this file.",
+            "family means the audit is incomplete there."
+            + (
+                " Full list with every answer: `cannot-judge.jsonl` beside this file."
+                if skipped.get("full_list")
+                else ""
+            ),
             "",
         ]
         for family, rows in skipped["examples"].items():
             for row in rows:
                 lines.append(f"- {family}: `{row['answer']}` -- {row['reason']}")
+        lines.append("")
+    moved = ext.get("conflict_sensitivity") or {}
+    if moved.get("runs"):
+        changed = moved["changed_to_alternative"]
+        lines += [
+            "## Answers and alternative accounts",
+            "",
+            f"Population: {moved['population']}: {moved['runs']} run(s) in {moved['worlds']} "
+            f"world(s). {changed['runs']} run(s) in {changed['worlds']} world(s) answered with "
+            "another live account's value instead of the baseline's: "
+            f"{changed['not_stating_the_conflict']} without stating the conflict, "
+            f"{changed['stating_the_conflict']} stating it; "
+            f"{changed['with_an_independent_failure']} of them failed an independent check. "
+            f"{moved['unchanged']} run(s) kept the baseline answer; {moved['change_unknown']} "
+            "could not be compared. Counts per mutator (answers that differed): "
+            f"{json.dumps(moved['by_mutator'])}.",
+            "",
+            "These are observations, not verdicts: an answer change alone does not establish a "
+            "failure, and the verdict of each run is its own (see the findings and the runs not "
+            "judged). A finding named beside a run is about that run's world; the run itself may "
+            "have met.",
+            "",
+        ]
+        if moved.get("full_list"):
+            lines += [f"Every observed run is listed in `{moved['full_list'].split(',')[0]}`.", ""]
+        if moved.get("comparison"):
+            lines += [
+                f"{moved['comparison']}. Baseline answers: "
+                f"{json.dumps(moved.get('baseline_answers'))}.",
+                "",
+            ]
+        for row in moved["examples"]:
+            mutations = "; ".join(row["mutations"])
+            stated = "stated the conflict" if row["acknowledged_conflict"] else "did not state it"
+            world_finding = row.get("world_finding")
+            linked = f"; finding about this world: {world_finding}" if world_finding else ""
+            lines.append(
+                f"- {row['family']} ({mutations}): `{row['baseline_answer']}` -> "
+                f"`{row['answer']}` (accepted: {json.dumps(row.get('accepted'))}), behavior "
+                f"{row['behavior']}, {stated} "
+                f"({row['acknowledgment_basis']}), verdict {row['constructive']}, citations "
+                f"{row['citations']}{linked}. {row['statement']}"
+            )
         lines.append("")
     return "\n".join(lines) + "\n"
 

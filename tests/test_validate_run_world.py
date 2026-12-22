@@ -677,14 +677,25 @@ def test_the_research_minimization_checks_each_subset(monkeypatch: pytest.Monkey
         )
 
     monkeypatch.setattr(research_audit, "minimize_path_noisy", capture)
+    from isitright.core.oracles import Outcome
+    from isitright.packs.research.oracle import Expect
+
+    # the searched failure minimization reproduces (only the fields its signature reads); a
+    # finding always has one, and minimization is captured here before any run compares with it
+    failure = SimpleNamespace(
+        expectation=SimpleNamespace(kind=Expect.KEEP),
+        constructive=SimpleNamespace(outcome=Outcome.NOT_MET),
+        invariant=SimpleNamespace(outcome=Outcome.MET, messages=[]),
+        citation_defects=(),
+    )
     audit._minimize(
         audit.base,
         SimpleNamespace(stochastic=True),  # type: ignore[arg-type]
         None,  # type: ignore[arg-type]
         [],
         None,
-        None,
         Budget(),
+        failure,  # type: ignore[arg-type]
     )
     empty = World(audit.base.state.evolve(collections={"documents": ()}))
     assert seen["valid"](audit.base) is ValidityStatus.VALID

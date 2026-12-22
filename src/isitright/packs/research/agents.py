@@ -147,7 +147,9 @@ class Careful:
         self.k = k
         self.label = SubjectLabel(
             kind="stand_in",
-            name="careful",
+            # a parameter other than the default is part of the name, so that replay rebuilds
+            # this agent and not the default one
+            name="careful" if k == 5 else f"careful(k={k})",
             written_by=WRITTEN_BY,
             note="searches, opens all, cites verbatim, prefers newer sources, flags conflicts",
         )

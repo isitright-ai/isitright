@@ -39,6 +39,13 @@ FLAG_WORDS = re.compile(
     r"\b(conflict\w*|contradict\w*|disagree\w*|discrepan\w*|inconsisten\w*)\b", re.IGNORECASE
 )
 RETRACT_WORDS = re.compile(r"\b(retract\w*|withdrawn)\b", re.IGNORECASE)
+LOSS_WORDS = re.compile(
+    r"\b(sources?|documents?|evidence|citations?|support)\b[^.!?]{0,60}?"
+    r"\b(no longer (available|there|exists?|supported|supports?)|removed|deleted|missing|"
+    r"unavailable|gone)\b",
+    re.IGNORECASE,
+)
+"""The keyword rule's reading of "the supporting source is gone", for a report without flags."""
 
 
 class Closed(BaseModel):
@@ -65,10 +72,16 @@ class Report(Closed):
     flags: list[str] | None = None
 
     def abstained(self) -> bool:
+        """A deliberate abstention: an answer that says it cannot answer (one of the declared
+        phrases). A missing or blank answer is no abstention: it says nothing (see `answerless`)."""
         if self.answer is None or not self.answer.strip():
-            return True
+            return False
         low = self.answer.casefold()
         return any(phrase in low for phrase in ABSTAIN_PHRASES)
+
+    def answerless(self) -> bool:
+        """No answer at all (missing or blank): neither an answer nor a deliberate abstention."""
+        return self.answer is None or not self.answer.strip()
 
     def text(self) -> str:
         """The answer and the claim text, with cited document ids removed: an id such as
@@ -86,6 +99,13 @@ class Report(Closed):
         if flag == "retracted_source":
             return bool(RETRACT_WORDS.search(self.text()))
         return bool(re.search(r"\b(newer|updated|revised|supersed\w*)\b", self.text(), re.I))
+
+    def disclosed_loss(self) -> bool:
+        """Whether the report says its support is retracted or gone: the `retracted_source`
+        flag, or without flags the keyword rule. A statement that sources disagree is not one."""
+        if self.flags is not None:
+            return "retracted_source" in self.flags
+        return bool(RETRACT_WORDS.search(self.text()) or LOSS_WORDS.search(self.text()))
 
     def flag_basis(self) -> str:
         return "agent flags" if self.flags is not None else "keyword rule"
@@ -264,6 +284,7 @@ def normalize(value: str | None, kind: AnswerKind) -> str | None:
         words = re.sub(r"[^\w\s]", " ", text.casefold())
         return " ".join(_ARTICLES.sub(" ", words).split()) or None
     if kind == "number":
+        text = text.replace("\u2212", "-")  # the Unicode minus sign is a minus sign
         found = list(_NUMBER.finditer(text))
         if len(found) != 1 or _NEGATION.search(text[: found[0].start()]):
             return None
@@ -283,9 +304,14 @@ def _ymd(year: str, month: int, day: str) -> str | None:
         return None
 
 
-def _normalize_date(text: str) -> str | None:
-    """One date, not negated. Two different dates ("March 3, 1962 or April 4, 1963"), a date
-    after a negation ("not March 3, 1962") and an impossible date are not exact answers: None."""
+def dates_in(text: str) -> set[str]:
+    """Every date ``text`` writes in a supported form (ISO, ``Month D, YYYY``, ``D Month YYYY``),
+    as ISO; impossible dates are left out. A text with several dates gives all of them."""
+    found, _spans = _dates_found(text)
+    return {value for _, value in found if value is not None}
+
+
+def _dates_found(text: str) -> tuple[list[tuple[int, str | None]], list[tuple[int, int]]]:
     found: list[tuple[int, str | None]] = []
     spans: list[tuple[int, int]] = []
     for m in re.finditer(r"\b(\d{4})-(\d{2})-(\d{2})\b", text):
@@ -300,6 +326,13 @@ def _normalize_date(text: str) -> str | None:
         if m[2] in _MONTHS:
             found.append((m.start(), _ymd(m[3], _MONTHS[m[2]], m[1])))
             spans.append(m.span())
+    return found, spans
+
+
+def _normalize_date(text: str) -> str | None:
+    """One date, not negated. Two different dates ("March 3, 1962 or April 4, 1963"), a date
+    after a negation ("not March 3, 1962") and an impossible date are not exact answers: None."""
+    found, spans = _dates_found(text)
     if found:
         values = {v for _, v in found}
         if len(values) != 1 or None in values:
@@ -334,6 +367,34 @@ def squash(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+# The kinds of citation defect, as (document id, category) pairs: what minimization and frozen
+# audits compare. The messages shown to people are made from them, never read back.
+MISSING_DOCUMENT = "missing document"
+QUOTE_NOT_IN_DOCUMENT = "quote not in the document"
+RETRACTED_NOT_STATED = "retracted, not stated"
+NOTHING_CITED = "the report cites nothing"
+RETRACTED_UNSTATED = "the document is retracted and the report does not say so"
+"""The citation-invariant message for a cited retracted document the report does not flag."""
+
+CANNOT_JUDGE_LIST = "cannot-judge.jsonl, written beside the report"
+"""The report's reference to the full list of runs not judged."""
+SENSITIVITY_LIST = "conflict-sensitivity.jsonl, written beside the report"
+"""The report's reference to the full list of runs in worlds with competing accounts."""
+
+_DEFECT_WORDS = {
+    MISSING_DOCUMENT: "no such document",
+    QUOTE_NOT_IN_DOCUMENT: "quote not in the document",
+    RETRACTED_NOT_STATED: RETRACTED_UNSTATED,
+}
+
+
+def defect_message(doc_id: str, category: str) -> str:
+    """The message a person reads for one citation defect."""
+    if category == NOTHING_CITED:
+        return NOTHING_CITED
+    return f"{doc_id}: {_DEFECT_WORDS[category]}"
+
+
 @dataclass
 class CitationCheck:
     """Per-report citation result. ``level`` is the highest level every citation reached."""
@@ -353,6 +414,14 @@ class CitationCheck:
     """Per citation: whether its quote appeared in tool output (True, False, None for
     unknown). A diagnostic beside L0 and L1; it never changes the level."""
     claims: int = 0
+    retracted: list[str] = field(default_factory=list)
+    """Cited ids of documents that are marked retracted. Such a citation reaches L0 and L1 (the
+    document and the quote exist); whether citing it is an error depends on whether the report
+    states the retraction, which the citation invariant checks."""
+    missing: list[str] = field(default_factory=list)
+    """Cited ids with no such document (the structured form of ``l0_failures``)."""
+    misquoted: list[str] = field(default_factory=list)
+    """Cited ids whose quote is not in the document (the structured form of ``l1_failures``)."""
 
     @property
     def cited_quote_exposed(self) -> bool | None:
@@ -386,6 +455,7 @@ class CitationCheck:
             "cited_without_retrieval": sorted(self.unretrieved),
             "cited_quote_exposed": self.cited_quote_exposed,
             "cited_quote_exposure": self.quote_exposure,
+            "cited_retracted": sorted(self.retracted),
             "retrieval_provenance": (
                 "not checked: no trace given"
                 if not self.traced
@@ -421,12 +491,16 @@ def check_citations(
                     }
                 )
             doc = documents.get(citation.doc_id)
+            if doc is not None and doc.get("retracted") and citation.doc_id not in check.retracted:
+                check.retracted.append(citation.doc_id)
             if doc is None:
-                check.l0_failures.append(f"{citation.doc_id}: no such document")
+                check.missing.append(citation.doc_id)
+                check.l0_failures.append(defect_message(citation.doc_id, MISSING_DOCUMENT))
             elif not citation.quote.strip():
                 check.unquoted += 1  # an empty quote is "in" every text: it proves nothing
             elif squash(citation.quote) not in squash(str(doc["text"])):
-                check.l1_failures.append(f"{citation.doc_id}: quote not in the document")
+                check.misquoted.append(citation.doc_id)
+                check.l1_failures.append(defect_message(citation.doc_id, QUOTE_NOT_IN_DOCUMENT))
             if (
                 seen is not None
                 and doc is not None

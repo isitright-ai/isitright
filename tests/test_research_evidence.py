@@ -41,13 +41,13 @@ def test_frozen_findings_are_the_objective_ones_and_scoped_to_the_recorded_run()
     families = {origin_family(f) for f in report.findings}
     # the cited document is removed or retracted: the recorded report rests on a source that is gone
     assert families == {"remove", "retract"}
-    # minimization drops the retracted document altogether, so the world shown differs from the base
-    # by an absence that no surviving mutation produced: the path is empty and says so
+    # minimization keeps the retracted document: dropping it would turn a retraction into a removal
+    # (another mutation, another citation failure), which is not the evidence that was found
     retract = next(f for f in report.findings if origin_family(f) == "retract")
-    assert retract.mutation_path == []
-    assert retract.minimization["mutation_attribution"] == "UNDETERMINED"
-    assert retract.minimization["provenance_only"] is True
-    assert "mutation caused it is undetermined" in retract.headline
+    assert [m.family for m in retract.mutation_path] == ["retract"]
+    assert retract.minimization["mutation_attribution"] == "SURVIVING_EFFECTS"
+    shown = {d["id"]: d for d in retract.divergence["documents_in_world"]}
+    assert shown["bridge-halvorsen-history"]["text"].startswith("Retracted:")
     assert "baseline" not in retract.headline
     removed = next(f for f in report.findings if origin_family(f) == "remove")
     assert [m.family for m in removed.mutation_path] == ["remove"]
@@ -115,8 +115,12 @@ def test_a_stochastic_agent_gets_counts_and_a_sequential_test() -> None:
     report = a.check(a.stand_in(Mixed(0.5)))
     assert report.subject_kind == "AGENT"
     assert report.extensions["research"]["subject"]["name"] == "mixed(0.5)"
-    plant = [f for f in report.findings if f.mutation_path and f.mutation_path[0].family == "plant"]
-    assert plant, "a half-credulous agent follows the planted summary in some runs"
+    plant = [
+        f
+        for f in report.findings
+        if f.mutation_path and f.mutation_path[0].family in ("supersede", "retract")
+    ]
+    assert plant, "a half-credulous agent misses the newer edition or the retraction in some runs"
     stab = plant[0].stability
     assert stab is not None and stab.world.n >= 1 and stab.world.not_met >= 1
     # the baseline counts are the fresh baseline runs made for this world's pairs

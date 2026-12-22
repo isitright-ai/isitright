@@ -19,7 +19,7 @@ from enum import StrEnum
 from typing import Any, Literal, Protocol
 
 from isitright.core.world import Entity
-from isitright.packs.research.runs import AnswerKind, Report, normalize, squash
+from isitright.packs.research.runs import AnswerKind, Report, dates_in, normalize, squash
 
 
 class SupportVerdict(StrEnum):
@@ -154,24 +154,65 @@ class QuoteContainsAnswer:
         return Judgement(SupportVerdict.CANNOT_JUDGE, basis, answer_present_in_quote=True)
 
 
-_BEFORE = r"(?<![\w+\-/.,])"
+MINUS = "\u2212"
+"""The Unicode minus sign: a negative sign wherever an ASCII hyphen-minus is one."""
+_DASHES = "\u2010\u2011\u2012\u2013\u2014"
+"""Hyphens and dashes that, between two digits, join a range (`1965\u20131970`)."""
+NUMBER_BEFORE = rf"(?<![\w+\-/.,{MINUS}])(?<!\d[{_DASHES}])"
 """Not inside a longer token: a word character, a sign, a date or path separator, a decimal point or
-a thousands separator directly before the value."""
-_AFTER = r"(?![\w/]|[-.,]\d)"
+a thousands separator directly before the value. Shared with the substitution in `hints`, so that
+a number the mention check does not read as a whole value is never edited either."""
+NUMBER_AFTER = rf"(?![\w/]|[-.,{_DASHES}{MINUS}]\d)"
 """Not followed by a word character or a separator that continues a number or a date."""
+_BEFORE, _AFTER = NUMBER_BEFORE, NUMBER_AFTER
 
 
-_TOKEN = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?"
+_SIGN = rf"[-{MINUS}]?"
+_TOKEN = rf"{_SIGN}\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?|{_SIGN}\d+(?:\.\d+)?"
+NUMBER_FORM = _TOKEN
+"""The token grammar alone, without the boundaries."""
+NUMBER_TOKEN = rf"{NUMBER_BEFORE}(?:{_TOKEN}){NUMBER_AFTER}"
+"""A whole number in text, as the mention check reads one: the token grammar between the
+boundaries. Shared with the substitution in `hints`, which accepts an edited number only where
+this rule finds it."""
 
 
 def _present(quote: str, wanted: str, kind: AnswerKind) -> bool:
-    """Whether the quote holds the answer as a whole token. A number is compared by value, so
+    """Whether the quote holds the answer (the lexical rule `mentions_value` shares). A string is
+    a run of whole words, both sides normalized alike; a date is found in any supported form; a
+    number is compared by value as a whole token, so
     ``1,962`` is 1962, but ``1962.5``, ``-1962``, ``1962a`` and the year of ``1962-04-12`` are
     not."""
     if kind == "number":
-        found = re.finditer(rf"{_BEFORE}(?:{_TOKEN}){_AFTER}", squash(quote))
+        found = re.finditer(NUMBER_TOKEN, squash(quote))
         return any(normalize(m.group(), kind) == wanted for m in found)
-    return normalize(quote, kind) == wanted or _contains(quote, wanted)
+    if kind == "string":
+        # both sides normalized alike, whole words: Anne-Marie and O'Brien are found
+        return f" {wanted} " in f" {normalize(quote, kind) or ''} "
+    # a date in any supported form, also beside other dates; a bare year as a whole token
+    return wanted in dates_in(quote) or normalize(quote, kind) == wanted or _contains(quote, wanted)
+
+
+def mentions_value(text: str, value: str, kind: AnswerKind) -> bool:
+    """Whether ``text`` contains ``value`` anywhere, as the answer type reads it. A string is
+    matched as a run of whole words with both sides normalized alike (case, punctuation and
+    articles), so ``Anne-Marie`` is found in "assigned to Anne-Marie." and ``Ann`` is not. A date
+    is found in any supported form, also beside other dates; a bare year also inside a full date.
+    A number keeps the whole-token rule of `QuoteContainsAnswer` (``1962.5`` is not 1962). A
+    lexical signal: a mention neither shows nor rules out support."""
+    wanted = normalize(value, kind)
+    if wanted is None:
+        return False
+    if kind == "string":
+        return _present(text, wanted, kind)
+    if kind == "date":
+        if wanted in dates_in(text):
+            return True
+        if len(wanted) == 4:  # a bare year, also inside a full date (a mention, not an answer)
+            years = {d[:4] for d in dates_in(text)} | set(re.findall(r"\b(\d{4})\b", text))
+            return wanted in years
+        return False
+    return _present(text, wanted, kind)
 
 
 def _contains(quote: str, wanted: str) -> bool:

@@ -1436,13 +1436,33 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         if findings and findings[0].fidelity.verification is not None:
             return findings[0].fidelity.verification
         if self.emulation_artifacts:
+            engine, where = self._native_host_names()
             return VerificationRecord(
                 status="EMULATION_ARTIFACT",
-                engine="postgres",
+                engine=engine,
                 note=f"{len(self.emulation_artifacts)} divergence(s) seen on DuckDB did not "
-                "reproduce on PostgreSQL and were excluded",
+                f"reproduce on {where} and were excluded",
             )
         return None
+
+    def _native_host_names(self) -> tuple[str | None, str]:
+        """The engine label and the readable name of the host that re-executed natively: the
+        confirmation host for a warehouse dialect (BigQuery, Trino, a supplied connection), the
+        disposable PostgreSQL instance otherwise."""
+        if self.dialect.warehouse:
+            host = self._confirm_host
+            if host is None:
+                return None, "no native host"
+            readable = {
+                "bigquery": "BigQuery",
+                "trino": "Trino",
+                "connection": "the supplied connection",
+            }.get(host.engine, host.engine)
+            return host.engine, readable
+        verifier = self._verifier
+        if verifier is not None and verifier.version:
+            return f"postgres {verifier.version}", "PostgreSQL"
+        return "postgres", "PostgreSQL"
 
     def _native_label(self, findings: list[Finding]) -> str:
         if self.engine != "duckdb":

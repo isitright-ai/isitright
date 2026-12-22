@@ -252,7 +252,14 @@ def main() -> None:
             )
             report = audit.check_frozen(run)
             out = args.work / "out" / task.id
-            write_outputs(out, report, audit.artifacts, audit.exports)
+            write_outputs(
+                out,
+                report,
+                audit.artifacts,
+                audit.exports,
+                audit.cannot_judge_rows,
+                sensitivity=audit.sensitivity_rows,
+            )
             screening = Counter()
             per_family: dict[str, Counter[str]] = {}
             for w in report.worlds:
