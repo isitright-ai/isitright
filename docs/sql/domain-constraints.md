@@ -63,7 +63,7 @@ invoices.amount_paid changed with no declared rule over its content: STRUCTURAL 
 
 For rules a script generated and nobody reviewed, add `x-status: proposed` at the top of the file. They are enforced and never give the tier.
 
-The case report says which of three things happened. With no constraints file and no validator, it says no domain rule was supplied. When a file or a validator was supplied and the rows passed it but no declared rule covers the change (a partial file, a proposed file, a validator without `reads`), it says the rows passed the supplied rules, names the columns nothing covered and asks you to check whether those values can occur. When a declared rule covers the change, it says so and the finding is `DOMAIN_VALIDATED`.
+The case report says what it can establish. With no constraints file and no validator, it says no domain rule was supplied. When a file or a validator was supplied, a changed world passed it and the declared rules do not cover all the changes (a partial file, a proposed file, a validator without `reads`), it says the evidence passed the supplied checks, names the columns nothing covered and asks you to check whether those values can occur. When declared rules cover the changes, it says so and the finding is `DOMAIN_VALIDATED`. Where there is no validated change to speak of, such as a difference on your original data or a case with no finding, it says only that domain checks were supplied and coverage of the evidence was not established.
 
 ## What to write
 

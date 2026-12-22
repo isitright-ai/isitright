@@ -102,5 +102,7 @@ An exported case describes what one audit found with one seed and one budget. If
 
 1. Split the exported cases before you tune. Tune against one part and keep the other part out of your prompts, examples and fixes.
 2. After the change, check the held-out cases first. They are the cases the change did not see.
-3. Audit again with a different `--seed`, and a larger budget if you can, so the search tries other worlds. A new seed explores other worlds from the same families; it does not repeat the earlier ones.
+3. Audit again with a different `--seed`, and a larger budget if you can. A different seed can explore additional worlds from the same families. Some worlds may repeat, particularly when the search space is small.
 4. Treat a clean result as the limits page describes: nothing was found in the worlds tried ([what a clean run establishes](../limits.md#what-a-clean-run-establishes)).
+
+Keep the cases you tuned on as regression tests. They no longer give independent evidence about the agent, but they still catch a behavior that comes back.

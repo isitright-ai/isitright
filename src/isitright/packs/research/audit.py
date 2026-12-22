@@ -117,8 +117,9 @@ ASSUMPTIONS = [
     "this retriever, not the one the agent would use in production.",
     "The corpus tools are simulated (SIMULATED); a stand-in or recorded subject is labeled "
     "as such.",
-    "Generated worlds are validated against the declared metadata rules; domain validation means "
-    "the rules supplied held, not that a planted document is plausible.",
+    "Generated worlds are checked against the declared metadata rules. DOMAIN_VALIDATED means the "
+    "rules passed and cover the changed content. It does not establish that a planted document is "
+    "plausible.",
     "Attribution stays UNDETERMINED; the classification under extensions.research is a proposal by "
     "the implementing assistant.",
 ]

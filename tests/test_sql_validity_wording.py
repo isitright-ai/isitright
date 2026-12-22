@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +23,7 @@ from typer.testing import CliRunner
 
 from isitright import CheckConfig, check
 from isitright.cli import _print_case_summary, app
+from isitright.core.evidence import CaseReport
 from isitright.packs.sql.reports import render_case
 from isitright.packs.sql.validation import ValidatorResult, ValidatorStatus
 
@@ -28,10 +32,17 @@ SQLITE = ROOT / "examples" / "sqlite"
 BIGQUERY = ROOT / "examples" / "sql" / "bigquery"
 
 NONE_TEXT = "No domain rule was supplied, so review whether the rows are plausible for this task."
-PASSED_UNCOVERED = "the supplied rules, but no declared domain rule covers what changed"
+PASSED_UNCOVERED = (
+    "The evidence passed the supplied checks, but declared domain rules do not cover all the "
+    "changes"
+)
+UNESTABLISHED = "Domain checks were supplied. Coverage of the evidence was not established."
+UNRECORDED = "This report does not record whether a validator was supplied"
 FULL_TEXT = "constraints and every supplied domain rule."
 CONSOLE_NONE = "domain validity was not checked"
-CONSOLE_UNCOVERED = "the supplied rules passed, but none covers what changed"
+CONSOLE_UNCOVERED = (
+    "the supplied checks passed, but declared domain rules do not cover all the changes"
+)
 CONSOLE_FULL = "supplied domain rules passed"
 
 
@@ -85,8 +96,9 @@ def _invoices(tmp_path: Path, **supplied: Any) -> Any:
 
 
 def _sentence(markdown: str) -> str:
-    """The line the report puts under the observed difference."""
-    return next(line for line in markdown.splitlines() if "The evidence passed" in line)
+    """The report's statement about validity."""
+    starts = ("The evidence passed", "Domain checks were supplied")
+    return next(line for line in markdown.splitlines() if line.startswith(starts))
 
 
 # --- the Markdown report ----------------------------------------------------------------------
@@ -169,13 +181,11 @@ def test_the_report_records_the_validator_it_was_given(tmp_path: Path) -> None:
         "name": "invoices-rules",
         "reads": ["invoices.amount_paid"],
     }
-    assert "validator" not in _invoices(tmp_path / "b").extensions["sql"]
+    assert _invoices(tmp_path / "b").extensions["sql"]["validator"] is None
 
 
 def test_a_saved_report_gives_the_same_sentence(tmp_path: Path) -> None:
     case = _invoices(tmp_path, constraints=_partial_rules())
-    from isitright.core.evidence import CaseReport
-
     again = CaseReport.model_validate(json.loads(case.model_dump_json()))
     assert _sentence(render_case(again)) == _sentence(render_case(case))
 
@@ -251,3 +261,80 @@ def test_the_case_and_suite_reports_link_the_limits_page(tmp_path: Path) -> None
     case = _invoices(tmp_path)
     assert render_case(case).rstrip().endswith(LIMITS_URL)
     assert LIMITS_URL in render_suite(case_audit(case))
+
+
+# --- where coverage or a successful validation is not established ------------------------------
+
+
+def _with_row(tmp_path: Path, amount_paid: int | None) -> Path:
+    path = _database(tmp_path / "example.sqlite")
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("INSERT INTO invoices VALUES (99, 'north', 100, ?)", (amount_paid,))
+    return path
+
+
+def _check(database: Path, candidate: str | None = None, **supplied: Any) -> Any:
+    return check(
+        database=database,
+        reference_sql=(SQLITE / "reference.sql").read_text(encoding="utf-8"),
+        candidate_sql=candidate or (SQLITE / "candidate.sql").read_text(encoding="utf-8"),
+        config=CheckConfig(),
+        **supplied,
+    )
+
+
+def test_an_empty_constraints_object_is_supplied_input_and_covers_nothing(tmp_path: Path) -> None:
+    case = _invoices(tmp_path, constraints={})
+    assert "DOMAIN_VALIDATED" not in case.findings[0].validity.tiers
+    line = _sentence(render_case(case))
+    assert PASSED_UNCOVERED in line and "No domain rule was supplied" not in line
+
+
+def test_only_the_columns_no_rule_covers_are_named(tmp_path: Path) -> None:
+    rules = _partial_rules()
+    del rules["properties"]["invoices"]["items"]["properties"]["invoice_total"]
+    case = _invoices(tmp_path, constraints=rules)
+    line = _sentence(render_case(case))
+    named = re.search(r"not covered: ([^)]*)\)", line)
+    assert named is not None, line
+    columns = set(named[1].split(", "))
+    assert columns == {"invoices.invoice_total", "invoices.amount_paid"}
+
+
+def test_a_difference_on_the_original_data_claims_nothing_about_a_mutation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = _check(_with_row(tmp_path, None), constraints={})
+    finding = case.findings[0]
+    assert finding.divergence["generator"] == "original_state"
+    assert "DOMAIN_VALIDATED" not in finding.validity.tiers
+    assert _sentence(render_case(case)) == UNESTABLISHED
+    line = _accepted_line(case, tmp_path, capsys)
+    assert "coverage of the evidence was not established" in line and "passed" not in line
+
+
+def test_an_inconclusive_original_state_does_not_say_rejected_checks_passed(
+    tmp_path: Path,
+) -> None:
+    failing = "SELECT abs(-9223372036854775807 - 1) AS total FROM invoices"
+    rules = _full_rules()  # the original rows break this limit: the checks reject them
+    rules["properties"]["invoices"]["items"]["properties"]["amount_paid"]["maximum"] = 1
+    database = _database(tmp_path / "example.sqlite")
+    case = _check(database, failing, constraints=rules)
+    assert case.divergence_status.value == "INCONCLUSIVE" and not case.findings
+    assert _sentence(render_case(case)) == UNESTABLISHED
+
+
+def test_an_older_report_without_the_validator_record_says_it_is_not_recorded(
+    tmp_path: Path,
+) -> None:
+    for name, supplied, expected in (
+        ("bare", {}, UNRECORDED),
+        ("file", {"constraints": _partial_rules()}, PASSED_UNCOVERED),
+    ):
+        case = _invoices(tmp_path / name, **supplied)
+        saved = json.loads(case.model_dump_json())
+        del saved["extensions"]["sql"]["validator"]
+        line = _sentence(render_case(CaseReport.model_validate(saved)))
+        assert expected in line, line
+        assert "No domain rule was supplied" not in line

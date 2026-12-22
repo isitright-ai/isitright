@@ -2014,15 +2014,14 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         if self.unreconciled_native
                         else {}
                     ),
-                    **(
+                    # None, not absent, without one: a reader can then tell that none was supplied
+                    "validator": (
                         {
-                            "validator": {
-                                "name": p.validator.name,
-                                "reads": list(getattr(p.validator, "reads", ())),
-                            }
+                            "name": p.validator.name,
+                            "reads": list(getattr(p.validator, "reads", ())),
                         }
                         if p.validator is not None
-                        else {}
+                        else None
                     ),
                     "ordering_policy": config.ordering_policy.value,
                     "seeded": p.seeded,

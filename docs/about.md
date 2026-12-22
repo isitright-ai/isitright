@@ -21,7 +21,8 @@ These are design rules the tool holds itself to. They explain behaviors that can
 2. **[The gold is fallible](concepts/oracles-and-roles.md).** A reference program is an
    implementation too, so a disagreement does not say which side is wrong.
 3. **[Validity has tiers](concepts/validity-and-fidelity.md#validity-tiers).** Domain-validated means
-   "a declared rule covers what the change touched, and the rows passed it".
+   that the world passed its checks and declared domain rules cover all changed content that
+   requires coverage.
 4. **[Not found is not correct](concepts/evidence.md#not-found-is-not-correct).** Reports state
    budgets, coverage and skipped families.
 5. **[Reproducibility is mandatory](concepts/minimization-and-replay.md).** Seeds, configuration,

@@ -1021,8 +1021,14 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
             typer.echo(f"  {label} returned: {shown}")
         validity = {
             "validated": "supplied domain rules passed",
-            "uncovered": "the supplied rules passed, but none covers what changed",
+            "uncovered": (
+                "the supplied checks passed, but declared domain rules do not cover all the changes"
+            ),
+            "unestablished": (
+                "domain checks were supplied, but coverage of the evidence was not established"
+            ),
             "none": "domain validity was not checked",
+            "unrecorded": "domain validity was not checked",
         }[domain_rules(result)]
         checker = "DuckDB" if result.execution_fidelity.found_on == "EMULATED" else "PostgreSQL"
         typer.echo(f"{checker} accepted the supported schema; {validity}.")

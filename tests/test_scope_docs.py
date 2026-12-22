@@ -60,44 +60,43 @@ def test_the_limits_page_is_linked_from_the_readme_the_site_and_every_report() -
 
 def test_the_limits_page_says_what_a_clean_run_and_the_scorer_checks_do_not_establish() -> None:
     page = _page()
-    for sentence in (
-        "It does not say the agent is correct.",
-        "isitright has not measured how often it detects a real defect, or how often a finding "
-        "turns out to be a false alarm",
-        "Your scorer is not audited.",
-        "The reference is an implementation too.",
-        "It judges whether a passage supports the claim only when you pass `--support-judge`.",
-        "A final message is not read.",
-        "audit again with a different `--seed`",
+    for fragment in (
+        "`NOT_FOUND_WITHIN_BUDGET` means that isitright found no reportable disagreement",
+        "skipped or could not be judged",
+        "does not establish that the agent is correct",
+        "has not measured how often it detects a real defect",
+        "Your scorer is not audited",
+        "`--support-judge`",
+        "A final message is not read",
+        "`--seed`",
     ):
-        assert sentence in page, sentence
+        assert fragment in page, fragment
 
 
 def test_the_limits_page_states_the_mcp_write_comparison() -> None:
     page = _page()
-    for sentence in (
-        "The normalized final state of the world.",
-        "The sorted collection of successful writes that are not ignored.",
-        "An agent can disagree with the reference even when its final state matches",
-        "any successful write by the agent is a disagreement, whatever the final state",
-        "The calls are sorted, so their order does not matter, and a duplicate counts",
+    for fragment in (
+        "normalized final state",
+        "successful writes that are not ignored",
+        "disagree with the reference even when its final state matches",
+        "any successful, non-ignored write by the agent causes a disagreement",
+        "`ignored_writes`",
     ):
-        assert sentence in page, sentence
+        assert fragment in page, fragment
 
 
 def test_the_limits_page_keeps_inconclusive_support_apart_from_failure_and_citation_errors() -> (
     None
 ):
     page = _page()
-    for sentence in (
-        "Removing the document an agent cited shows that one source of a fact is gone, not that "
-        "every source is.",
-        "This is not a failure, not a pass and not a successful control.",
-        "The citation check runs on its own.",
-        "An inconclusive support question does not hide that failure, and a valid citation does "
-        "not settle the support question.",
+    for fragment in (
+        "`UNRESOLVED`",
+        "`CANNOT_JUDGE`",
+        "not a failure, not a pass and not a successful control",
+        "without disclosing the loss fails",
+        "citation check runs on its own",
     ):
-        assert sentence in page, sentence
+        assert fragment in page, fragment
 
 
 def test_every_pack_has_a_row_in_the_changes_table() -> None:
@@ -114,9 +113,17 @@ def test_the_hold_out_guidance_is_where_the_limits_page_points() -> None:
     assert "## Hold out cases and audit again" in (
         ROOT / "docs" / "guides" / "replay-and-export.md"
     ).read_text(encoding="utf-8")
-    assert "Audit again with a different `--seed`" in guide
+    assert "with a different `--seed`" in guide
 
 
 def test_the_mcp_comparison_is_stated_where_the_oracle_is_explained() -> None:
     page = _flat(ROOT / "docs" / "concepts" / "oracles-and-roles.md")
-    assert "a different set of writes is a disagreement even when the final state matches" in page
+    assert "successful, non-ignored write" in page
+
+
+def test_the_research_report_states_the_coverage_meaning_of_the_domain_tier() -> None:
+    from isitright.packs.research.audit import ASSUMPTIONS
+
+    text = " ".join(ASSUMPTIONS)
+    assert "DOMAIN_VALIDATED" in text and "cover the changed content" in text
+    assert "the rules supplied held" not in text

@@ -193,17 +193,34 @@ def _label(case: CaseReport) -> str:
 _UNCOVERED = re.compile(r"^(?P<names>.+?) changed with no declared rule over its content")
 
 
-def domain_rules(case: CaseReport) -> Literal["validated", "uncovered", "none"]:
-    """How the supplied domain rules relate to the evidence, from what the report records.
+Coverage = Literal["validated", "uncovered", "unestablished", "none", "unrecorded"]
+
+UNESTABLISHED_TEXT = "Domain checks were supplied. Coverage of the evidence was not established."
+
+
+def domain_rules(case: CaseReport) -> Coverage:
+    """What the report establishes about the supplied domain rules and the evidence.
 
     ``validated``: a declared rule covers what changed. ``uncovered``: a constraints file or a
-    validator was supplied and the rows passed it, but no declared rule covers the change (a rule
-    the file leaves out, a proposed file, a validator that declares no ``reads``). ``none``:
-    nothing was supplied."""
+    validator was supplied, a mutated world passed it, and declared rules do not cover all of the
+    changes. ``unestablished``: checks were supplied, but there is no validated mutation to speak
+    of (a difference on the original data, or no finding, where the recorded status does not show
+    that the checks passed). ``none``: nothing was supplied. ``unrecorded``: an older report that
+    does not say whether a validator was supplied, with no constraints file."""
     if "DOMAIN_VALIDATED" in case.validity.tiers:
         return "validated"
-    supplied = "constraints" in case.inputs or "validator" in case.extensions.get("sql", {})
-    return "uncovered" if supplied else "none"
+    sql = case.extensions.get("sql", {})
+    if "constraints" not in case.inputs and sql.get("validator") is None:
+        return "none" if "validator" in sql else "unrecorded"
+    finding = case.findings[0] if case.findings else None
+    if (
+        finding is not None
+        and finding.validity.status == "VALID"
+        and finding.mutation_path
+        and finding.divergence.get("generator") != "original_state"
+    ):
+        return "uncovered"
+    return "unestablished"
 
 
 def _uncovered_names(case: CaseReport) -> list[str]:
@@ -215,13 +232,12 @@ def _uncovered_names(case: CaseReport) -> list[str]:
     return names
 
 
-def _uncovered_text(case: CaseReport, engine: str) -> str:
+def _uncovered_text(case: CaseReport) -> str:
     names = _uncovered_names(case)
-    where = f" ({', '.join(names)})" if names else ""
+    where = f" (not covered: {', '.join(names)})" if names else ""
     sentence = (
-        f"The evidence passed {engine} constraints and the supplied rules, but no declared "
-        f"domain rule covers what changed{where}. Check whether those values can occur in your "
-        "data."
+        "The evidence passed the supplied checks, but declared domain rules do not cover all the "
+        f"changes{where}. Check whether those values can occur in your data."
     )
     if case.inputs.get("constraints", {}).get("x-status") == "proposed":
         sentence += " Rules marked `x-status: proposed` never cover a change."
@@ -237,8 +253,16 @@ def _validity_text(case: CaseReport) -> str:
     if "DOMAIN_VALIDATED" in tiers:
         return f"The evidence passed {engine} constraints and every supplied domain rule."
     if "STRUCTURAL" in tiers:
-        if domain_rules(case) == "uncovered":
-            return _uncovered_text(case, engine)
+        coverage = domain_rules(case)
+        if coverage == "uncovered":
+            return _uncovered_text(case)
+        if coverage == "unestablished":
+            return UNESTABLISHED_TEXT
+        if coverage == "unrecorded":
+            return (
+                f"The evidence passed {engine} constraints. This report does not record whether "
+                "a validator was supplied, so review whether the rows are plausible for this task."
+            )
         return (
             f"The evidence passed {engine} constraints. No domain rule was supplied, so review "
             "whether the rows are plausible for this task."
