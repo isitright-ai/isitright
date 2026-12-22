@@ -217,7 +217,6 @@ def domain_rules(case: CaseReport) -> Coverage:
         finding is not None
         and finding.validity.status == "VALID"
         and finding.mutation_path
-        and finding.divergence.get("generator") != "original_state"
     ):
         return "uncovered"
     return "unestablished"
