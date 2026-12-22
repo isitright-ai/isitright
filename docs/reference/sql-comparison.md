@@ -92,4 +92,27 @@ A **preset** chooses a set of comparison rules based on a benchmark evaluator. A
 
 A preset sets the column, ordering, numeric, floating-point, null and vector options together. Combining one with individual overrides gives an error. Set comparison requires unordered whole rows and can’t be combined with contained columns, column vectors or a column projection.
 
-The presets agreed with the benchmark evaluators on 35 of 37 synthetic cases. Check your own examples before comparing scores. See [the benchmark comparison notes](../sql/data-warehouses.md#comparing-the-way-a-benchmark-does) for the differences.
+Check the preset against examples you care about before using it to compare scores.
+
+??? note "How closely do the presets match BIRD and Spider 2.0?"
+
+    `--reference-columns 0,2` selects the first and third reference columns. With `--column-vectors`, unordered columns are sorted and compared independently, so a value can match even when it belongs to the wrong row. `--float-atol 0.01` allows an absolute difference of 0.01. Each preset combines several rules.
+
+    | Preset | Sets | Derived from |
+    | --- | --- | --- |
+    | `bird` | unordered rows compared as a **set** (duplicates collapse), positional columns, `numeric_policy: by_value`, exact floats, NULL equals NULL and not 0, `empty_results_ignore_columns` | `calculate_ex` in `bird-bench/mini_dev` (commit `1c49a375`, `evaluation/evaluation_ex.py`) and `execute_sql` in `AlibabaResearch/DAMO-ConvAI` (commit `faf75467`, `bird/llm/src/evaluation.py`): `set(predicted_res) == set(ground_truth_res)` on the rows `fetchall()` returns |
+    | `spider2` | `column_policy: contained`, unordered, `column_vectors`, `null_as_zero`, `nan_as_zero`, `booleans_as_numbers`, `vector_sort: text`, `vector_tolerance: isclose` with `float_relative_tolerance: 1e-9` and `float_absolute_tolerance: 0.01`, `numeric_policy: by_value` | `compare_pandas_table` in `xlang-ai/Spider2` (commit `cafb8673`, `spider2-lite/evaluation_suite/evaluate.py`; the snow suite has the same function) |
+
+    | Rule | Under the preset | Regular isitright |
+    | --- | --- | --- |
+    | `vector_tolerance: isclose` (`spider2`) | numbers in column vectors use `math.isclose` with both tolerances, so 1000000000000 and 1000000000500 match | column vectors apply the absolute tolerance only |
+    | `vector_sort: text` (`spider2`) | an unordered column is sorted by the text of each value, so `[5, 10.001]` is compared as `[10.001, 5]` and differs from `[5, 9.999]` | columns are sorted by value |
+    | `nan_as_zero` (`spider2`) | a numeric NaN is 0; text is never read as NaN | NaN is not 0 |
+    | `booleans_as_numbers` (`spider2`) | true is 1 and false is 0 | a boolean is not a number |
+    | `empty_results_ignore_columns` (`bird`) | two results without rows match whatever their columns | the columns must agree |
+
+    On December 13, 2026, the project ran the evaluator functions above on 37 synthetic cases. The results matched the initial reading of the rules. After adjusting five rules, the presets matched 35 of the 37 results. Spider’s CSV reader treated `NA` as missing and `true` as a boolean. isitright preserved both as text. Other CSV conversions can also affect results.
+
+    For Spider tasks, supply `condition_cols` with `--reference-columns`. The preset ignores row order. For BIRD, the two implementations above agreed on the rule. Only the DAMO-ConvAI function was run. The check didn’t cover the other connector in `mini_dev` or official scores on real tasks.
+
+    See `benchmarks/preset_harness/cases.json`, the original observations in `results/`, the rerun in `results-3864fca49b78/` and the expected outcomes in `tests/preset_conformance_cases.json`.

@@ -26,6 +26,14 @@ For example, isitright first tests queries written for BigQuery by running them 
 
 [How to interpret execution fidelity](concepts/validity-and-fidelity.md#execution-fidelity)
 
+## Hint
+
+A detail that helps isitright choose which data to try during an audit.
+
+For example, a query that filters on `customer = 'ann'` gives isitright a reason to generate an order for Ann.
+
+[How hints guide the search](concepts/hints.md)
+
 ## Mutation
 
 One change isitright makes to test an eval case.

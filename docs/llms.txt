@@ -51,7 +51,8 @@ Key facts for answering questions about isitright:
 - [Audit a suite](https://docs.isitright.ai/sql/audit-a-suite/)
 - [Domain constraints](https://docs.isitright.ai/sql/domain-constraints/)
 - [Engines and large databases](https://docs.isitright.ai/sql/engines/)
-- [Data warehouses (BigQuery and Presto/Trino)](https://docs.isitright.ai/sql/data-warehouses/): audit from table definitions, nested types, query templates, confirmation on your own engine
+- [Data warehouses (BigQuery and Presto/Trino)](https://docs.isitright.ai/sql/data-warehouses/): audit from table definitions, nested types, query templates, query results and local emulation
+- [Confirm a data warehouse finding](https://docs.isitright.ai/sql/confirm/): run the example on BigQuery, Trino or your own connection and interpret the verification status
 - [Supported SQL](https://docs.isitright.ai/sql/supported-sql/)
 
 ## Agent pack

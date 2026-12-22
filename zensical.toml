@@ -43,6 +43,7 @@ nav = [
     { "Domain constraints" = "sql/domain-constraints.md" },
     { "Engines and large databases" = "sql/engines.md" },
     { "Data warehouses (BigQuery and Presto/Trino)" = "sql/data-warehouses.md" },
+    { "Confirm a finding" = "sql/confirm.md" },
     { "Supported SQL" = "sql/supported-sql.md" },
   ] },
   { "Agents" = [

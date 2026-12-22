@@ -92,6 +92,14 @@ Java turns an oversized numeric string into an infinity, so Trino and PrestoDB m
 
 With integer operands, the DuckDB emulation (1.5.6) returns NULL for `mod(n, 0)`, where Trino and PrestoDB are expected to raise an error. A finding that rests on it is emulated evidence: check `verification.status`, and confirm it on your engine before relying on it.
 
+## How SQLite and PostgreSQL handle query errors
+
+If the reference succeeds but the candidate fails because of a value in a row, isitright reports a candidate error. If the reference fails on that value, the audit skips that input.
+
+SQLite recognizes integer overflow, malformed JSON and a BLOB in a JSON result. Division by zero returns `NULL`. Other query errors skip the input.
+
+PostgreSQL recognizes SQLSTATE classes 22 (data exceptions) and 21 (cardinality violations). By default, PostgreSQL has 30 seconds to run each query. To allow a minute per query, add `--timeout 60` to `isitright sql check` or `isitright sql suite`. If either query times out, isitright skips that input. Other query failures, including other cancellations with code 57014, stop the audit as inconclusive. DuckDB’s PostgreSQL emulation recognizes conversion, range and invalid input errors. A difference found locally can be checked again on PostgreSQL.
+
 ## Large databases
 
 The whole database is the base world, read into memory once, so a database with many rows makes each
