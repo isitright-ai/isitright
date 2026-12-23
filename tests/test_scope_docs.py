@@ -40,6 +40,11 @@ def test_every_surface_uses_the_same_description() -> None:
     assert isitright.__doc__ is not None and "stress-tests agent evals" in isitright.__doc__
 
 
+def test_the_description_says_what_data_covers() -> None:
+    for path in (ROOT / "README.md", ROOT / "docs" / "index.md"):
+        assert '"Data" here means whatever your agent works with' in _flat(path), path.name
+
+
 def test_the_old_wider_description_is_gone() -> None:
     old = "find valid changes to the world under which a pass no longer holds"
     for path in ("pyproject.toml", "zensical.toml", "src/isitright/cli.py"):

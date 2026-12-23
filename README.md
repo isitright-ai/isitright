@@ -6,6 +6,7 @@
 searches for small, valid changes to the world under which a pass no longer holds, and returns each
 one as a minimized, replayable counterexample. You can add each counterexample back to your eval set
 as a new case.
+"Data" here means whatever your agent works with: database rows, the state behind its tools and what those tools return, or the documents it reads.
 
 **Documentation: [docs.isitright.ai](https://docs.isitright.ai)**: quick starts, concepts, guides for
 each pack, and prompt templates that draft hints, constraints and scenarios for you to review.

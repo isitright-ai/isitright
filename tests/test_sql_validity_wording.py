@@ -24,7 +24,7 @@ from typer.testing import CliRunner
 from isitright import CheckConfig, check
 from isitright.cli import _print_case_summary, app
 from isitright.core.evidence import CaseReport
-from isitright.packs.sql.reports import render_case
+from isitright.packs.sql.reports import case_audit, render_case
 from isitright.packs.sql.validation import ValidatorResult, ValidatorStatus
 
 ROOT = Path(__file__).parents[1]
@@ -256,7 +256,7 @@ def test_the_console_keeps_the_validated_wording(
 
 def test_the_case_and_suite_reports_link_the_limits_page(tmp_path: Path) -> None:
     from isitright.core.limits import LIMITS_URL
-    from isitright.packs.sql.reports import case_audit, render_suite
+    from isitright.packs.sql.reports import render_suite
 
     case = _invoices(tmp_path)
     assert render_case(case).rstrip().endswith(LIMITS_URL)
@@ -313,18 +313,6 @@ def test_a_difference_on_the_original_data_claims_nothing_about_a_mutation(
     assert "coverage of the evidence was not established" in line and "passed" not in line
 
 
-def test_an_inconclusive_original_state_does_not_say_rejected_checks_passed(
-    tmp_path: Path,
-) -> None:
-    failing = "SELECT abs(-9223372036854775807 - 1) AS total FROM invoices"
-    rules = _full_rules()  # the original rows break this limit: the checks reject them
-    rules["properties"]["invoices"]["items"]["properties"]["amount_paid"]["maximum"] = 1
-    database = _database(tmp_path / "example.sqlite")
-    case = _check(database, failing, constraints=rules)
-    assert case.divergence_status.value == "INCONCLUSIVE" and not case.findings
-    assert _sentence(render_case(case)) == UNESTABLISHED
-
-
 def test_an_older_report_without_the_validator_record_says_it_is_not_recorded(
     tmp_path: Path,
 ) -> None:
@@ -338,3 +326,129 @@ def test_an_older_report_without_the_validator_record_says_it_is_not_recorded(
         line = _sentence(render_case(CaseReport.model_validate(saved)))
         assert expected in line, line
         assert "No domain rule was supplied" not in line
+
+
+# --- the recorded validity of an inconclusive original-state comparison ------------------------
+
+FAILING_QUERY = "SELECT abs(-9223372036854775807 - 1) AS total FROM invoices"
+AMBIGUOUS_QUERY = "SELECT invoice_id AS a, region AS a FROM invoices"
+STRUCTURAL = ["STRUCTURAL"]
+DOMAIN = ["STRUCTURAL", "DOMAIN_VALIDATED"]
+
+
+class _Undecided(_Validator):
+    def __call__(self, state: Any) -> Any:
+        return ValidatorResult(
+            validator_name=self.name,
+            status=ValidatorStatus.INDETERMINATE,
+            checked_rules=["any"],
+            findings=[],
+        )
+
+
+def _rejecting_rules() -> dict[str, Any]:
+    rules = _full_rules()  # the original rows break this limit
+    rules["properties"]["invoices"]["items"]["properties"]["amount_paid"]["maximum"] = 1
+    return rules
+
+
+def _inconclusive(tmp_path: Path, path: str, **supplied: Any) -> Any:
+    database = _database(tmp_path / "example.sqlite")
+    if path == "query failure":
+        reference = (SQLITE / "reference.sql").read_text(encoding="utf-8")
+        candidate, config, code = FAILING_QUERY, CheckConfig(), "QUERY_ERROR"
+    else:
+        reference = candidate = AMBIGUOUS_QUERY
+        config, code = CheckConfig(column_policy="by_name"), "AMBIGUOUS_COMPARISON"
+    case = check(
+        database=database,
+        reference_sql=reference,
+        candidate_sql=candidate,
+        config=config,
+        **supplied,
+    )
+    assert case.divergence_status.value == "INCONCLUSIVE" and not case.findings
+    assert [error["code"] for error in case.errors] == [code]
+    return case
+
+
+@pytest.mark.parametrize("path", ["query failure", "ambiguous comparison"])
+@pytest.mark.parametrize(
+    ("supplied", "status", "tiers", "label", "sentence"),
+    [
+        ({}, "VALID", STRUCTURAL, "STRUCTURAL", NONE_TEXT),
+        ({"proposed": True}, "VALID", STRUCTURAL, "STRUCTURAL", UNESTABLISHED),
+        ({"constraints": _full_rules()}, "VALID", DOMAIN, "DOMAIN_VALIDATED", FULL_TEXT),
+        (
+            {"constraints": _rejecting_rules()},
+            "INVALID",
+            [],
+            "INVALID",
+            "The state violated a configured constraint",
+        ),
+        (
+            {"validator": _Undecided(())},
+            "INDETERMINATE",
+            [],
+            "INDETERMINATE",
+            "could not determine whether the state was admissible",
+        ),
+    ],
+    ids=["no rules", "proposed rules", "domain rules", "rejected", "undecided"],
+)
+def test_an_inconclusive_case_records_what_validation_found(
+    tmp_path: Path,
+    path: str,
+    supplied: dict[str, Any],
+    status: str,
+    tiers: list[str],
+    label: str,
+    sentence: str,
+) -> None:
+    if supplied.get("proposed"):
+        supplied = {"constraints": {**_full_rules(), "x-status": "proposed"}}
+    case = _inconclusive(tmp_path, path, **supplied)
+    assert case.validity.status == status
+    assert case.validity.tiers == tiers
+    assert bool(case.validity.problems) == (status != "VALID")
+    assert "schema:keys_types_references" in case.checked_rules
+    markdown = render_case(case)
+    assert f"| Validity | `{', '.join(tiers) or status}` |" in markdown
+    assert sentence in markdown
+    assert case_audit(case).totals.by_validity == {label: 1}
+
+
+# --- validator evidence in a report written before the validator was recorded -----------------
+
+
+def _without_the_record(case: Any, *, keep: str) -> Any:
+    saved = json.loads(case.model_dump_json())
+    del saved["extensions"]["sql"]["validator"]
+    for name in ("checked_rules", "unused_rules"):
+        if name != keep:
+            saved[name] = [r for r in saved[name] if not r.startswith("validator:")]
+    return CaseReport.model_validate(saved)
+
+
+@pytest.mark.parametrize("keep", ["checked_rules", "unused_rules"])
+def test_an_older_report_shows_its_validator_by_a_recorded_rule(tmp_path: Path, keep: str) -> None:
+    case = _invoices(tmp_path, validator=_Validator(()))
+    assert "validator:invoices-rules" in getattr(case, keep)
+    line = _sentence(render_case(_without_the_record(case, keep=keep)))
+    assert PASSED_UNCOVERED in line
+    # what the validator reads is not in an older report, so nothing is said about it
+    assert "`reads`" not in line
+
+
+def test_the_validator_field_wins_over_a_recorded_rule(tmp_path: Path) -> None:
+    case = _invoices(tmp_path)
+    case = case.model_copy(update={"unused_rules": ["validator:left-over"]})
+    assert NONE_TEXT in _sentence(render_case(case))
+
+
+def test_the_console_says_an_older_report_does_not_record_a_validator(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = _without_the_record(_warehouse(tmp_path), keep="checked_rules")
+    line = _accepted_line(case, tmp_path, capsys)
+    assert line.endswith("; this report does not record whether a domain validator was supplied.")

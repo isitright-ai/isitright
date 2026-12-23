@@ -1028,7 +1028,7 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
                 "domain checks were supplied, but coverage of the evidence was not established"
             ),
             "none": "domain validity was not checked",
-            "unrecorded": "domain validity was not checked",
+            "unrecorded": "this report does not record whether a domain validator was supplied",
         }[domain_rules(result)]
         checker = "DuckDB" if result.execution_fidelity.found_on == "EMULATED" else "PostgreSQL"
         typer.echo(f"{checker} accepted the supported schema; {validity}.")

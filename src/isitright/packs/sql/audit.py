@@ -960,7 +960,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     started,
                     config,
                     status=DivergenceStatus.INCONCLUSIVE,
-                    validity=ValidityRecord(status="VALID", tiers=["STRUCTURAL"]),
+                    validity=_validity_record(original_validity),
                     headline="Original-state comparison was inconclusive: a query did not complete",
                     original={
                         "outputs_match": None,
@@ -974,6 +974,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     },
                     errors=errors,
                     search_result=None,
+                    checked=list(original_validity.checked_rules),
                 )
             first, second = outputs
             assert isinstance(first, QueryResult) and isinstance(second, QueryResult)
@@ -1003,7 +1004,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     started,
                     config,
                     status=DivergenceStatus.INCONCLUSIVE,
-                    validity=ValidityRecord(status="VALID", tiers=["STRUCTURAL"]),
+                    validity=_validity_record(original_validity),
                     headline=f"Original-state comparison was inconclusive: {safe_detail(error)}",
                     original={
                         "outputs_match": None,
@@ -1013,6 +1014,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     },
                     errors=errors,
                     search_result=None,
+                    checked=list(original_validity.checked_rules),
                 )
             original = {
                 "outputs_match": outcome.matches,

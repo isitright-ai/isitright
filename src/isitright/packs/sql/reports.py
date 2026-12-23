@@ -198,6 +198,19 @@ Coverage = Literal["validated", "uncovered", "unestablished", "none", "unrecorde
 UNESTABLISHED_TEXT = "Domain checks were supplied. Coverage of the evidence was not established."
 
 
+def _validator_supplied(case: CaseReport) -> bool | None:
+    """Whether a Python validator was supplied, or None when the report does not show it.
+
+    The recorded field decides. A report written before it may still name the validator's rule
+    (``validator:<name>``) among its rules, which shows that one was supplied, not that it passed
+    or what it reads."""
+    sql = case.extensions.get("sql", {})
+    if "validator" in sql:
+        return sql["validator"] is not None
+    named = any(r.startswith("validator:") for r in [*case.checked_rules, *case.unused_rules])
+    return True if named else None
+
+
 def domain_rules(case: CaseReport) -> Coverage:
     """What the report establishes about the supplied domain rules and the evidence.
 
@@ -209,9 +222,9 @@ def domain_rules(case: CaseReport) -> Coverage:
     does not say whether a validator was supplied, with no constraints file."""
     if "DOMAIN_VALIDATED" in case.validity.tiers:
         return "validated"
-    sql = case.extensions.get("sql", {})
-    if "constraints" not in case.inputs and sql.get("validator") is None:
-        return "none" if "validator" in sql else "unrecorded"
+    validator = _validator_supplied(case)
+    if "constraints" not in case.inputs and not validator:
+        return "none" if validator is False else "unrecorded"
     finding = case.findings[0] if case.findings else None
     if finding is not None and finding.validity.status == "VALID" and finding.mutation_path:
         return "uncovered"
