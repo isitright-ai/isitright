@@ -8,3 +8,28 @@ a.ir-term:focus-visible{outline:2px solid var(--ir-ink);outline-offset:3px;borde
 .ir-pop small{display:block;margin-top:6px;color:var(--ir-ink)}
 .ir-sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
 @media(forced-colors:active){.ir-pop{border:2px solid CanvasText}a.ir-term:focus-visible{outline-color:Highlight}}
+
+/* Keep the filename attached to the listing in articles and expanded notes. */
+article .highlight > .filename {
+  display: block;
+  margin: 0;
+  padding: .55em 1em;
+  border: 0;
+  border-radius: .35em .35em 0 0;
+  background: #d9e6ec;
+  color: #233d4c;
+  font: 600 .9em/1.5 var(--md-code-font-family, ui-monospace), monospace;
+  overflow-wrap: anywhere;
+}
+[data-md-color-scheme=slate] article .highlight > .filename,
+[data-theme=dark] article .highlight > .filename {
+  background: #415969;
+  color: #f3f8fb;
+}
+article .highlight > .filename + pre,
+article .highlight > .filename + .example-block,
+article .highlight > .filename + .example-block pre {
+  margin-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}

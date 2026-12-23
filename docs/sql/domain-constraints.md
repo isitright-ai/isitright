@@ -1,18 +1,25 @@
 # Domain constraints
 
-Without domain rules, isitright knows only what the schema says. A counterexample then reaches the
-[`STRUCTURAL`](../concepts/validity-and-fidelity.md#validity-tiers) tier: keys, types, references and engine constraints hold. A reviewer can still say
-"that row could never exist". Domain constraints are how you say what could never exist, so that
-counterexamples reach `DOMAIN_VALIDATED` and absurd worlds are rejected before they run.
+Suppose the billing system accepts an invoice before it records a payment. A missing payment is possible. A negative payment is impossible if the system records refunds separately and rejects negative amounts.
 
-A counterexample reaches `DOMAIN_VALIDATED` only when your rules [cover what it changed](#which-rules-cover-a-change).
+Tell isitright which changes are allowed with a **domain constraint**. The audit checks each changed database against your rules before running the queries. The report also tells you how much of the example those rules cover.
 
-## Format
+<span id="format"></span>
 
-A JSON Schema document (Draft 2020-12), in YAML or JSON, describing the database as a snapshot:
-one property per table, each an array of row objects.
+## Write a constraints file
 
-```yaml
+Try the invoices example from the repository root. The reference query adds individual balances. The agent adds the invoice totals and subtracts the payments. Both return 130 on the original rows.
+
+```console
+python examples/sqlite/create_database.py invoices.sqlite
+isitright sql check --database invoices.sqlite --reference examples/sqlite/reference.sql \
+  --candidate examples/sqlite/candidate.sql --constraints examples/sqlite/constraints.yaml \
+  --output-dir artifacts/covered
+```
+
+The constraints file describes the database as a collection of tables. Each table contains an array of rows. You can use YAML or JSON.
+
+```yaml title="examples/sqlite/constraints.yaml"
 $schema: https://json-schema.org/draft/2020-12/schema
 type: object
 required: [invoices]
@@ -29,66 +36,66 @@ properties:
         amount_paid: {type: [number, "null"], minimum: 0}
 ```
 
-Pass it with `--constraints rules.yaml` (or `constraints=` / `constraints_file=` in Python).
-
-How it is used:
-
-- The **whole document is enforced** as a check on every generated state, and again at every
-  [minimization](../concepts/minimization-and-replay.md) step.
-- Simple per-column keywords (`type`, `minimum`, `maximum`, `enum`, nullability) also **steer
-  generation** toward their edges.
-- Anything the generator cannot use is listed in the report as a check-only rule under "Rules
-  generation could not use". The check still applies, but a rule that is hard to satisfy will cause
-  more rejected candidates (see `search.rejected`).
-
-SQL `CHECK` constraints in your DDL are enforced by the engine, and the simple forms (`col IN
-(...)`, `col >= number`) also guide generation. Put a rule in DDL when the database enforces it, and
-in the constraints file when it is a convention the data follows.
+The last two lines allow a number or `NULL`. The minimum applies to numbers, so zero is valid. Quote `"null"` so YAML reads it as a type name. In Python, pass the document as `constraints=` or the path as `constraints_file=`.
 
 ## Which rules cover a change
 
-These keywords constrain the values a column can hold, so they cover changes to that column.
+Open `artifacts/covered/case_report.md`. In this run, isitright shrank the example to two invoices.
 
-- `minimum`, `maximum`, `enum`, `const`, `pattern`, `x-unique`
-- on a text column, `minLength` (above 0) and `maxLength`
-- on a numeric column, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`
+| Invoice total | Amount paid | Balance counted by the reference |
+|---:|---:|---:|
+| 80 | 10 | 70 |
+| 100 | `NULL` | Omitted because the subtraction returns `NULL` |
 
-A new row is covered only when every one of its columns is. A removed row is covered when any column of its table is, or the table has `minItems` (above 0) or `maxItems`; those two never cover a change to a column. Rows that minimization removed count too. You do not need rules for tables the queries never read: when a finding has the tier, minimization leaves rows of tables without a rule in place rather than lose it, so its reproducer can be larger.
+The agent counts the second invoice’s 100 in its total. It returns 170. The reference returns 70. Now copy the YAML to `partial.yaml` and delete just the last line, the rule for `amount_paid`. Run the same pair again.
 
-Other keywords (`type`, `required`, `format`, which is not checked, annotations) cover nothing. An empty file, or a file with only such keywords, gives no finding the tier. A finding without it names the columns nothing covered:
-
-```text
-invoices.amount_paid changed with no declared rule over its content: STRUCTURAL only, not DOMAIN_VALIDATED
+```console
+isitright sql check --database invoices.sqlite --reference examples/sqlite/reference.sql \
+  --candidate examples/sqlite/candidate.sql --constraints partial.yaml --output-dir artifacts/partial
 ```
 
-For rules a script generated and nobody reviewed, add `x-status: proposed` at the top of the file. They are enforced and never give the tier.
+Compare **Validity** in the two reports. The answers stayed the same in these runs. The evidence about the data changed.
+
+| File | Validity | What you can conclude |
+|---|---|---|
+| Full file | `STRUCTURAL, DOMAIN_VALIDATED` | The database accepted the rows, and reviewed rules covered every change. |
+| Without the payment rule | `STRUCTURAL` | The database accepted the rows. You still need to decide whether a missing payment can occur. |
+
+[Validity](../glossary.md#validity){.ir-term} depends on the rules you supplied. Even the full file can’t tell you how billing should treat an unknown payment.
+
+??? note "Which keywords count toward coverage?"
+
+    | Change | What covers it |
+    |---|---|
+    | Change a value | A rule on that column such as `minimum`, `maximum`, `enum`, `const`, `pattern` or `x-unique` |
+    | Change text | Also `minLength` above zero or `maxLength` |
+    | Change a number | Also `exclusiveMinimum`, `exclusiveMaximum` or `multipleOf` |
+    | Add a row | Coverage for every column in the row |
+    | Remove a row | Coverage for any column in the table, or a table rule of `minItems` above zero or `maxItems` |
+
+    Row counts alone don’t cover edits to values. Neither do `type`, `required` or annotations. isitright doesn’t check `format`. A file with no qualifying rules can’t earn `DOMAIN_VALIDATED`.
+
+    Rows removed while [shrinking the example](../concepts/minimization-and-replay.md) count too. To preserve coverage, isitright may keep extra rows in tables without rules, even if the queries never read them.
 
 ## What to write
 
-Write rules the business **guarantees**, not rules the sample data happens to satisfy.
+A rule that does not hold in your data hides a real bug when it excludes the only example that exposes it. Check what enforces each rule.
 
-| Write | Do not write |
+| Evidence | Decision |
 |---|---|
-| `invoice_total >= 0` when the system forbids negatives | `amount_paid` is never NULL, because your 300 sample rows have none |
-| An enum for a status column | A narrow range copied from the min and max of today's data |
-| A format that an upstream system enforces | A rule that mirrors the query under test |
+| The database rejects negative totals | Keep the `CHECK` in the table definition. |
+| The billing application accepts exactly four regions | List all four in an `enum`, even if the sample contains only two. |
+| Every sample invoice has a payment | Leave `NULL` possible until you know what happens to new invoices. |
 
-!!! warning "Over-constraining hides the bugs you are looking for"
-    Observing that a column has no NULLs in your data does not make NULL impossible. A rule made from
-    sample data will reject exactly the NULL, duplicate or boundary worlds that reveal fragile
-    queries. If you are not sure the system guarantees it, leave it out. A `STRUCTURAL` counterexample
-    that a domain expert dismisses costs a minute; a missing counterexample costs a wrong answer in
-    production.
-
-Rules that mined data *suggests* are a good source of questions for the people who own the data, not
-a source of constraints.
+If you [draft rules with an AI assistant](../onboarding/sql.md), put `x-status: proposed` at the top level until you review them. Proposed rules filter the search immediately but can’t earn `DOMAIN_VALIDATED`.
 
 ## Rules that span rows or tables
 
-A per-column JSON Schema cannot express "payments sum to the order total". For rules that cross
-rows or tables, pass a trusted validator in Python:
+For a rule that compares values, use a Python validator. For example, suppose the system rejects overpayments. This validator compares two columns on each invoice. You can also read other rows or tables to check whether payments add up to an order total.
 
 ```python
+from pathlib import Path
+
 from isitright import check
 from isitright.packs.sql.validation import (
     CandidateStateView,
@@ -101,7 +108,10 @@ from isitright.packs.sql.validation import (
 class PaymentWithinInvoiceTotal:
     name = "payment-within-invoice-total"
 
+    reads = ("invoices.invoice_total", "invoices.amount_paid")
+
     def __call__(self, state: CandidateStateView) -> ValidatorResult:
+        """Check each invoice in the candidate state for overpayment."""
         findings = [
             ValidationFinding(
                 rule_id="payment_le_invoice_total",
@@ -120,60 +130,35 @@ class PaymentWithinInvoiceTotal:
         )
 
 
+inputs = Path("examples/sqlite")
 report = check(
-    database="example.sqlite",
-    reference_sql=ref,
-    candidate_sql=cand,
+    database="invoices.sqlite",
+    reference_sql=(inputs / "reference.sql").read_text(),
+    candidate_sql=(inputs / "candidate.sql").read_text(),
     validator=PaymentWithinInvoiceTotal(),
 )
 ```
 
-`state.rows(table)` yields one mapping per row. Each value is a `CanonicalValue`; read the Python
-value from `.value`, which is `None` for SQL NULL. `state.engine` and `state.table_names()` are also
-available.
+`state.rows(table)` gives you a mapping for each row. Read each cell’s Python value with `.value`. SQL `NULL` becomes `None`. Use `state.engine` and `state.table_names()` to inspect the database.
 
-A validator covers only the columns it says it reads, since isitright cannot look inside it. Give the
-class a `reads` attribute to let it count toward `DOMAIN_VALIDATED`:
+List the columns the rule checks in `reads`. Without that declaration the validator still rejects invalid data but contributes no coverage. An unknown column causes an input error.
 
-```python
-class PaymentWithinInvoiceTotal:
-    name = "payment-within-invoice-total"
-    reads = ("invoices.invoice_total", "invoices.amount_paid")
-```
-
-Without `reads` it still rejects worlds and gives no tier. A name the database does not have is an input error.
-
-A validator is arbitrary Python that runs on every candidate, so load it only from code you trust.
-It is check-only: it rejects worlds but cannot steer generation, so a tight validator wastes budget
-on rejected candidates (see `search.rejected`). If it raises an exception, or returns
-`INDETERMINATE`, every candidate is rejected and the case reports that no generated state satisfied
-the rules. The Python API is for validators; the CLI takes only a constraints file.
+Validators run your Python code on each candidate. Use trusted code. If a validator always raises an exception or returns `INDETERMINATE`, no candidate passes. The CLI accepts constraints files. Use the Python API for validators.
 
 ## Uniqueness without a key
 
-A table in a data warehouse often has no primary key, but a column can still be an identifier. Declare it with
-`x-unique`, a list of column groups on the table or `true` on a column. Without it the search may build
-two rows with the same value, which the domain may forbid (see
-[BigQuery and Presto/Trino](data-warehouses.md#why-declaring-uniqueness-matters)).
+A data warehouse may store orders without enforcing a primary key. If the source guarantees a unique order ID, declare it so the search can’t invent duplicates. Here the business also limits each customer to one order per day.
 
 ```yaml
 properties:
   orders:
     x-unique: [[order_id], [customer, day]]
-    items:
-      properties:
-        order_id: {x-unique: true}      # same as listing [order_id] above
 ```
 
-A unique rule is a domain rule: it lifts a finding that needs duplicates out of the
-`STRUCTURAL` tier only when the rule holds in your data. A rule that does not hold in your data
-hides a real bug: the search never builds the world that shows it, and nothing in the report says
-a finding was excluded.
+Each inner list is one rule. You can also put `x-unique: true` on a single column. [Compare two runs with and without uniqueness](data-warehouses.md#why-declaring-uniqueness-matters) before deciding whether a duplicate is a valid example.
 
 ## Check your rules
 
-Run the audit and read the "Validation checks" and "Rules generation could not use" sections of
-`case_report.md`. Then read the counterexample's world. If a domain expert says it is possible,
-the tier means something. If not, add the missing rule and rerun.
-
-For help drafting the file, see [SQL setup with an LLM](../onboarding/sql.md).
+1. Read **Validation checks** in `case_report.md` and inspect the rows in `counterexample.sql`. Could your system produce them?
+2. Look for **Rules generation could not use**. Simple bounds, types, allowed values, nullability and simple SQL checks such as `amount >= 0` help isitright choose values. Other rules and Python validators can reject a candidate only after it’s generated.
+3. Check `search.rejected` in `case_report.json`. If many attempts were rejected, look for conflicting rules or a narrow set of allowed values. The same rules apply as isitright shrinks a finding.

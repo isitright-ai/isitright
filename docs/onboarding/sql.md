@@ -1,170 +1,164 @@
 # SQL setup with an LLM
 
-Read [Onboarding with an LLM](index.md) first for the rules. This page has three pieces: a profile
-script that collects facts about your data, a prompt that drafts [domain constraints](../sql/domain-constraints.md) from them, and a
-prompt that fits a schema dump to the supported subset.
+An AI assistant can draft rules for the data isitright should try. You decide which rules your system actually enforces. For example, every invoice in the sample database has a payment amount. Can a new invoice arrive before anyone records the payment?
 
-[Hints](../concepts/hints.md) need no setup for SQL: the pack harvests them from your queries.
+If it can, leave room for `NULL` in your constraints file. That missing payment is what exposes a mistake in the [SQL walkthrough](../get-started/sql.md).
 
-## 1. Profile your database
+Before sharing inputs, read [the rules for LLM-drafted inputs](index.md#the-rules-for-llm-drafted-inputs). Review the draft yourself.
 
-Domain rules should come from what your system **guarantees**, and the profile is a source of
-questions about that, not of rules. This script prints a compact profile of a SQLite database:
-null counts, distinct counts, min and max, and the values of low-cardinality columns.
+Choose a starting point based on the files you already have.
 
-```python
-"""Print a compact profile of a SQLite database: facts to give an LLM, not rules."""
+| What do you have? | Start here |
+|---|---|
+| A SQLite file | [Summarize the rows](#step-1-profile-your-database) to find questions worth asking. |
+| Table definitions and business rules | [Draft a constraints file](#step-2-draft-domain-constraints) for the audit. |
+| A PostgreSQL dump that isitright rejects | [Prepare a smaller schema](#step-3-fit-a-schema-to-the-supported-subset) for the queries. |
 
-import sqlite3
-import sys
+Steps 1 and 2 take you from a SQLite file to a reviewed set of rules and a case report showing how those rules affected the audit. Steps 3 and 4 show how to turn a PostgreSQL dump into a smaller schema and check that your queries run against it. Follow the steps for your database.
 
-path, show_values = sys.argv[1], "--no-values" not in sys.argv
-con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-tables = [
-    r[0]
-    for r in con.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-    )
-]
-for table in tables:
-    total = con.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
-    print(f"\n## {table} ({total} rows)")
-    for _, column, ctype, notnull, _, pk in con.execute(f'PRAGMA table_info("{table}")'):
-        nulls, distinct, low, high = con.execute(
-            f'SELECT SUM("{column}" IS NULL), COUNT(DISTINCT "{column}"), '
-            f'MIN("{column}"), MAX("{column}") FROM "{table}"'
-        ).fetchone()
-        line = (
-            f"- {column} {ctype}{' PK' if pk else ''}{' NOT NULL' if notnull else ''}: "
-            f"{nulls or 0} null, {distinct} distinct"
+You can also [write the rules yourself](../sql/domain-constraints.md). isitright already gets [hints](../glossary.md#hint){.ir-term} about values to try from your SQL.
+
+<span id="1-profile-your-database"></span>
+
+## Step 1. Profile your database
+
+First, look for patterns worth checking with the people who own the data. The script produces a short summary of each column that you can give the assistant in Step 2.
+
+From the repository root, create the example database if you haven’t already. Save the script below as `profile_db.py` and run it against the file.
+
+```console
+python examples/sqlite/create_database.py invoices.sqlite
+```
+
+??? example "Show the SQLite profiling script"
+
+    ```python title="profile_db.py"
+    """Summarize SQLite columns. Pass --no-values to omit ranges and samples."""
+
+    import sqlite3
+    import sys
+
+    path, show_values = sys.argv[1], "--no-values" not in sys.argv
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    tables = [
+        r[0]
+        for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         )
-        if show_values:
-            line += f", min={low!r}, max={high!r}"
-            if 0 < distinct <= 10:
-                values = [
-                    v
-                    for (v,) in con.execute(f'SELECT DISTINCT "{column}" FROM "{table}" ORDER BY 1')
-                ]
-                line += f", values={values}"
-        print(line)
-```
+    ]
+    for table in tables:
+        name = table.replace('"', '""')
+        total = con.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
+        print(f"\n## {table} ({total} rows)")
+        for _, column, ctype, notnull, _, pk in con.execute(f'PRAGMA table_info("{name}")'):
+            field = column.replace('"', '""')
+            nulls, distinct, low, high = con.execute(
+                f'SELECT SUM("{field}" IS NULL), COUNT(DISTINCT "{field}"), '
+                f'MIN("{field}"), MAX("{field}") FROM "{name}"'
+            ).fetchone()
+            line = (
+                f"- {column} {ctype}{' PK' if pk else ''}{' NOT NULL' if notnull else ''}: "
+                f"{nulls or 0} null, {distinct} distinct"
+            )
+            if show_values:
+                line += f", min={low!r}, max={high!r}"
+                if 0 < distinct <= 10:
+                    values = [
+                        v
+                        for (v,) in con.execute(f'SELECT DISTINCT "{field}" FROM "{name}" ORDER BY 1')
+                    ]
+                    line += f", values={values}"
+            print(line)
+    ```
 
 ```console
-python profile_db.py data/shop.sqlite > profile.txt            # with values
-python profile_db.py data/shop.sqlite --no-values > profile.txt # counts only, for sensitive data
+python profile_db.py invoices.sqlite --no-values > profile.txt
 ```
 
-The script opens the database read-only. For PostgreSQL, run the equivalent aggregate queries, or
-profile a copy.
+Look for this line in `profile.txt`.
 
-## 2. Draft domain constraints
+```text
+- amount_paid REAL: 0 null, 3 distinct
+```
 
-Fill in the bracketed parts and paste with the schema and the profile.
+All three payments have a value. The table definition in `examples/sqlite/schema.sql` says `amount_paid REAL CHECK (amount_paid >= 0)`. SQLite accepts a missing value here. Ask the billing team whether the application ever leaves it blank.
 
-````text
-I am setting up isitright to audit text-to-SQL queries against perturbed databases. I need a domain
-constraints file: JSON Schema, Draft 2020-12, in YAML. It describes the database as a snapshot: one
-property per table, each an array of row objects, as in this example:
+The script opens the file read-only. Omit `--no-values` to include ranges and the values of columns with up to ten distinct entries. Review what you share with an assistant, including table and column names. For PostgreSQL, you can collect the same counts with aggregate queries.
 
-  $schema: https://json-schema.org/draft/2020-12/schema
-  type: object
-  required: [invoices]
-  properties:
-    invoices:
-      type: array
-      items:
-        type: object
-        required: [invoice_id, region]
-        properties:
-          invoice_id: {type: integer, minimum: 1}
-          region: {type: string, enum: [north, south, east, west]}
-          invoice_total: {type: [number, "null"], minimum: 0}
+<span id="2-draft-domain-constraints"></span>
 
-isitright generates changed databases and rejects any that break these rules, so every rule you write
-is enforced as true. A rule that is too strict hides real bugs; a rule that is too loose lets
-absurd databases through.
+## Step 2. Draft domain constraints
 
-SCHEMA (DDL):
-[paste]
+A domain constraint is a rule your system enforces, such as the list of regions a sales office can select. The prompt below asks your AI assistant to draft `rules.yaml` and explain the evidence behind each rule.
 
-PROFILE OF TODAY'S DATA (facts, not rules):
-[paste]
+Copy the prompt into a chat with your assistant. Replace the three bracketed sections with the contents of `examples/sqlite/schema.sql`, the summary in `profile.txt` and the guarantees you can verify. Then send it.
 
-WHAT I KNOW THE SYSTEM GUARANTEES (business rules, source systems, application code):
-[paste, or write "nothing beyond the DDL"]
+```text
+Draft a YAML constraints file for an isitright SQL audit. Use JSON Schema Draft 2020-12. The database is an object with one array per table. Each array item is a row object. Put column rules under properties.<table>.items.properties. Mark the draft with x-status: proposed at the top level.
 
-Do three things.
-1. Write the constraints file. Include a rule only if the DDL, or what I told you the system
-   guarantees, supports it. Do NOT infer a rule from the profile alone: "no NULLs in this column
-   today" is not "NULL is impossible". Allow null in the type unless I said the column is never null.
-2. After the file, list every rule you wrote as: rule, the evidence from my text or the DDL.
-3. Then list questions I should answer for the columns where the profile suggests a rule that you did
-   not write (a column with no NULLs, a narrow range, a low-cardinality column that is not an enum).
-   For each, say what bug class a wrong rule would hide.
+Table definitions
+[paste the CREATE TABLE statements]
 
-Output the YAML in one code block, then the two lists. Use only tables and columns that appear in
-the schema.
-````
+Profile of current rows
+[paste the summary]
 
-**Review.** For each rule, ask: does something in the system *enforce* this? If you cannot point to
-it, delete the rule. Then run:
+Guarantees enforced by the application or source system
+[list them or write "none beyond the schema"]
+
+Include only rules supported by the definitions or guarantees. Use the exact table and column names. Allow null wherever it is possible. Treat the profile as a source of questions.
+
+Return one YAML block. Then list the evidence for each rule and any questions I should ask. For each question, describe a mistake the audit could miss if the rule were too strict.
+```
+
+Compare the draft with [a working constraints file](../sql/domain-constraints.md#write-a-constraints-file). For example, the sample contains only `north` and `south`. If the system also accepts `east` and `west`, a two-region rule would exclude valid invoices.
+
+Save the draft as `rules.yaml`. Proposed rules already reject data. Remove unsupported rules before running the audit. Remove `x-status: proposed` only after reviewing the remaining rules.
 
 ```console
-isitright sql check --database data/shop.sqlite --reference ref.sql --candidate cand.sql \
-  --constraints rules.yaml
+isitright sql check --database invoices.sqlite --reference examples/sqlite/reference.sql \
+  --candidate examples/sqlite/candidate.sql --constraints rules.yaml --output-dir artifacts/rules
 ```
 
-Open the report and check "Rules generation could not use" (rules that are check-only) and
-`search.rejected` (how many candidates the rules threw away). A rule that rejects most candidates is
-either very tight or contradicts the schema.
+Open `artifacts/rules/case_report.md` and [check which changes your rules cover](../sql/domain-constraints.md#check-your-rules). If the payment example vanishes, check whether the draft ruled out `NULL`.
 
-## 3. Fit a schema to the supported subset
+If you’re using SQLite, you can now [audit a suite](../sql/audit-a-suite.md). The remaining steps are for PostgreSQL.
 
-PostgreSQL and DuckDB take DDL only, and only the [supported subset](../sql/supported-sql.md). A
-production dump usually has things outside it. This prompt trims a copy for you to review.
+<span id="3-fit-a-schema-to-the-supported-subset"></span>
 
-````text
-I need to run a tool that accepts a restricted subset of PostgreSQL DDL. Rewrite my schema into that
-subset and tell me exactly what you changed.
+## Step 3. Fit a schema to the supported subset
 
-SUPPORTED:
-- unqualified table names (no schema prefix);
-- primary keys: single-column SMALLINT, INTEGER, BIGINT, TEXT, VARCHAR(n) or UUID, inline or table-level;
-- foreign keys: simple, single-column, and the column type must equal the referenced key's type;
-- column types: the key types plus NUMERIC/DECIMAL(p,s), REAL, DOUBLE PRECISION, BOOLEAN, DATE,
-  TIMESTAMP, TIMESTAMPTZ; VARCHAR(n) with n from 1 to 10000;
-- single-column UNIQUE; literal defaults; GENERATED BY DEFAULT AS IDENTITY; CHECK constraints.
+For PostgreSQL, isitright builds a temporary database from table definitions written in SQL’s data definition language (DDL). A full dump can include unrelated objects that the [schema reader](../sql/supported-sql.md#schemas) can’t use.
 
-NOT SUPPORTED: composite primary keys, composite or cyclic foreign keys, foreign key actions
-(ON DELETE ...), non-literal defaults (now(), nextval, expressions), GENERATED ALWAYS identity,
-other type parameters, views, triggers, enums, arrays, jsonb, and anything else not listed above.
+Copy the prompt below into a chat with your AI assistant. Replace the brackets with your two queries and a copy of the [schema-only dump](../sql/engines.md#export-your-postgresql-table-definitions), then send it. You’ll get a smaller schema and a list of changes. Check each change against the original before you run the queries.
 
-MY QUERIES (only these tables and columns matter):
-[paste the reference and candidate SQL, or the tables they use]
+```text
+Prepare PostgreSQL table definitions for an isitright audit. Keep the tables and columns the queries use and any tables needed by foreign keys. Preserve constraints on the retained data. Stop and explain if a required key, type or rule cannot be represented. Do not invent replacement keys or silently change types.
 
-MY SCHEMA:
-[paste pg_dump --schema-only output]
+Use unqualified table names. Keep single-column primary keys of type SMALLINT, INTEGER, BIGINT, TEXT, VARCHAR or UUID. Foreign keys must be single columns of the same type as the target. Keys can be inline or table-level.
 
-Rules:
-- Keep only the tables the queries use, plus tables they reference through foreign keys.
-- Replace an unsupported type with the closest supported one and list it. Drop a column the queries
-  do not use rather than guessing its type.
-- For a composite key, say so and stop on that table instead of inventing a surrogate key.
-- Output the DDL in one code block, then a list of every change with the reason. Do not add
-  constraints I did not have.
-````
+Other allowed types are NUMERIC, DECIMAL, REAL, DOUBLE PRECISION, BOOLEAN, DATE, TIMESTAMP and TIMESTAMPTZ. Use VARCHAR lengths from 1 to 10000. For NUMERIC(p,s) use precision 1 to 1000 and scale 0 to p.
 
-!!! warning "A trimmed schema is a different world"
-    Dropping columns and tables narrows what the audit can perturb. Keep the trimmed DDL with the
-    report and say so when you share a finding.
+Keep single-column UNIQUE, literal defaults, GENERATED BY DEFAULT AS IDENTITY and CHECK constraints. Flag composite keys, cyclic references, foreign-key actions, expression defaults, GENERATED ALWAYS identity, views, triggers, enums, arrays and jsonb.
 
-## 4. Check the result
+Queries
+[paste the reference and candidate SQL]
+
+Schema
+[paste the schema-only dump]
+
+Return one SQL block followed by a list of changes and their consequences.
+```
+
+<span id="4-check-the-result"></span>
+
+## Step 4. Check the result
+
+Run both queries on the smaller schema to check that isitright can build the tables and evaluate the pair.
+
+Save the reviewed schema as `trimmed.sql` alongside the expected query in `ref.sql` and the agent’s query in `cand.sql`. With the [PostgreSQL extra installed](../sql/engines.md#choosing-an-engine), run the pair.
 
 ```console
 isitright sql check --engine postgres --schema trimmed.sql --reference ref.sql --candidate cand.sql
 ```
 
-If the run rejects the DDL, the error names the construct. Feed that line back to the model, or edit
-the DDL by hand.
-
-Next: [Audit a suite](../sql/audit-a-suite.md).
+If the error names an unsupported construct, check whether the queries depend on it. For example, dropping a unique key can admit duplicate invoices. Keep the reviewed DDL with the report so a reviewer can see which rules applied.
