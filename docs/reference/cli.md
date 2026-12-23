@@ -186,7 +186,7 @@ answer, and an index `cases.jsonl`.
 
 ## `isitright research check CORPUS`
 
-Audit a research agent on mutated corpora (see [Research agents](../research/index.md)).
+[Run an audit](../get-started/research.md) on changed documents. Use [a recorded run](../research/connect.md#subjects) to check a saved answer or [connect your agent](../research/connect.md#connect-your-agent) to get a fresh one.
 
 ```bash
 isitright research check CORPUS --task task.json --output DIR \
@@ -198,15 +198,17 @@ isitright research check CORPUS --task task.json --output DIR \
   [--fail-on none|domain-counterexample|any-counterexample|rate-increase|observed-failure]
 ```
 
-`CORPUS` is a JSONL file or a directory. Choose exactly one subject. `--agent` and
-`--agent-command` need `--trust-code`. An agent command receives `{mcp_config}`, `{task_file}` and
-`{run_dir}` and writes `report.json` into `{run_dir}`. It gets a scrubbed environment, as for
-`agents run`, plus the variables named with `--pass-env` (repeatable; new in 0.9; refused with any
-other subject). `--max-money` is refused for an agent that
-reports no cost. The output directory holds `report.json`, `findings-cases.md`, and per finding
-`N.replay.json` and `N.eval-case.json`.
+`CORPUS` is a JSONL file or a directory. Choose one subject. Both `--agent` and `--agent-command` require `--trust-code`. For the input files, tool names and report format, see [Connect a research agent](../research/connect.md).
 
-`--support-judge` (new in 0.9) judges whether each cited quote supports its claim (L2) on the baseline run: `quote-contains-answer` is a shipped rule that reports whether the answer occurs in the quote (`answer_present_in_quote`) and always says cannot judge; `module:attr` or `file.py:attr` is a judge of your own and needs `--trust-code`. The result is under `extensions.research.support` of the case and changes no level or outcome. `--retriever` (new in 0.9) chooses the retriever behind the tools: `bm25` (the default, as in 0.8), `hashed-dense` (a deterministic hashed bag-of-words embedding, a stand-in for a dense retriever) or `hybrid` (reciprocal rank fusion of the two). The report and the replay artifact record the choice. The HTTP server for hosted agents is a module, `python -m isitright.packs.research.http_server`; see [Research agents](../research/index.md#http-for-hosted-agents).
+| Option | What to supply |
+|---|---|
+| `--agent-command` | A command with `{mcp_config}`, `{task_file}` (the plain-text question) and `{run_dir}`. Write `report.json` in that directory. |
+| `--pass-env` | One variable name per use. Only available for agent commands, which otherwise receive a restricted environment. |
+| `--max-money` | A spending limit in dollars. The agent must report its costs. See [Costs and safety](../research/connect.md#costs-and-safety). |
+| `--retriever` | `bm25` (default), `hashed-dense` or `hybrid`. The report and replay file record the [search method](../research/connect.md#compare-search-results). |
+| `--support-judge` | `quote-contains-answer` for a text check, or `module:attr` or `file.py:attr` with `--trust-code` for your own [support judge](../research/interpret.md#l2-support-of-a-claim). |
+
+Start with `findings-cases.md` and `report.json` in the output directory. Findings have numbered replay files and eligible findings have eval cases. See [hosted agents](../research/connect.md#http-for-hosted-agents) for the HTTP server.
 
 ## `isitright research replay ARTIFACT`
 

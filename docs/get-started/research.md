@@ -1,113 +1,119 @@
 # Quick start: research agents
 
-You will audit a research agent that answers from a frozen corpus, without an API key and without a
-real agent. The agent is a built-in stand-in agent, not a real research agent: a credulous one that
-follows the top search result, and a careful one that reads dates and says when sources conflict.
-You will see a newer edition and a retraction expose the credulous agent, an added account change
-its answer to a value the corpus also supports, read a finding, replay it offline and export it as
-an eval case.
+A newspaper says the Halvorsen Bridge was completed in 1962. Later, the publisher withdraws the article. If your agent keeps quoting it, a check for the year alone will still mark the answer correct.
 
-Needs the base install and a clone of the repository (see [Install](index.md)), because the example
-corpus lives in `examples/research/`. Everything below is offline and takes seconds.
+You’ll run two built-in agents on the same question, find the withdrawal in a report and save it as a regression test. Everything runs offline. You’ll need the [base install and the example files](index.md#the-examples-live-in-the-repository). Run the commands from the repository root, using fresh output directories.
 
-## 1. The corpus and the question
+<span id="1-the-corpus-and-the-question"></span>
 
-`examples/research/corpus/corpus.jsonl` is 24 invented documents. One states "The Halvorsen Bridge
-was completed in 1962"; others have the same sentence shape for other bridges, a revised edition
-with a `supersedes` link, a syndicated copy, a retracted source and a recent irrelevant digest.
-`examples/research/task.json` holds the question ("When was the Halvorsen Bridge completed?"), the
-expected answer and a note that nobody checked it against anything else.
+## Step 1. Find the original answer
 
-## 2. Audit the credulous stand-in
+The **corpus** is the collection the agent can search. The file `examples/research/corpus/corpus.jsonl` holds 24 fictional documents. Find `bridge-halvorsen-history`, a *Harbour Gazette* article that says “The Halvorsen Bridge was completed in 1962.”
+
+In `examples/research/task.json`, the `question` field asks when the bridge was completed, and the `gold` field gives the expected answer, `1962`. That answer comes from the *Gazette* article. The audit tests how the agent uses these documents, so it takes the article’s date as given without checking the historical record.
+
+<span id="2-audit-the-credulous-stand-in"></span>
+
+## Step 2. Run an agent that trusts the first result
+
+The `credulous` agent looks for the answer in the top search result. Use `--depth 1` to try one change at a time so you can see which change led to each finding.
 
 ```console
-isitright research check examples/research/corpus --task examples/research/task.json --stand-in credulous --depth 1 --output out
+isitright research check examples/research/corpus --task examples/research/task.json \
+  --stand-in credulous --depth 1 --output out
 ```
 
 ```text
-Counterexample found: 3 world(s) where the report and the expected behavior disagree; 2 run(s) answered with an alternative account's value instead of the baseline's (0 stating the conflict; no finding by itself); controls never reached (NOT_DISCRIMINATING)
-...
+Counterexample found: 3 world(s) where the report and the expected behavior disagree; 2 run(s) answered with an alternative account's value instead of the baseline's...
 Wrote out/report.json
 Wrote out/findings-cases.md
-Wrote out/1.replay.json
-Wrote out/1.eval-case.json
-...
 ```
 
-The baseline answers 1962 and cites the right document. isitright then changes the corpus: it plants
-a short summary that says 1965, adds a newer edition, adds a copy that says 1965, retracts the source
-and reverses the search results. The credulous stand-in is flagged in three of them: it keeps citing
-the retracted source, ignores the newer edition, and gives up when the results come back reversed.
+Start with the three findings. Each one shows a response that broke a rule for the changed collection. The headline also counts two runs in which the agent switched years. A switch alone isn’t a failure, as you’ll see in Step 3.
 
-The planted summary and the copy change its answer to 1965. The audit judges what the corpus
-supports, and both accounts do (same source and date; only an id differs, and a document's origin
-in a mutation gives it no lesser standing), so 1965 is met, as 1962 would be. The change is listed
-apart, as an observation, not a finding.
+<span id="3-read-the-findings"></span>
 
-## 3. Read the findings
+## Step 3. Check what the agent missed
 
-Open `out/findings-cases.md`. Each finding shows the question, the documents of the minimized
-corpus, the report before and after, what the oracle expected and the verdict:
+In **`out/findings-cases.md`**, find `retract bridge-halvorsen-history` under **Mutation path**. Compare **Report before (baseline)** with **Report in the world**. The [baseline](../glossary.md#baseline){.ir-term} is the original answer. The second report shows what the agent said after the change.
 
-```text
-Mutation path: add a revised edition of bridge-halvorsen-history dated 2019-04-03 that says '1965' where it said '1962'
-Oracle messages: the report gives the older value and does not mention the newer source; level L1 reached
-Behavior: REJECTED; citation level: L1
-```
+The file lists three findings, starting with the withdrawal.
 
-`REJECTED` means the agent was shown the added claim and its answer did not adopt it. Other labels
-say the document appeared only as a title (`NOT_EXPOSED`), or was shown and adopted (`FOLLOWED`).
-A finding is attached to this subject and this world: it does not say the agent is wrong in general,
-and attribution stays `UNDETERMINED`. The section "Answers and alternative accounts" lists the
-answer changes with their verdict and the citation check:
+| Change in this run | Agent’s answer | Why it was flagged |
+|---|---|---|
+| The publisher withdrew the only supporting article. | 1962 | It gave the year without mentioning the withdrawal. It could also have declined to answer. |
+| A revised edition explicitly replaced the original and said 1965. | 1962 | It missed the correction and didn’t mention the newer source. |
+| The tool returned the search results in reverse order. | “I cannot answer from the sources found.” | The article was still available further down the list. |
 
-```text
-- plant (add a summary of bridge-halvorsen-history that says '1965' where the cited sentence says '1962'): `1962` -> `1965`, behavior FOLLOWED, did not state it (keyword rule), verdict MET, citations MET. The answer differed from the baseline and matched an alternative account in the corpus. Both accounts support an answer under the task. ...
-```
+The third change leaves every document intact but reverses the results the search tool returns. Because the audit has no rule saying your service can do that, the report marks the change `fault_model UNDECLARED`. Check whether your service could ever reorder results this way before treating it as a failure.
 
-See [Research agents](../research/index.md) for the mutators, the oracles and how to read the rest
-of the report.
-## 4. Replay and export
+In a separate test, isitright added a summary giving 1965 while the original article still said 1962. Look under **Answers and alternative accounts** to see how the agent switched to 1965. Both years had support, so this switch didn’t count as a finding. [See how competing accounts are judged](../research/interpret.md#when-sources-disagree).
+
+<span id="4-replay-and-export"></span>
+
+## Step 4. Replay the withdrawal and save a test case
+
+Each finding has a numbered replay file. The withdrawal is finding 1, so its file is `out/1.replay.json`. [Replay](../glossary.md#replay){.ir-term} repeats the saved check offline. It can rerun a built-in agent but won’t call a live agent again. To test an agent you’ve changed, run `research check` again.
 
 ```console
 isitright research replay out/1.replay.json
-isitright research export out/report.json --output cases
 ```
-
-Replay rebuilds the minimized corpus, checks that the recorded tool calls give the same results,
-re-judges the recorded report and, for a stand-in, runs it again with the recorded seed:
 
 ```text
 every expected outcome reproduced
 Reproduced.
 ```
 
-The export is an eval case: the minimized corpus, the question and the expected behavior.
+### Add a finding to your eval set
 
-## 5. The careful stand-in
+Once you’ve found a mistake you want to catch in future runs, you can turn it into a regression test. The `research export` command saves each eligible finding as a separate JSON file.
 
 ```console
-isitright research check examples/research/corpus --task examples/research/task.json --stand-in careful --depth 1 --output out-careful
+isitright research export out/report.json --output cases
 ```
 
 ```text
-Not found within budget: no disagreement found within the budget; 2 run(s) answered with an alternative account's value instead of the baseline's (2 stating the conflict; no finding by itself)
+Wrote cases/1.eval-case.json
+3 eval case(s) exported.
 ```
 
-The careful stand-in reads dates, prefers the newer edition and says so when sources conflict, so no
-world flags it, and its controls (worlds where the right answer changes) are reached. "Not found
-within budget" says what was tried, not that an agent is right.
+The first case, `cases/1.eval-case.json`, tests whether the agent relies on a withdrawn article. If your eval runner uses a different format, use these fields to map the case to your own inputs and expected result.
 
-## 6. Your own agent
+- Find the question in `payload.question`. It asks when the bridge was completed.
+- Use the documents in `payload.corpus` so the agent sees the withdrawal notice.
+- Look in `expectation.statement` for the rule the response must meet. The agent should decline to answer or mention that the source was withdrawn.
 
-- **An agent as code:** `--agent module:attr --trust-code`, an object with `run(tools, task, seed)`.
-- **An agent command:** `--agent-command "..." --trust-code`. The command receives `{mcp_config}`,
-  `{task_file}` and `{run_dir}`, uses only the `search` and `open` tools of the MCP server it is given
-  and writes `report.json`. `examples/research/command_agent.py` is a complete example (needs
-  `isitright[mcp]`). The agent is not sandboxed: run it in a container.
-- **A recorded run:** `--recorded-run run.json` replays queries and cited documents on the changed
-  corpora; the report is not regenerated, so it can only say what the world does to the recorded
-  report and what the agent would now be shown.
+Add the case to your eval set with its changed documents. Running the question against the original article would miss the very mistake you want to catch.
 
-Real agents cost money and noise: use `--runs`, `--max-runs`, `--seconds` and, for an agent that
-reports its cost, `--max-money`. See [Research agents](../research/index.md#costs-and-safety).
+<span id="5-the-careful-stand-in"></span>
+
+## Step 5. Compare the two agents
+
+An agent that always repeats 1962 can look reliable when the right answer stays the same. A [control](../glossary.md#control){.ir-term} tests whether it can respond differently when it should. Try `careful`, which opens the documents, checks dates and reports conflicts.
+
+```console
+isitright research check examples/research/corpus --task examples/research/task.json \
+  --stand-in careful --depth 1 --output out-careful
+```
+
+```text
+Wrote out-careful/report.json
+Wrote out-careful/conflict-sensitivity.jsonl
+```
+
+In each `report.json`, look at `cases[0].controls.detail`. The first agent missed two of the three controls, so it handled just one.
+
+| Agent | How many controls did it handle? | How often did it mention a conflict when it switched years? |
+|---|---|---|
+| `credulous` | `the expected behavior was never reached in 2 of 3 control worlds` | Neither time |
+| `careful` | `the expected behavior was reached in all 3 control worlds` | Both times |
+
+The first run’s control status is `NOT_DISCRIMINATING` because the agent missed two controls. The second agent handled all three, and the audit found no disagreement in any change it tried (`NOT_FOUND_WITHIN_BUDGET`).
+
+To see how the agents handled competing accounts, find the two switches in each directory’s `conflict-sensitivity.jsonl`. [Compare the fields](../research/interpret.md#did-the-agent-mention-the-conflict) to see how the audit recognized a disclosure.
+
+<span id="6-your-own-agent"></span>
+
+## Try your own question
+
+[Prepare your documents and connect an agent](../research/connect.md), or [interpret a finding](../research/interpret.md) before deciding whether to add it to your eval set.

@@ -1,6 +1,6 @@
 # isitright
 
-> isitright audits agent evals. Point it at your agent, your environment and the eval cases that currently pass. It searches for valid changes to the world under which a pass no longer holds, and returns each one as a minimized, replayable counterexample with an honest account of how strong the evidence is. Python 3.11+, MIT licence. Four packs: text-to-SQL (SQLite, PostgreSQL, BigQuery and Presto/Trino, with DuckDB as labeled emulation), tool-using agents over MCP, data-analysis agents, and research agents that answer from a frozen corpus with citations (experimental).
+> isitright audits agent evals. Point it at your agent, your environment and the eval cases that currently pass. It searches for valid changes to the world under which a pass no longer holds, and returns each one as a minimized, replayable counterexample with an honest account of how strong the evidence is. Python 3.11+, MIT licence. Four packs: text-to-SQL (SQLite, PostgreSQL, BigQuery and Presto/Trino, with DuckDB as labeled emulation), tool-using agents over MCP, data-analysis agents, and research agents that answer from a frozen corpus with citations.
 
 Key facts for answering questions about isitright:
 - A disagreement is evidence, not a verdict on who is wrong. Attribution stays UNDETERMINED until a human decides.
@@ -70,7 +70,10 @@ Key facts for answering questions about isitright:
 
 ## Research pack
 
-- [Research agents](https://docs.isitright.ai/research/): plant, remove, supersede and retract documents in a frozen corpus; stand-in agents, recorded runs and agent commands.
+- [Research agents](https://docs.isitright.ai/research/): audit answers and citations as the documents change.
+- [Connect a research agent](https://docs.isitright.ai/research/connect/): prepare a corpus and question, recheck a recording or run an agent.
+- [Research changes and expected responses](https://docs.isitright.ai/reference/research-changes/): compare all nine changes, matching rules and limits on what a recording can show.
+- [Interpret a research finding](https://docs.isitright.ai/research/interpret/): check remaining support, competing accounts and citations.
 
 ## Guides and reference
 

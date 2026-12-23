@@ -144,7 +144,7 @@ Programs run in a separate, limited process that is not a sandbox: see [Data ana
 
 ## Research pack
 
-The research pack is driven from the CLI (`isitright research`). Its modules are `isitright.packs.research`; the surface is experimental. See [Research agents](../research/index.md). What 0.9 adds for use from Python:
+Use `isitright research` to [audit a research agent](../research/index.md). For retrieval and citation checks in Python, use the modules under `isitright.packs.research`.
 
 | Name (module) | Notes |
 |---|---|

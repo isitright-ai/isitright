@@ -10,7 +10,7 @@ compared so the order does not depend on the platform's float summation. Nothing
 deterministic hashed bag-of-words embedding standing in for a dense retriever, a rank fusion of the
 two, and an adapter for an embedding function you supply. ``FrozenStats.retriever`` names which one
 a world uses, so the stats file and the replay artifact carry it and a replay rebuilds the same
-retriever. What "frozen" means for each is in `docs/research/index.md`.
+retriever. What "frozen" means for each is in `docs/research/connect.md#compare-search-results`.
 """
 
 from __future__ import annotations
