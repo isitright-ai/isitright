@@ -213,11 +213,7 @@ def domain_rules(case: CaseReport) -> Coverage:
     if "constraints" not in case.inputs and sql.get("validator") is None:
         return "none" if "validator" in sql else "unrecorded"
     finding = case.findings[0] if case.findings else None
-    if (
-        finding is not None
-        and finding.validity.status == "VALID"
-        and finding.mutation_path
-    ):
+    if finding is not None and finding.validity.status == "VALID" and finding.mutation_path:
         return "uncovered"
     return "unestablished"
 
