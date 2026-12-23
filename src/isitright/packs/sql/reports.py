@@ -24,6 +24,7 @@ from isitright.core.record import write_audit_record
 from isitright.core.replay import write_artifact
 from isitright.packs.sql.models import (
     SERIALIZED,
+    STATE_NOTES,
     CanonicalValue,
     ColumnComparisonPolicy,
     ComparisonPolicy,
@@ -390,6 +391,12 @@ def render_case(case: CaseReport) -> str:
             [
                 _validity_text(case),
                 "",
+                *(
+                    line
+                    for note in case.validity.notes
+                    if note in STATE_NOTES
+                    for line in (f"Validity: {note}.", "")
+                ),
                 "## What to do next",
                 "",
                 "1. Review the search coverage below to see which mutation families ran.",

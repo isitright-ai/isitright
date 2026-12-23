@@ -98,7 +98,10 @@ from isitright.packs.sql.mapping import (
     to_state,
 )
 from isitright.packs.sql.models import (
+    ORIGINAL_STATE_NOTE,
+    SCHEMA_BASE_NOTE,
     SQL_EVIDENCE_VERSION,
+    UNCONFIRMED_STATE_NOTE,
     CanonicalValue,
     CanonicalValueKind,
     CheckConfig,
@@ -1044,7 +1047,17 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     base=None,
                 )
             except (_NotReproduced, _ReferenceError) as error:
-                return self._not_reproduced(case, policy, started, config, original, errors, error)
+                return self._not_reproduced(
+                    case,
+                    policy,
+                    started,
+                    config,
+                    original,
+                    errors,
+                    error,
+                    original_validity,
+                    ORIGINAL_STATE_NOTE,
+                )
             return self._report(
                 case,
                 policy,
@@ -1139,13 +1152,18 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                     include_base=not p.seeded,
                 )
         except _Abort:
+            # no search result: the record is of the state the search started from (only the
+            # schema-only engines abort, so that is the generated base state)
+            aborted = _validity_record(original_validity)
+            aborted.notes.append(SCHEMA_BASE_NOTE)
             return self._report(
                 case,
                 policy,
                 started,
                 config,
                 status=DivergenceStatus.INCONCLUSIVE,
-                validity=ValidityRecord(status="NOT_ASSESSED"),
+                validity=aborted,
+                checked=list(original_validity.checked_rules),
                 headline=f"Inconclusive: {safe_detail(errors[-1]['message'])}",
                 original=original,
                 errors=errors,
@@ -1183,7 +1201,16 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 )
             except (_NotReproduced, _ReferenceError) as error:
                 return self._not_reproduced(
-                    case, policy, started, config, original, errors, error, result
+                    case,
+                    policy,
+                    started,
+                    config,
+                    original,
+                    errors,
+                    error,
+                    found.validity,
+                    UNCONFIRMED_STATE_NOTE,
+                    result,
                 )
             verification = finding.fidelity.verification
             if (
@@ -1260,6 +1287,39 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                         "phase": "search",
                     }
                 )
+        elif not admitted and not guidance.tables:
+            # Nothing reads a table, so the original comparison is the only one there can be. It
+            # makes a clean result only when the original data is admissible and the queries agree.
+            if (
+                p.seeded
+                and original_validity.status is ValidityStatus.VALID
+                and original.get("outputs_match")
+            ):
+                status = DivergenceStatus.NOT_FOUND_WITHIN_BUDGET
+                headline = (
+                    "The queries agree on the original database. Neither query reads a table, so "
+                    "no database mutations were applicable."
+                )
+            else:
+                status = DivergenceStatus.INCONCLUSIVE
+                if p.seeded:
+                    what = (
+                        "could not be validated"
+                        if original_validity.status is ValidityStatus.INDETERMINATE
+                        else "was rejected by validation"
+                    )
+                    headline = (
+                        f"The original database {what}. Neither query reads a table, so no "
+                        "alternative database state was evaluated."
+                    )
+                else:
+                    headline = (
+                        "No state was admitted for comparison. Neither query reads a table, and "
+                        "no original database was supplied."
+                    )
+                errors.append(
+                    {"code": "NO_ADMISSIBLE_STATE", "message": headline, "phase": "search"}
+                )
         elif too_few:
             status = DivergenceStatus.INCONCLUSIVE
             headline = _too_few_worlds(tally, search_errors)
@@ -1304,9 +1364,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         source = strongest if strongest is not None and admitted else original_validity
         validity = _validity_record(source)
         if source is original_validity and not p.seeded:
-            validity.notes.append(
-                "this describes the base state generated from the schema; no data was supplied"
-            )
+            validity.notes.append(SCHEMA_BASE_NOTE)
         return self._report(
             case,
             policy,
@@ -1870,6 +1928,8 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         original: dict[str, Any],
         errors: list[dict[str, str]],
         error: _NotReproduced | _ReferenceError,
+        source: Validity,
+        note: str,
         search_result: SearchResult | None = None,
     ) -> CaseReport:
         """A disagreement that did not reproduce when its world was rerun, or one with a reference
@@ -1878,13 +1938,16 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
         trustworthy to confirm."""
         code = "REFERENCE_ERROR" if isinstance(error, _ReferenceError) else "NOT_REPRODUCED"
         errors.append({"code": code, "message": str(error), "phase": "confirmation"})
+        validity = _validity_record(source)  # of the state the difference was seen on
+        validity.notes.append(note)
         return self._report(
             case,
             policy,
             started,
             config,
             status=DivergenceStatus.INCONCLUSIVE,
-            validity=ValidityRecord(status="NOT_ASSESSED"),
+            validity=validity,
+            checked=list(source.checked_rules),
             headline=f"Inconclusive: {safe_detail(error)}",
             original=original,
             errors=errors,

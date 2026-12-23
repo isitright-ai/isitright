@@ -492,7 +492,8 @@ def test_without_an_admitted_world_the_original_validation_is_kept(
     tmp_path: Path, supplied: dict[str, Any], status: str, tiers: list[str]
 ) -> None:
     case = _no_table(tmp_path, **supplied)
-    assert case.divergence_status.value == "NOT_FOUND_WITHIN_BUDGET" and not case.findings
+    expected = "NOT_FOUND_WITHIN_BUDGET" if status == "VALID" else "INCONCLUSIVE"
+    assert case.divergence_status.value == expected and not case.findings
     assert case.search.valid_candidates == 0
     assert case.validity.status == status and case.validity.tiers == tiers
     assert bool(case.validity.problems) == (status != "VALID")
@@ -534,15 +535,32 @@ def test_a_schema_only_run_says_it_means_the_generated_base_state(
 
 
 class _RejectsTheOriginalOnly(_Validator):
-    """Rejects exactly the supplied rows; every changed state passes."""
+    """Rejects exactly the supplied rows, all columns; every changed state passes."""
 
-    ORIGINAL = ((1, 40.0), (2, 250.0), (3, 10.0))
+    ORIGINAL = (
+        (1, "north", 100.0, 40.0),
+        (2, "north", 250.0, 250.0),
+        (3, "south", 80.0, 10.0),
+    )
+    COLUMNS = ("invoice_id", "region", "invoice_total", "amount_paid")
+
+    def __init__(self, reads: tuple[str, ...] = ()) -> None:
+        super().__init__(reads)
+        self.rejections = 0
 
     def __call__(self, state: Any) -> Any:
         rows = tuple(
-            (row["invoice_id"].value, row["amount_paid"].value) for row in state.rows("invoices")
+            sorted(
+                (
+                    tuple(row[column].value for column in self.COLUMNS)
+                    for row in state.rows("invoices")
+                ),
+                key=lambda row: row[0],
+            )
         )
-        status = ValidatorStatus.INVALID if rows == self.ORIGINAL else ValidatorStatus.VALID
+        rejected = rows == self.ORIGINAL
+        self.rejections += rejected
+        status = ValidatorStatus.INVALID if rejected else ValidatorStatus.VALID
         return ValidatorResult(
             validator_name=self.name, status=status, checked_rules=["any"], findings=[]
         )
@@ -551,8 +569,195 @@ class _RejectsTheOriginalOnly(_Validator):
 def test_an_admitted_world_still_outranks_the_original_state(tmp_path: Path) -> None:
     reference = (SQLITE / "reference.sql").read_text(encoding="utf-8")
     database = _database(tmp_path / "example.sqlite")
-    case = _check(database, reference, validator=_RejectsTheOriginalOnly(()))
+    validator = _RejectsTheOriginalOnly()
+    case = _check(database, reference, validator=validator)
+    assert validator.rejections > 0  # the original state was rejected
     assert not case.findings and case.search.valid_candidates > 0
     assert case.validity.status == "VALID" and not case.validity.problems
     assert case.validity.tiers  # the admitted world's, not the rejected original's
     assert not any("base state generated" in note for note in case.validity.notes)
+
+
+# --- a pair that reads no table: clean only where the original comparison is admissible --------
+
+AGREE_HEADLINE = (
+    "The queries agree on the original database. Neither query reads a table, so no database "
+    "mutations were applicable."
+)
+NO_OTHER = "Neither query reads a table, so no alternative database state was evaluated."
+
+
+@pytest.mark.parametrize(
+    ("supplied", "status", "headline"),
+    [
+        ({}, "NOT_FOUND_WITHIN_BUDGET", AGREE_HEADLINE),
+        (
+            {"constraints": _rejecting_rules()},
+            "INCONCLUSIVE",
+            f"The original database was rejected by validation. {NO_OTHER}",
+        ),
+        (
+            {"validator": _Undecided(())},
+            "INCONCLUSIVE",
+            f"The original database could not be validated. {NO_OTHER}",
+        ),
+    ],
+    ids=["admissible", "rejected", "undecided"],
+)
+def test_a_table_less_pair_is_clean_only_when_the_original_is_admissible(
+    tmp_path: Path, supplied: dict[str, Any], status: str, headline: str
+) -> None:
+    case = _no_table(tmp_path, **supplied)
+    assert case.divergence_status.value == status
+    assert case.headline == headline
+    codes = [error["code"] for error in case.errors]
+    assert codes == ([] if status == "NOT_FOUND_WITHIN_BUDGET" else ["NO_ADMISSIBLE_STATE"])
+
+
+def test_a_table_less_disagreement_is_still_a_counterexample(tmp_path: Path) -> None:
+    case = check(
+        database=_database(tmp_path / "example.sqlite"),
+        reference_sql="SELECT 1 AS one",
+        candidate_sql="SELECT 2 AS one",
+        config=CheckConfig(),
+    )
+    assert case.divergence_status.value == "COUNTEREXAMPLE_FOUND"
+
+
+def test_a_schema_only_table_less_pair_with_nothing_evaluated_is_inconclusive() -> None:
+    case = check(
+        engine="duckdb",
+        ddl="CREATE TABLE invoices (invoice_id INTEGER PRIMARY KEY)",
+        reference_sql="SELECT 1 AS one",
+        candidate_sql="SELECT 1 AS one",
+        config=CheckConfig(max_attempts=20),
+        validator=_Rejecting(()),
+    )
+    assert case.divergence_status.value == "INCONCLUSIVE"
+    assert case.search.valid_candidates == 0
+    assert case.headline.startswith("No state was admitted for comparison.")
+
+
+def test_a_rejected_table_less_run_exits_4_unless_unaudited_runs_are_allowed(
+    tmp_path: Path,
+) -> None:
+    query = tmp_path / "one.sql"
+    query.write_text("SELECT 1 AS one\n", encoding="utf-8")
+    rules = tmp_path / "rules.yaml"
+    rules.write_text(yaml.safe_dump(_rejecting_rules()), encoding="utf-8")
+    database = _database(tmp_path / "invoices.sqlite")
+    base = [
+        "sql",
+        "check",
+        "--database",
+        str(database),
+        "--reference",
+        str(query),
+        "--candidate",
+        str(query),
+        "--constraints",
+        str(rules),
+    ]
+    refused = CliRunner().invoke(app, [*base, "--output-dir", str(tmp_path / "a")])
+    assert refused.exit_code == 4, refused.output
+    allowed = CliRunner().invoke(
+        app, [*base, "--output-dir", str(tmp_path / "b"), "--allow-unaudited"]
+    )
+    assert allowed.exit_code == 0, allowed.output
+
+
+# --- aborted and unconfirmed searches keep the validation of the state they are about ---------
+
+
+def _run_pair(monkeypatch: pytest.MonkeyPatch, behavior: str) -> None:
+    """Replace the search's execution: raise, or never see the difference again."""
+    from isitright.packs.sql import hosts
+
+    real = hosts.SqliteHost.run_pair
+
+    def run_pair(self: Any, state: Any, reference_sql: str, candidate_sql: str, **kw: Any) -> Any:
+        if behavior == "abort":
+            raise RuntimeError("the engine stopped")
+        left, right = real(self, state, reference_sql, candidate_sql, **kw)
+        if behavior == "never differs":
+            return left, left
+        key = tuple((table.name, table.rows) for table in state.tables)
+        seen[key] = seen.get(key, 0) + 1
+        return (left, left) if seen[key] >= 2 else (left, right)
+
+    seen: dict[Any, int] = {}
+    monkeypatch.setattr(hosts.SqliteHost, "run_pair", run_pair)
+
+
+def _assert_unconfirmed(case: Any, code: str, status: str, note: str) -> None:
+    assert case.divergence_status.value == "INCONCLUSIVE" and not case.findings
+    assert [error["code"] for error in case.errors] == [code]
+    assert case.validity.status == status
+    assert "schema:keys_types_references" in case.checked_rules
+    assert any(note in n for n in case.validity.notes), case.validity.notes
+    markdown = render_case(case)
+    assert note in markdown and "The state was not validated." not in markdown
+
+
+class _RejectsTheFirst(_Validator):
+    """Rejects the first state it is asked about, the base state; every later one passes."""
+
+    def __init__(self) -> None:
+        super().__init__(())
+        self.calls = 0
+
+    def __call__(self, state: Any) -> Any:
+        self.calls += 1
+        status = ValidatorStatus.INVALID if self.calls == 1 else ValidatorStatus.VALID
+        return ValidatorResult(
+            validator_name=self.name, status=status, checked_rules=["any"], findings=[]
+        )
+
+
+@pytest.mark.parametrize(
+    ("validator", "status"), [(None, "VALID"), ("rejects the base", "INVALID")]
+)
+def test_an_aborted_search_records_the_generated_base_state(
+    monkeypatch: pytest.MonkeyPatch, validator: str | None, status: str
+) -> None:
+    # only schema-only engines abort: SQLite raises, and no other engine takes a database
+    from isitright.packs.sql import hosts
+
+    def run_pair(self: Any, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the engine stopped")
+
+    monkeypatch.setattr(hosts.DuckdbHost, "run_pair", run_pair)
+    case = check(
+        engine="duckdb",
+        ddl="CREATE TABLE invoices (invoice_id INTEGER PRIMARY KEY, amount_paid INTEGER)",
+        reference_sql="SELECT COUNT(*) AS n FROM invoices",
+        candidate_sql="SELECT COUNT(amount_paid) AS n FROM invoices",
+        config=CheckConfig(max_attempts=20),
+        validator=_RejectsTheFirst() if validator else None,
+    )
+    _assert_unconfirmed(case, "ENGINE_ERROR", status, "base state generated from the schema")
+
+
+def test_an_unconfirmed_original_difference_records_the_original_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run_pair(monkeypatch, "never differs")
+    case = _check(_with_row(tmp_path, None), constraints=_full_rules())
+    _assert_unconfirmed(case, "NOT_REPRODUCED", "VALID", "the original database")
+    assert case.validity.tiers == DOMAIN
+
+
+def test_an_unconfirmed_generated_difference_records_the_generated_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run_pair(monkeypatch, "differs once")
+    database = _database(tmp_path / "example.sqlite")
+    case = check(
+        database=database,
+        reference_sql=(SQLITE / "reference.sql").read_text(encoding="utf-8"),
+        candidate_sql=(SQLITE / "candidate.sql").read_text(encoding="utf-8"),
+        config=CheckConfig(),
+        validator=_RejectsTheOriginalOnly(),
+    )
+    # the original is rejected; the record is of the generated state that differed once
+    _assert_unconfirmed(case, "NOT_REPRODUCED", "VALID", "the generated state")
