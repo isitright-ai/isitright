@@ -30,9 +30,9 @@ If you already have an eval set, [use a language model to draft the setup files]
 
 Suppose you work for an equipment manufacturer. Your billing team wants to know how much customers still owe. You’re testing an agent that turns questions like this into SQL queries.
 
-Your team’s reference query adds up individual balances. The agent’s query adds up the invoice totals and subtracts all the payments. Both give **130** on your test database.
+Your team’s reference query adds up individual balances. The agent’s query adds up the invoice totals and subtracts all the payments. Both give 130 on your test database.
 
-What happens when a payment amount is missing? isitright finds a [two-row example](get-started/sql.md#step-3-explain-the-difference) where one query returns **70** and the other **170**. Now you can decide whether a record with a missing payment should count toward the total.
+What happens when a payment amount is missing? isitright finds a [two-row example](get-started/sql.md#step-3-explain-the-difference) where one query returns 70 and the other 170. Now you can decide whether a record with a missing payment should count toward the total.
 
 ### A tool-using agent
 
@@ -50,7 +50,7 @@ If the agent declines in all three cases, the first booking gives you a specific
 
 ## What you get back
 
-isitright produces a case report for each eval case. The report shows what isitright tested and what happened. Start with the **status**. It tells you what to investigate next.
+isitright produces a case report for each eval case. The report shows what isitright tested and what happened. Start with the status. It tells you what to investigate next.
 
 | Status | What to do |
 |---|---|

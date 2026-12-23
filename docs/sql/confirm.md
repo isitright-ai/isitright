@@ -1,6 +1,6 @@
 # Confirm a data warehouse finding
 
-DuckDB found an order that disappears from your agent’s sales report. Would it disappear on BigQuery too? **Confirmation** runs the two queries on your chosen engine with the rows that exposed the difference.
+DuckDB found an order that disappears from your agent’s sales report. Would it disappear on BigQuery too? *Confirmation* runs the two queries on your chosen engine with the rows that exposed the difference.
 
 In the [quick start](../get-started/data-warehouses.md), order 10 has no items. The reference returns one row and the agent returns none. A local [replay](../glossary.md#replay){.ir-term} repeats that test on DuckDB. To check BigQuery’s behavior, run the audit again with `--confirm bigquery`.
 

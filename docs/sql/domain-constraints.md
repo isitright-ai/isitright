@@ -2,7 +2,7 @@
 
 Suppose the billing system accepts an invoice before it records a payment. A missing payment is possible. A negative payment is impossible if the system records refunds separately and rejects negative amounts.
 
-Tell isitright which changes are allowed with a **domain constraint**. The audit checks each changed database against your rules before running the queries. The report also tells you how much of the example those rules cover.
+Tell isitright which changes are allowed with a *domain constraint*. The audit checks each changed database against your rules before running the queries. The report also tells you how much of the example those rules cover.
 
 <span id="format"></span>
 

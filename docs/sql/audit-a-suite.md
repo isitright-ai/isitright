@@ -2,7 +2,7 @@
 
 You have a set of questions your SQL agent answered correctly. Which answers would still be correct if the data changed?
 
-A **suite** is a collection of query pairs you can check against the same database. isitright runs each pair on changed data and ranks the findings so you can decide what to review first.
+A *suite* is a collection of query pairs you can check against the same database. isitright runs each pair on changed data and ranks the findings so you can decide what to review first.
 
 Suppose you work for an equipment manufacturer. Your billing team asks, “How many invoices are there in each region?” The reference query, which supplies the expected answer, counts rows. The agent counts only invoices with a value in `invoice_total`. Should an invoice count if the amount hasn’t been entered yet?
 
@@ -55,7 +55,7 @@ You can keep extra fields, such as a benchmark’s `evidence` field, as metadata
 
 ??? note "What if I’m unsure about the reference?"
 
-    Some eval sets call the reference query the **gold query**. Two optional fields let you tell reviewers how much to rely on it. Use `gold_trusted` for your assessment (`true` or `false`) and `gold_trust_basis` for the reason. If you haven’t checked the reference, leave both out. For example, a reference written for an earlier snapshot might now give a different answer.
+    Some eval sets call the reference query the *gold query*. Two optional fields let you tell reviewers how much to rely on it. Use `gold_trusted` for your assessment (`true` or `false`) and `gold_trust_basis` for the reason. If you haven’t checked the reference, leave both out. For example, a reference written for an earlier snapshot might now give a different answer.
 
     ```json
     {
@@ -122,7 +122,7 @@ Look for this summary near the end of the output.
 3 cases | 1 agreement | 2 counterexamples | 0 inconclusive | 0 unsupported
 ```
 
-A **counterexample** is a set of rows on which the queries disagree. Open `artifacts/first-suite/suite_report.md` to see which two questions produced one.
+A *counterexample* is a set of rows on which the queries disagree. Open `artifacts/first-suite/suite_report.md` to see which two questions produced one.
 
 <span id="4-read-the-ranking"></span>
 
@@ -132,8 +132,8 @@ Look for **Cases, strongest evidence first** in `suite_report.md`. Disagreements
 
 Read the [Validity](../glossary.md#validity){.ir-term} column alongside the result. Both counterexamples here show `STRUCTURAL, DOMAIN_VALIDATED`.
 
-- **`STRUCTURAL`** means the changed rows satisfy the database schema.
-- **`DOMAIN_VALIDATED`** means your domain rules cover the change and the rows pass those rules. Here the rules allow an invoice with an unknown amount.
+- `STRUCTURAL` means the changed rows satisfy the database schema.
+- `DOMAIN_VALIDATED` means your domain rules cover the change and the rows pass those rules. Here the rules allow an invoice with an unknown amount.
 
 | Example case | What to review |
 |---|---|
@@ -141,7 +141,7 @@ Read the [Validity](../glossary.md#validity){.ir-term} column alongside the resu
 | `invoices-by-region` | Should an invoice count even when its amount is missing? |
 | `equivalent` | The queries agreed on the inputs tried. Try a different input if you suspect a gap in the search. |
 
-For the invoice count by region, open `artifacts/first-suite/cases/0002-invoices-by-region/case_report.md`. Under **Observed difference**, the reference counts **1** invoice for the north. The candidate counts **0**.
+For the invoice count by region, open `artifacts/first-suite/cases/0002-invoices-by-region/case_report.md`. Under **Observed difference**, the reference counts 1 invoice for the north. The candidate counts 0.
 
 Open `counterexample.sql` in the same folder. isitright shrank the example to one row by removing records the queries didn’t need to show the difference.
 
@@ -149,10 +149,10 @@ Open `counterexample.sql` in the same folder. isitright shrank the example to on
 |---|---|---:|---:|
 | 4 | north | `NULL` | 40 |
 
-The invoice exists, so `COUNT(*)` counts it. The invoice total is missing, so `COUNT(invoice_total)` skips it. The **40** in `amount_paid` tells you how much the customer has paid.
+The invoice exists, so `COUNT(*)` counts it. The invoice total is missing, so `COUNT(invoice_total)` skips it. The 40 in `amount_paid` tells you how much the customer has paid.
 
 !!! note "Which answer should pass?"
-    The billing team asked for the number of invoices. If records like this one are allowed, the answer is **1**. If your team wanted a count of records with a known amount, the candidate already answers that question. Clarify the question and check the reference before changing the agent.
+    The billing team asked for the number of invoices. If records like this one are allowed, the answer is 1. If your team wanted a count of records with a known amount, the candidate already answers that question. Clarify the question and check the reference before changing the agent.
 
 For your own run, find the folder under `cases/` by its case ID. The number reflects the ranking. It can change on the next run. Use `suite_report.json` if you want to process the results in code.
 
@@ -196,7 +196,7 @@ For DuckDB and other options, see [where queries run](index.md#choose-where-the-
 
 ## Save a finding for your eval set
 
-If the missing amount is a case you want to keep, export the **individual case report** for `invoices-by-region`.
+If the missing amount is a case you want to keep, export the individual case report for `invoices-by-region`.
 
 ```console
 isitright sql export artifacts/first-suite/cases/0002-invoices-by-region/case_report.json \
@@ -229,7 +229,7 @@ finally:
     db.close()
 ```
 
-For `north`, the reference returns **1**, the original returns **0** and the fix returns **1**. The fix works on the row that exposed the problem. To look for other failures, put the corrected query in `candidate_sql` in a copy of your Step 2 file and rerun Step 3 with that file and a fresh output directory.
+For `north`, the reference returns 1, the original returns 0 and the fix returns 1. The fix works on the row that exposed the problem. To look for other failures, put the corrected query in `candidate_sql` in a copy of your Step 2 file and rerun Step 3 with that file and a fresh output directory.
 
 <span id="7-gate-ci"></span>
 
@@ -244,7 +244,7 @@ isitright sql suite --database example.sqlite \
   --output-dir artifacts/ci-suite --fail-on domain-counterexample
 ```
 
-For this example, expect exit code **3**. The report is still available in `artifacts/ci-suite`.
+For this example, expect exit code 3. The report is still available in `artifacts/ci-suite`.
 
 | Exit code | What it means for this policy |
 |---|---|

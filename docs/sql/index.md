@@ -2,7 +2,7 @@
 
 The SQL pack audits evals for text-to-SQL agents, such as an analytics assistant that answers questions using data from your database.
 
-Your **reference query** calculates the expected answer. If your eval compares query results, the agent passes when its answer matches yours.
+Your *reference query* calculates the expected answer. If your eval compares query results, the agent passes when its answer matches yours.
 
 That match can be an accident of the test data. isitright looks for a small change to the data that makes the two queries disagree. You can then inspect the rows that exposed the difference.
 
@@ -18,7 +18,7 @@ SELECT SUM(invoice_total - amount_paid) FROM invoices;
 SELECT SUM(invoice_total) - SUM(amount_paid) FROM invoices;
 ```
 
-Both queries return **130** on your test data. Would they still agree if a payment amount were missing (`NULL`)?
+Both queries return 130 on your test data. Would they still agree if a payment amount were missing (`NULL`)?
 
 ## Quick start
 
@@ -38,7 +38,7 @@ isitright sql check --database example.sqlite \
   --output-dir artifacts/balances
 ```
 
-Open `artifacts/balances/case_report.md`. Under **Observed difference**, the reference gives **70** and the agent’s query, called the **candidate**, gives **170**. You can explain the entire difference with the two rows in `artifacts/balances/counterexample.sql`.
+Open `artifacts/balances/case_report.md`. Under **Observed difference**, the reference gives 70 and the agent’s query, called the *candidate*, gives 170. You can explain the entire difference with the two rows in `artifacts/balances/counterexample.sql`.
 
 | Invoice total | Amount paid | What happens to this row? |
 |---:|---:|---|
@@ -49,7 +49,7 @@ The reference calculates `100 - NULL`, which gives `NULL`. SQL’s `SUM` skips i
 
 **Should a missing amount count as zero?** If the team wants balances only for records with both amounts known, the candidate overstates the total. If your billing system uses `NULL` (a blank payment amount) to mean the customer paid nothing, check the reference instead.
 
-This small database is a **counterexample**. It shows where the queries disagree.
+This small database is a *counterexample*. It shows where the queries disagree.
 
 Check **Validity** in the case report. `STRUCTURAL` means the rows satisfy the database schema. Here you’ll also see `DOMAIN_VALIDATED` because the rules you supplied cover the change and the rows pass them. A result with only `STRUCTURAL` leaves you to check whether the change makes sense for your business.
 
@@ -87,7 +87,7 @@ isitright automatically extracts hints from both SQL queries and, if you include
 | `LIMIT` or `HAVING COUNT` | The requested number of rows and one more, within a group for `HAVING`. |
 | A join | A parent without children, repeated children or a missing foreign key where allowed. |
 
-Each change is called a [mutation](../glossary.md#mutation){.ir-term}. Related changes form a **family**. For example, the headline `queries diverge after a missing mutation` means the queries disagreed after isitright replaced a value with `NULL`. The search can also duplicate rows and combine two changes.
+Each change is called a [mutation](../glossary.md#mutation){.ir-term}. Related changes form a *family*. For example, the headline `queries diverge after a missing mutation` means the queries disagreed after isitright replaced a value with `NULL`. The search can also duplicate rows and combine two changes.
 
 Use `--max-attempts` to limit how many changes isitright tries. To repeat the same random choices, keep the inputs, settings, software versions and `--seed` value the same. Try a different seed to explore other possibilities.
 
@@ -97,7 +97,7 @@ A result of `NOT_FOUND_WITHIN_BUDGET` means the queries agreed on the inputs the
 
 ??? note "Why a family didn’t run"
 
-    Read the columns in **Search coverage by family** from left to right. Each version of the database is called a **world**.
+    Read the columns in **Search coverage by family** from left to right. Each version of the database is called a *world*.
 
     | Column | What it counts |
     |---|---|
@@ -106,7 +106,7 @@ A result of `NOT_FOUND_WITHIN_BUDGET` means the queries agreed on the inputs the
     | Admitted | Versions that passed the checks for inclusion in the audit. |
     | Executed | Versions on which isitright ran the queries. |
 
-    In the billing example the `missing` row reads **6, 1, 1, 1**. The first version the search tried exposed a difference, so it didn’t need the other five.
+    In the billing example the `missing` row reads 6, 1, 1, 1. The first version the search tried exposed a difference, so it didn’t need the other five.
 
     If none were admitted, read **Not run because**. The JSON report stores the counts and errors in `search.family_coverage` and the reasons in `search.families_skipped`.
 
@@ -159,10 +159,10 @@ See [SQL result comparison](../reference/sql-comparison.md) for the full rules o
 
 Suppose your queries usually run on BigQuery, but you want to audit them locally. Use `--dialect bigquery --engine duckdb`.
 
-- **`--dialect bigquery`** tells isitright to interpret the queries using BigQuery’s SQL syntax and functions.
-- **`--engine duckdb`** tells isitright to run the translated queries on your computer using DuckDB.
+- `--dialect bigquery` tells isitright to interpret the queries using BigQuery’s SQL syntax and functions.
+- `--engine duckdb` tells isitright to run the translated queries on your computer using DuckDB.
 
-Running translated SQL this way is called **emulation**. If the queries disagree, you can run them on BigQuery to check whether the difference holds there too. That second check is called **confirmation**.
+Running translated SQL this way is called *emulation*. If the queries disagree, you can run them on BigQuery to check whether the difference holds there too. That second check is called *confirmation*.
 
 Install the [`duckdb` extra](../get-started/index.md#install-from-pypi) to run queries on DuckDB. For a local PostgreSQL server, install the `postgres` extra.
 

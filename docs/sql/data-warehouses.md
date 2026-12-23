@@ -14,7 +14,7 @@ For example, a sales report should list every order. One query drops orders with
 
 ## Dialects, engines and confirmation
 
-Choose `--dialect` for the SQL your agent writes. For all three dialects below, isitright translates the queries and runs them on DuckDB. This is called **emulation**. The report records `found_on: EMULATED`. A second check on the intended engine is called **confirmation**.
+Choose `--dialect` for the SQL your agent writes. For all three dialects below, isitright translates the queries and runs them on DuckDB. This is called *emulation*. The report records `found_on: EMULATED`. A second check on the intended engine is called *confirmation*.
 
 | SQL dialect | Local search | Optional confirmation |
 |---|---|---|
@@ -72,7 +72,7 @@ Generated counterexample: queries diverge after a edge_value + duplicate mutatio
   Candidate returned: [[2]]
 ```
 
-The generated data has two orders for the same customer. The reference counts **1** customer and the candidate counts **2**. The report marks this example `STRUCTURAL`. The rows fit the schema, but you need to decide whether repeated customers are allowed.
+The generated data has two orders for the same customer. The reference counts 1 customer and the candidate counts 2. The report marks this example `STRUCTURAL`. The rows fit the schema, but you need to decide whether repeated customers are allowed.
 
 Now try a rule that allows each customer only once. The sample `constraints.yaml` declares `x-unique: [[customer]]` on `orders`.
 
@@ -263,6 +263,6 @@ The [Spider 2.0-lite demo](https://github.com/isitright-ai/isitright/blob/main/e
 
 Check [Supported SQL](supported-sql.md) before adapting a query. These constructs need particular attention.
 
-- **BigQuery** — wildcard tables, geography and `ST_` functions, `JSON`, `BIGNUMERIC`, `INTERVAL`, implicit correlated unnesting (`FROM t, t.arr`), `LIMIT` inside `ARRAY_AGG`, `EXTRACT(WEEK …)`, `DATE_TRUNC` when the expression type is unknown and BigQuery ML.
+- BigQuery — wildcard tables, geography and `ST_` functions, `JSON`, `BIGNUMERIC`, `INTERVAL`, implicit correlated unnesting (`FROM t, t.arr`), `LIMIT` inside `ARRAY_AGG`, `EXTRACT(WEEK …)`, `DATE_TRUNC` when the expression type is unknown and BigQuery ML.
 - **Statements** — scripts, `DECLARE`, multiple statements, `MERGE` and other writes.
 - **Execution** — Snowflake, Spark SQL and running the search itself on a data warehouse. [Confirmation](confirm.md) runs only the examples that exposed a difference.

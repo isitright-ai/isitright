@@ -22,7 +22,7 @@ The `invoices` table contains three invoices from last month. The last column be
 | 2 | 250 | 250 | 0 |
 | 3 | 80 | 10 | 70 |
 
-Your **reference query** calculates each balance first. The **candidate query**, the one you’re evaluating, adds up each column first.
+Your *reference query* calculates each balance first. The *candidate query*, the one you’re evaluating, adds up each column first.
 
 ```sql
 -- examples/sqlite/reference.sql
@@ -32,7 +32,7 @@ SELECT SUM(invoice_total - amount_paid) FROM invoices;
 SELECT SUM(invoice_total) - SUM(amount_paid) FROM invoices;
 ```
 
-The reference adds 60 + 0 + 70. The candidate subtracts 300 from 430. Both give **130**. This result on the original database is the [baseline](../glossary.md#baseline){.ir-term}.
+The reference adds 60 + 0 + 70. The candidate subtracts 300 from 430. Both give 130. This result on the original database is the [baseline](../glossary.md#baseline){.ir-term}.
 
 <span id="2-audit-the-pair"></span>
 
@@ -50,10 +50,10 @@ isitright sql check --database example.sqlite \
   --output-dir artifacts/quick-start
 ```
 
-Look for `Generated counterexample` in the terminal. A **counterexample** here is a database on which the two queries return different results.
+Look for `Generated counterexample` in the terminal. A *counterexample* here is a database on which the two queries return different results.
 
 !!! note "What to open"
-    In `artifacts/quick-start/case_report.md`, find **Observed difference**. The reference returned **70** and the candidate returned **170**. Where did the extra 100 come from?
+    In `artifacts/quick-start/case_report.md`, find **Observed difference**. The reference returned 70 and the candidate returned 170. Where did the extra 100 come from?
 
 <span id="3-read-the-result"></span>
 
@@ -110,7 +110,7 @@ For this report, each export appends one line to `evals/generated.jsonl`. It con
 
 ## Try several questions
 
-A **suite** lets you audit several query pairs against the same starting database. The input file `examples/sqlite/cases.jsonl` has one JSON object per line. Here’s the first case, with line breaks added for readability. It describes the pair you just tried.
+A *suite* lets you audit several query pairs against the same starting database. The input file `examples/sqlite/cases.jsonl` has one JSON object per line. Here’s the first case, with line breaks added for readability. It describes the pair you just tried.
 
 ```json
 {

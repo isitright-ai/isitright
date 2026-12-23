@@ -1,6 +1,6 @@
 # SQL result comparison
 
-isitright compares the rows returned by the reference query with those returned by the agent’s query. The **comparison policy** determines which differences matter. For example, two lists of customers can contain the same names in different orders. That’s fine for a mailing list, but it can change the answer to “Who owes the most?”
+isitright compares the rows returned by the reference query with those returned by the agent’s query. The *comparison policy* determines which differences matter. For example, two lists of customers can contain the same names in different orders. That’s fine for a mailing list, but it can change the answer to “Who owes the most?”
 
 For the rules used in a particular run, open `case_report.json` and find `cases[0].comparison_policy`. Check `effective_ordering` first. It tells you how isitright compared rows after resolving `--ordering auto`.
 
@@ -12,15 +12,15 @@ Suppose the expected rows are `(North, 10)` and `(South, 20)`. The agent returns
 
 | Option | What changes |
 |---|---|
-| `--column-vectors` | A **column vector** is the list of values in one column. In an unordered comparison, each column is sorted separately. The swapped amounts above can pass because the two lists of amounts match. |
-| `--column-policy contained` | Each reference column must match some column in the candidate. These **contained columns** can appear in any position, and the candidate can have extra columns. |
-| `--reference-columns 0,2` | A **projection** selects columns before comparing them. Here only the first and third reference columns are used. The first column is numbered zero. |
+| `--column-vectors` | A *column vector* is the list of values in one column. In an unordered comparison, each column is sorted separately. The swapped amounts above can pass because the two lists of amounts match. |
+| `--column-policy contained` | Each reference column must match some column in the candidate. These *contained columns* can appear in any position, and the candidate can have extra columns. |
+| `--reference-columns 0,2` | A *projection* selects columns before comparing them. Here only the first and third reference columns are used. The first column is numbered zero. |
 
 Choose a column comparison only if the question allows it. If you need to know how much customers in each region owe, keep whole rows together.
 
 ## How ties limit what can be judged
 
-In `ORDER BY balance DESC`, the balance is the **sort key**. Customers with identical balances form a **tie group**. The candidate can change their order within that group. It must preserve the order between groups.
+In `ORDER BY balance DESC`, the balance is the *sort key*. Customers with identical balances form a *tie group*. The candidate can change their order within that group. It must preserve the order between groups.
 
 | Customer | Balance | Position allowed by the reference |
 |---|---:|---|
@@ -30,13 +30,13 @@ In `ORDER BY balance DESC`, the balance is the **sort key**. Customers with iden
 
 With `LIMIT 2`, Alex must appear, but either Bao or Casey can take the second place. A different second name alone is inconclusive. A missing Alex is still a difference.
 
-A **cut** is the boundary where `LIMIT` stops returning rows or `OFFSET` starts skipping them. To see whether that boundary splits a tie, isitright runs the reference again without the limit or offset. If it can’t read the boundary, it treats it as a possible tie. The same check runs during replay.
+A *cut* is the boundary where `LIMIT` stops returning rows or `OFFSET` starts skipping them. To see whether that boundary splits a tie, isitright runs the reference again without the limit or offset. If it can’t read the boundary, it treats it as a possible tie. The same check runs during replay.
 
 - **The reference hides a sort key.** With `SELECT name FROM customers ORDER BY balance`, the results don’t show which customers have equal balances. An order difference alone can be inconclusive. Return the balance in both queries if the task permits it.
 - **The reference leaves out rows without specifying an order.** With `LIMIT 1` and no `ORDER BY`, the engine can choose any one of several customers. Ignoring order during comparison won’t tell you which customer belongs in the result.
 - **The comparison uses individual columns.** If two customers are tied, a mismatch at position two in a column could be due to their order. With ordered vectors or contained columns, isitright reports `INCONCLUSIVE` if a tie or an unknown key could explain the mismatch.
 
-A different number of rows or columns can still establish a disagreement when the policy requires matching counts. The boundary check also applies to unordered comparisons and benchmark presets. Under **set comparison**, duplicate rows count only once. If a tie changes which duplicates survive a limit, even the number of distinct rows can be uncertain.
+A different number of rows or columns can still establish a disagreement when the policy requires matching counts. The boundary check also applies to unordered comparisons and benchmark presets. Under *set comparison*, duplicate rows count only once. If a tie changes which duplicates survive a limit, even the number of distinct rows can be uncertain.
 
 ### How sort keys are identified
 
@@ -48,11 +48,11 @@ A key can be a column position, an unambiguous output alias or an expression tha
 
 ## Text ordering and collations
 
-A **collation** determines how a database orders text and which strings it treats as equal. For example, if a database ignores case, `North` and `north` can tie. The same two values can sort separately on another engine.
+A *collation* determines how a database orders text and which strings it treats as equal. For example, if a database ignores case, `North` and `north` can tie. The same two values can sort separately on another engine.
 
 When the collation is unknown, isitright can still compare the rows without using their order. If only the order differs, the result is inconclusive. If a limit depends on that order, the choice of rows can also be uncertain. Numeric keys are unaffected.
 
-An **emulated** audit runs translated queries on another engine, such as DuckDB. **Confirmation** runs the example on the intended engine. Each engine checks ties using its own results. When confirmation runs on BigQuery, Trino or PrestoDB, or through a connection you supply, isitright treats text ordering as unknown, even if the local engine used exact text equality.
+An *emulated* audit runs translated queries on another engine, such as DuckDB. *Confirmation* runs the example on the intended engine. Each engine checks ties using its own results. When confirmation runs on BigQuery, Trino or PrestoDB, or through a connection you supply, isitright treats text ordering as unknown, even if the local engine used exact text equality.
 
 ### Engine defaults
 
@@ -83,7 +83,7 @@ Use `--null-as-zero` or `--nan-as-zero` only if the task treats those values as 
 
 ## Benchmark presets
 
-A **preset** chooses a set of comparison rules based on a benchmark evaluator. A preset adopts the evaluator’s idea of equivalence, which can itself be wrong for your question. For example, a comparison that ignores duplicates can miss a join that lists a customer twice.
+A *preset* chooses a set of comparison rules based on a benchmark evaluator. A preset adopts the evaluator’s idea of equivalence, which can itself be wrong for your question. For example, a comparison that ignores duplicates can miss a join that lists a customer twice.
 
 | Preset | What to watch for |
 |---|---|
@@ -100,7 +100,7 @@ Check the preset against examples you care about before using it to compare scor
 
     | Preset | Sets | Derived from |
     | --- | --- | --- |
-    | `bird` | unordered rows compared as a **set** (duplicates collapse), positional columns, `numeric_policy: by_value`, exact floats, NULL equals NULL and not 0, `empty_results_ignore_columns` | `calculate_ex` in `bird-bench/mini_dev` (commit `1c49a375`, `evaluation/evaluation_ex.py`) and `execute_sql` in `AlibabaResearch/DAMO-ConvAI` (commit `faf75467`, `bird/llm/src/evaluation.py`): `set(predicted_res) == set(ground_truth_res)` on the rows `fetchall()` returns |
+    | `bird` | unordered rows compared as a set (duplicates collapse), positional columns, `numeric_policy: by_value`, exact floats, NULL equals NULL and not 0, `empty_results_ignore_columns` | `calculate_ex` in `bird-bench/mini_dev` (commit `1c49a375`, `evaluation/evaluation_ex.py`) and `execute_sql` in `AlibabaResearch/DAMO-ConvAI` (commit `faf75467`, `bird/llm/src/evaluation.py`): `set(predicted_res) == set(ground_truth_res)` on the rows `fetchall()` returns |
     | `spider2` | `column_policy: contained`, unordered, `column_vectors`, `null_as_zero`, `nan_as_zero`, `booleans_as_numbers`, `vector_sort: text`, `vector_tolerance: isclose` with `float_relative_tolerance: 1e-9` and `float_absolute_tolerance: 0.01`, `numeric_policy: by_value` | `compare_pandas_table` in `xlang-ai/Spider2` (commit `cafb8673`, `spider2-lite/evaluation_suite/evaluate.py`; the snow suite has the same function) |
 
     | Rule | Under the preset | Regular isitright |
