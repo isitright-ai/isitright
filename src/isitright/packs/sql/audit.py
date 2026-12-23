@@ -1298,20 +1298,15 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 )
             if tally.timed_out or tally.errored or tally.ambiguous:
                 headline += f"; {_skipped_worlds(tally, refused=False)}"
+        # One source for the record and the checked rules: the strongest admitted world, else what
+        # validating the state the search started from found, pass or not.
         strongest = result.strongest
-        validity = (
-            _validity_record(strongest)
-            if strongest is not None and admitted
-            else _validity_record(original_validity)
-            if original_validity.status is ValidityStatus.VALID
-            else ValidityRecord(
-                status=(
-                    "INDETERMINATE"
-                    if original_validity.status is ValidityStatus.INDETERMINATE
-                    else "NOT_ASSESSED"
-                )
+        source = strongest if strongest is not None and admitted else original_validity
+        validity = _validity_record(source)
+        if source is original_validity and not p.seeded:
+            validity.notes.append(
+                "this describes the base state generated from the schema; no data was supplied"
             )
-        )
         return self._report(
             case,
             policy,
@@ -1323,7 +1318,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
             original=original,
             errors=errors,
             search_result=result,
-            checked=list(strongest.checked_rules) if strongest else [],
+            checked=list(source.checked_rules),
         )
 
     # --- helpers ------------------------------------------------------------------------------

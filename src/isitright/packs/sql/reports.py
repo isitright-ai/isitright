@@ -275,6 +275,18 @@ def _validity_text(case: CaseReport) -> str:
             f"The evidence passed {engine} constraints. No domain rule was supplied, so review "
             "whether the rows are plausible for this task."
         )
+    # a schema-only run has no data of the user's: a rejection is of the generated base state
+    generated = case.extensions.get("sql", {}).get("seeded") is False
+    if generated and case.validity.status == "INVALID":
+        return (
+            "The base state generated from the schema (no data was supplied) violated a configured "
+            "constraint and is not evidence."
+        )
+    if generated and case.validity.status == "INDETERMINATE":
+        return (
+            "Validation could not determine whether the base state generated from the schema (no "
+            "data was supplied) was admissible."
+        )
     if case.validity.status == "INVALID":
         return "The state violated a configured constraint and should not be used as evidence."
     if case.validity.status == "INDETERMINATE":

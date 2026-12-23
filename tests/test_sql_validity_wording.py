@@ -452,3 +452,107 @@ def test_the_console_says_an_older_report_does_not_record_a_validator(
     case = _without_the_record(_warehouse(tmp_path), keep="checked_rules")
     line = _accepted_line(case, tmp_path, capsys)
     assert line.endswith("; this report does not record whether a domain validator was supplied.")
+
+
+# --- a search that admits no world keeps what validating the original state found -------------
+
+
+class _Rejecting(_Validator):
+    def __call__(self, state: Any) -> Any:
+        return ValidatorResult(
+            validator_name=self.name,
+            status=ValidatorStatus.INVALID,
+            checked_rules=["any"],
+            findings=[],
+        )
+
+
+def _no_table(tmp_path: Path, **supplied: Any) -> Any:
+    """Neither query reads a table, so no world is generated and none is admitted."""
+    return check(
+        database=_database(tmp_path / "example.sqlite"),
+        reference_sql="SELECT 1 AS one",
+        candidate_sql="SELECT 1 AS one",
+        config=CheckConfig(),
+        **supplied,
+    )
+
+
+@pytest.mark.parametrize(
+    ("supplied", "status", "tiers"),
+    [
+        ({}, "VALID", STRUCTURAL),
+        ({"constraints": _full_rules()}, "VALID", DOMAIN),
+        ({"constraints": _rejecting_rules()}, "INVALID", []),
+        ({"validator": _Undecided(())}, "INDETERMINATE", []),
+    ],
+    ids=["structural", "domain", "rejected", "undecided"],
+)
+def test_without_an_admitted_world_the_original_validation_is_kept(
+    tmp_path: Path, supplied: dict[str, Any], status: str, tiers: list[str]
+) -> None:
+    case = _no_table(tmp_path, **supplied)
+    assert case.divergence_status.value == "NOT_FOUND_WITHIN_BUDGET" and not case.findings
+    assert case.search.valid_candidates == 0
+    assert case.validity.status == status and case.validity.tiers == tiers
+    assert bool(case.validity.problems) == (status != "VALID")
+    assert "schema:keys_types_references" in case.checked_rules
+    assert "The state was not validated." not in render_case(case)
+
+
+def _schema_only(validator: Any) -> Any:
+    return check(
+        engine="duckdb",
+        ddl="CREATE TABLE invoices (invoice_id INTEGER PRIMARY KEY, amount_paid INTEGER)",
+        reference_sql="SELECT COUNT(*) AS n FROM invoices",
+        candidate_sql="SELECT COUNT(amount_paid) AS n FROM invoices",
+        config=CheckConfig(max_attempts=20),
+        validator=validator,
+    )
+
+
+@pytest.mark.parametrize(
+    ("validator", "status", "sentence"),
+    [
+        (_Rejecting(()), "INVALID", "violated a configured constraint"),
+        (_Undecided(()), "INDETERMINATE", "could not determine whether the base state"),
+    ],
+    ids=["rejected", "undecided"],
+)
+def test_a_schema_only_run_says_it_means_the_generated_base_state(
+    validator: Any, status: str, sentence: str
+) -> None:
+    case = _schema_only(validator)
+    assert case.divergence_status.value == "INCONCLUSIVE" and not case.findings
+    assert case.validity.status == status and case.validity.problems
+    assert any("base state generated from the schema" in note for note in case.validity.notes)
+    markdown = render_case(case)
+    assert sentence in markdown
+    assert "base state generated from the schema (no data was supplied)" in markdown
+    assert f"| Validity | `{status}` |" in markdown
+    assert case_audit(case).totals.by_validity == {status: 1}
+
+
+class _RejectsTheOriginalOnly(_Validator):
+    """Rejects exactly the supplied rows; every changed state passes."""
+
+    ORIGINAL = ((1, 40.0), (2, 250.0), (3, 10.0))
+
+    def __call__(self, state: Any) -> Any:
+        rows = tuple(
+            (row["invoice_id"].value, row["amount_paid"].value) for row in state.rows("invoices")
+        )
+        status = ValidatorStatus.INVALID if rows == self.ORIGINAL else ValidatorStatus.VALID
+        return ValidatorResult(
+            validator_name=self.name, status=status, checked_rules=["any"], findings=[]
+        )
+
+
+def test_an_admitted_world_still_outranks_the_original_state(tmp_path: Path) -> None:
+    reference = (SQLITE / "reference.sql").read_text(encoding="utf-8")
+    database = _database(tmp_path / "example.sqlite")
+    case = _check(database, reference, validator=_RejectsTheOriginalOnly(()))
+    assert not case.findings and case.search.valid_candidates > 0
+    assert case.validity.status == "VALID" and not case.validity.problems
+    assert case.validity.tiers  # the admitted world's, not the rejected original's
+    assert not any("base state generated" in note for note in case.validity.notes)

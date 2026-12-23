@@ -15,7 +15,7 @@ each pack, and prompt templates that draft hints, constraints and scenarios for 
 
 An eval case checks your agent in one world: one database, one set of orders, one clock. A pass
 shows the agent did the right thing there, not why. isitright changes the world in valid but unusual
-ways, works out what the right answer now is, and checks whether your agent still gets it.
+ways, and compares your agent's answer with the reference in the changed world.
 
 **A text-to-SQL agent.** Your gold query `SUM(invoice_total - amount_paid)` and the agent's
 `SUM(invoice_total) - SUM(amount_paid)` both return 130 on your test database, so the case passes
