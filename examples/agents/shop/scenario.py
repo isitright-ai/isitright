@@ -311,15 +311,14 @@ def _reference(call: Any) -> None:
 
 
 def _normalize(state: dict[str, Any]) -> Any:
-    """What the agent can change: which orders are cancelled and which refunds exist.
+    """What the agent did to the state: which refunds exist.
 
-    Service-assigned refund ids are dropped, and other fields (a status that a world change moved)
-    are left out, so the comparison is about the agent's actions only.
+    Order statuses are left out, because the service changes them too (a world change can cancel
+    or ship an order during a run), and the final state does not say who did. The agent's own
+    cancellations are compared as its successful write calls, against the reference procedure's.
+    Service-assigned refund ids are dropped.
     """
     return {
-        "cancelled": sorted(
-            oid for oid, o in state["orders"].items() if o["status"] == "cancelled"
-        ),
         "refunds": sorted(
             (r["payment_id"], r["order_id"], r["method_id"], r["amount"]) for r in state["refunds"]
         ),

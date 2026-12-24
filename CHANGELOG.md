@@ -7,6 +7,22 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### Agents: a change during a run fires on a call that relies on argument defaults
+
+- Timers and interferences are matched against a call with the defaults its tool's input
+  schema declares filled in. Before, `list_orders(customer_id="c1")` did not fire a change
+  recorded from `list_orders(customer_id="c1", page=1, page_size=10)`, so the change the
+  reference procedure saw never happened to the agent, which was then judged `NOT_MET`,
+  and screening ranked the world first. The trace still records what the agent sent.
+- A generated trigger records the reference call with the declared defaults, so it does not
+  match a call that gives another value for one of them.
+- **Reports and eval cases recorded before this change can replay differently**: a change
+  can now fire where it did not. Replay says that the recording follows the earlier rule
+  when that explains the difference, and reports the run as not reproduced. Report fields
+  and exit codes are unchanged.
+- Shop example: the final-state comparison no longer counts an order the service cancelled.
+  Verdicts recorded with the earlier comparison can differ.
+
 ### N15: support after a removal or a retraction (research; changes expected results)
 
 - Removing or retracting the cited document no longer makes "abstain or state the loss" the

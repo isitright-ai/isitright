@@ -49,18 +49,22 @@ def reference_outcome(
     interferences: tuple[Interference, ...] = (),
     fixed: FixedWorld | None = None,
     reject_invalid: bool = True,
+    declared_defaults: bool = True,
 ) -> Reference:
     """Run the reference procedure on a fresh runtime of the world.
 
     ``reject_invalid=False`` gives the verdict as it was given before a change during the run
-    could make a world unjudgeable: for replaying a recording made then.
+    could make a world unjudgeable: for replaying a recording made then. So is
+    ``declared_defaults=False``, the earlier rule for matching a timer or an interference.
     """
     reason = scenario.oracle.judgeable(world)
     if reason is not None:
         return Reference(Role.UNJUDGEABLE, reason, None, 0, reason)
     if scenario.external is not None:
         return external_reference(scenario, world)
-    runtime = ServiceRuntime.for_world(scenario, world, interferences, fixed=fixed)
+    runtime = ServiceRuntime.for_world(
+        scenario, world, interferences, fixed=fixed, declared_defaults=declared_defaults
+    )
     caller = RuntimeCaller(runtime)
     try:
         scenario.oracle.reference(caller)
