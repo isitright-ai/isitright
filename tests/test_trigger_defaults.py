@@ -277,12 +277,12 @@ def test_replay_says_that_the_matching_rule_changed(shop: McpScenario, tmp_path:
     run = recorded_run(tmp_path, world, live, events, start, "NOT_MET")
     replayed = replay_run(shop, run, tmp_path)
     assert not replayed.reproduced
-    assert "earlier rule for matching" in replayed.detail
+    assert "earlier rule for argument" in replayed.detail
     case = EvalCase.model_construct(
         payload={"scenario_ref": REF, "world": world.to_json(), "trace": events},
         expectation={"disagreement": []},
     )
-    assert "earlier rule for matching" in rerun_eval_case(case, shop)["detail"]
+    assert "earlier rule for argument" in rerun_eval_case(case, shop)["detail"]
 
 
 def test_replay_does_not_blame_the_rule_for_another_mismatch(

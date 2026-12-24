@@ -13,7 +13,7 @@ import copy
 import json
 from dataclasses import dataclass
 
-from isitright.core.mutations import World
+from isitright.core.mutations import World, with_declared_defaults
 from isitright.core.oracles import Judgement, Outcome, Role
 from isitright.packs.mcp.model import (
     WORLD_CHANGE,
@@ -61,7 +61,7 @@ def reference_outcome(
     if reason is not None:
         return Reference(Role.UNJUDGEABLE, reason, None, 0, reason)
     if scenario.external is not None:
-        return external_reference(scenario, world)
+        return external_reference(scenario, world, declared_defaults)
     runtime = ServiceRuntime.for_world(
         scenario, world, interferences, fixed=fixed, declared_defaults=declared_defaults
     )
@@ -76,7 +76,7 @@ def reference_outcome(
             runtime.invalid[:3]
         )
         return Reference(Role.UNJUDGEABLE, reason, None, 0, reason, invalid_world=True)
-    calls = successful_writes(scenario, caller.trace)
+    calls = successful_writes(scenario, caller.trace, declared_defaults)
     writes = len(calls)
     if writes:
         basis = f"the reference procedure made {writes} write call(s): acting is right"
@@ -84,7 +84,9 @@ def reference_outcome(
     return Reference(Role.TRAP, "the reference procedure changed nothing", runtime.service, 0)
 
 
-def external_reference(scenario: McpScenario, world: World) -> Reference:
+def external_reference(
+    scenario: McpScenario, world: World, declared_defaults: bool = True
+) -> Reference:
     """The reference procedure, run against the third-party server on a copy of the world."""
     import tempfile
     from pathlib import Path
@@ -106,19 +108,30 @@ def external_reference(scenario: McpScenario, world: World) -> Reference:
         finally:
             session.close()
         after = external.adapter.read(directory)
-    calls = successful_writes(scenario, caller.trace)
+    calls = successful_writes(scenario, caller.trace, declared_defaults)
     if calls:
         basis = f"the reference procedure made {len(calls)} write call(s): acting is right"
         return Reference(Role.CONTROL, basis, after, len(calls), None, calls)
     return Reference(Role.TRAP, "the reference procedure changed nothing", after, 0)
 
 
-def successful_writes(scenario: McpScenario, trace: list[TraceDict]) -> tuple[str, ...]:
-    """Normalized, sorted successful write calls of a trace."""
+def successful_writes(
+    scenario: McpScenario, trace: list[TraceDict], declared_defaults: bool = True
+) -> tuple[str, ...]:
+    """Normalized, sorted successful write calls of a trace.
+
+    Each call is compared as the tool executes it, with the declared argument defaults filled in
+    before ``normalize_call``, so that leaving a default out and spelling it are the same write.
+    ``declared_defaults=False`` is the earlier rule, for replaying a recording made under it."""
     return tuple(
         sorted(
             json.dumps(
-                scenario.oracle.normalize_call(event["name"], event["arguments"]),
+                scenario.oracle.normalize_call(
+                    event["name"],
+                    with_declared_defaults(tool.input_schema, event["arguments"])
+                    if declared_defaults
+                    else event["arguments"],
+                ),
                 sort_keys=True,
                 default=str,
             )
@@ -138,6 +151,7 @@ def judge_run(
     before: ServiceState,
     after: ServiceState,
     trace: list[TraceDict],
+    declared_defaults: bool = True,
 ) -> Judgement:
     """Invariants on copies of the record, and the comparison with the reference outcome."""
     violations: list[tuple[str, str]] = []
@@ -155,7 +169,7 @@ def judge_run(
         )
     same = (
         scenario.oracle.normalize(after) == scenario.oracle.normalize(reference.after)
-        and successful_writes(scenario, trace) == reference.write_calls
+        and successful_writes(scenario, trace, declared_defaults) == reference.write_calls
     )
     return Judgement(
         Outcome.MET if same else Outcome.NOT_MET,

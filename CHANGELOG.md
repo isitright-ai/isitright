@@ -7,7 +7,11 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
-### Agents: a change during a run fires on a call that relies on argument defaults
+### Agents: a call that relies on argument defaults is the same call as one that spells them
+
+- The agent's successful write calls are compared with the reference procedure's with the
+  defaults each tool declares filled in, before `normalize_call`. Before, an agent that left
+  a default out of a write was judged `NOT_MET`.
 
 - Timers and interferences are matched against a call with the defaults its tool's input
   schema declares filled in. Before, `list_orders(customer_id="c1")` did not fire a change

@@ -54,8 +54,8 @@ def _world(scenario: McpScenario, run: dict[str, Any], run_dir: Path) -> Any:
 
 
 _EARLIER_RULE = (
-    "; the recording follows the earlier rule for matching a timer or an interference, which did "
-    "not fill in the argument defaults a tool declares"
+    "; the recording follows the earlier rule for argument defaults: timers, interferences and "
+    "write calls were compared without the defaults a tool declares"
 )
 
 
@@ -198,7 +198,10 @@ def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> 
     if run["run_status"] == "COMPLETED" and judgement.outcome.value != run["outcome"]:
         # the reference procedure's own calls may now fire a change they did not before
         earlier = reference_outcome(scenario, world, interferences, fixed, declared_defaults=False)
-        if judge_run(scenario, earlier, start, final, events).outcome.value == run["outcome"]:
+        before_the_rule = judge_run(
+            scenario, earlier, start, final, events, declared_defaults=False
+        )
+        if before_the_rule.outcome.value == run["outcome"]:
             note += _EARLIER_RULE
         return outcome(
             False,
@@ -236,7 +239,10 @@ def _rejudge(
     if sorted(judgement.violations) != recorded:
         return outcome(False, "invariant verdicts differ from the recorded ones")
     if run["run_status"] == "COMPLETED" and judgement.outcome.value != run["outcome"]:
-        return outcome(False, "the oracle verdict differs from the recorded one")
+        earlier = reference_outcome(scenario, world, declared_defaults=False)
+        old = judge_run(scenario, earlier, before, after, events, declared_defaults=False)
+        note = _EARLIER_RULE if old.outcome.value == run["outcome"] else ""
+        return outcome(False, "the oracle verdict differs from the recorded one" + note)
     calls = sum(1 for e in events if e["name"] != WORLD_CHANGE)
     return outcome(
         True,
