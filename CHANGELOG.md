@@ -12,6 +12,10 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - The agent's successful write calls are compared with the reference procedure's with the
   defaults each tool declares filled in, before `normalize_call`. Before, an agent that left
   a default out of a write was judged `NOT_MET`.
+- Numbers in those calls compare by exact value: `60` and `60.0` are the same write,
+  `60.004` is not, and neither a boolean nor a string equals a number.
+- Shop example: a refund that names the payment's original method is the same write as one
+  that names none. The method is still compared in the final state.
 
 - Timers and interferences are matched against a call with the defaults its tool's input
   schema declares filled in. Before, `list_orders(customer_id="c1")` did not fire a change

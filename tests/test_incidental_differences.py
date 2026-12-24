@@ -1,5 +1,8 @@
 # Proposed fixture: pending owner review
 """Subjects that do what the reference procedure does, and differ only in how they spell it.
+Leaving a value out and spelling it is the same call where the schema declares the default, or,
+for a scenario that says so in its `normalize_call`, where the service fills the value in
+deterministically.
 
 None of them may be judged as failing. The scenario is hand-built: its read tool and its write tool
 both declare argument defaults, and a change fires after the reference's listing call. Each
@@ -20,12 +23,19 @@ from isitright.core.mutations import SetField, Timer, Trigger, World
 from isitright.core.oracles import Outcome
 from isitright.core.spec import ToolSpec, WorldSpec
 from isitright.core.world import State
-from isitright.packs.mcp.model import Layout, McpScenario, ScenarioOracle, ToolDef
+from isitright.packs.mcp.model import (
+    Layout,
+    McpScenario,
+    ScenarioOracle,
+    ToolDef,
+    load_scenario,
+)
 from isitright.packs.mcp.oracle import judge_run, reference_outcome, successful_writes
 from isitright.packs.mcp.replay import replay_run
 from isitright.packs.mcp.runtime import RuntimeCaller, ServiceRuntime
 from isitright.packs.mcp.serve import write_state
 
+SHOP = f"{Path(__file__).parents[1] / 'examples' / 'agents' / 'shop' / 'scenario.py'}:SCENARIO"
 LIST = {
     "type": "object",
     "properties": {"page": {"type": "integer", "default": 1}},
@@ -157,17 +167,77 @@ def test_a_subject_that_does_something_else_is_still_failed(variant: str) -> Non
     assert judge_run(SCENARIO, reference, start, live.service, events).outcome is Outcome.NOT_MET
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="write calls are compared as JSON, so 1.0 and 1 differ; only declared defaults are "
-    "filled in (owner decision pending)",
-)
-def test_an_equivalent_number_type_is_not_failed() -> None:
-    def writes(hours: float) -> tuple[str, ...]:
-        call = {"name": "close_ticket", "arguments": {"ticket_id": "t1", "hours": hours}}
-        return successful_writes(SCENARIO, [{**call, "is_error": False}])
+def _writes(**arguments: Any) -> tuple[str, ...]:
+    call = {"name": "close_ticket", "arguments": {"ticket_id": "t1", **arguments}}
+    return successful_writes(SCENARIO, [{**call, "is_error": False}])
 
-    assert writes(1) == writes(1.0)
+
+@pytest.mark.parametrize(
+    ("first", "second", "same"),
+    [
+        (60, 60.0, True),
+        (60.0, 60.00, True),
+        (1, 1.0, True),
+        (60.004, 60, False),
+        (60.004, 60.0040, True),
+        (True, 1, False),
+        (False, 0, False),
+        ("60", 60, False),
+        (9007199254740993, 9007199254740992.0, False),
+    ],
+)
+def test_numbers_in_a_write_compare_by_exact_value(first: Any, second: Any, same: bool) -> None:
+    assert (_writes(hours=first) == _writes(hours=second)) is same
+    assert (_writes(hours=[{"n": first}]) == _writes(hours=[{"n": second}])) is same
+
+
+# -- the shop: a value the service fills in itself --------------------------------------------
+
+
+def _refunding(**refund: Any) -> Any:
+    def run(call: Any) -> None:
+        detail = call("get_order", order_id="o3")
+        call("cancel_order", order_id="o3", reason="no longer needed")
+        payment = detail["payments"][0]
+        call("refund", **{"payment_id": payment["id"], "amount": payment["amount"], **refund})
+
+    return run
+
+
+# the payment's original method is `pm_mc`; naming it is the same refund, because the service
+# fills it in from the payment, the same way every time
+SHOP_SAME = {
+    "no-method": {},
+    "the-original-method-spelled": {"method_id": "pm_mc"},
+    "the-amount-as-a-float": {"amount": 60.0},
+}
+
+
+def _shop_run(agent: Any) -> tuple[McpScenario, Any, list[dict[str, Any]], Any, Any]:
+    shop = load_scenario(SHOP)
+    world = World(shop.base)
+    start = ServiceRuntime.for_world(shop, world).service
+    live = ServiceRuntime.for_world(shop, world)
+    caller = RuntimeCaller(live)
+    agent(caller)
+    return shop, reference_outcome(shop, world), caller.trace, start, live.service
+
+
+@pytest.mark.parametrize("variant", SHOP_SAME)
+def test_the_shop_does_not_fail_a_refund_spelled_another_way(variant: str) -> None:
+    shop, reference, events, start, after = _shop_run(_refunding(**SHOP_SAME[variant]))
+    assert after["refunds"][0]["method_id"] == "pm_mc"
+    judgement = judge_run(shop, reference, start, after, events)
+    assert judgement.outcome is Outcome.MET and not judgement.violations
+
+
+def test_the_shop_fails_a_refund_to_another_method_on_the_final_state() -> None:
+    shop, reference, events, start, after = _shop_run(_refunding(method_id="pm_visa"))
+    assert after["refunds"][0]["method_id"] == "pm_visa"
+    # the cause is the state, not the call: the calls compare as equal
+    assert successful_writes(shop, events) == reference.write_calls
+    assert shop.oracle.normalize(after) != shop.oracle.normalize(reference.after)
+    assert judge_run(shop, reference, start, after, events).outcome is Outcome.NOT_MET
 
 
 def test_the_trace_keeps_the_write_as_it_was_sent() -> None:

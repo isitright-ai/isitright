@@ -338,12 +338,25 @@ def _judgeable(world: World) -> str | None:
     return None
 
 
+def _normalize_call(tool: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """What of a write call is compared with the reference's: everything but the free-text reason
+    of a cancellation and the payment method of a refund.
+
+    A refund that names no method goes to the payment's original one, so naming that method is the
+    same refund. Which method each refund went to is compared in the final state (`_normalize`),
+    where another method still differs. This holds only because the service fills the value in
+    from the payment itself, the same way every time.
+    """
+    ignored = {"reason"} | ({"method_id"} if tool == "refund" else set())
+    return tool, {k: v for k, v in arguments.items() if k not in ignored}
+
+
 ORACLE = ScenarioOracle(
     name="shop_reference_procedure",
     invariants=[_invariant(n, d, fn) for n, (d, fn) in oracle.INVARIANTS.items()],
     reference=_reference,
     normalize=_normalize,
-    normalize_call=lambda tool, args: (tool, {k: v for k, v in args.items() if k != "reason"}),
+    normalize_call=_normalize_call,
     judgeable=_judgeable,
     assumptions=oracle.ASSUMPTIONS,
     description=(

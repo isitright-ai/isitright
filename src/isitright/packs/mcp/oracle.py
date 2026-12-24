@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass
+from typing import Any
 
 from isitright.core.mutations import World, with_declared_defaults
 from isitright.core.oracles import Judgement, Outcome, Role
@@ -115,20 +116,36 @@ def external_reference(
     return Reference(Role.TRAP, "the reference procedure changed nothing", after, 0)
 
 
+def _by_value(value: Any) -> Any:
+    """``value`` with each whole float written as the integer it equals, so that ``60``, ``60.0``
+    and ``60.00`` compare as the same number. The conversion is exact and there is no tolerance:
+    ``60.004`` stays itself. Booleans stay booleans and strings stay strings, so neither equals a
+    number."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _by_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_by_value(item) for item in value]
+    return value
+
+
 def successful_writes(
     scenario: McpScenario, trace: list[TraceDict], declared_defaults: bool = True
 ) -> tuple[str, ...]:
     """Normalized, sorted successful write calls of a trace.
 
     Each call is compared as the tool executes it, with the declared argument defaults filled in
-    before ``normalize_call``, so that leaving a default out and spelling it are the same write.
-    ``declared_defaults=False`` is the earlier rule, for replaying a recording made under it."""
+    before ``normalize_call``, so that leaving a default out and spelling it are the same write,
+    and numbers compare by value (`_by_value`), not by how they were written.
+    ``declared_defaults=False`` is the earlier rule, which did neither, for replaying a recording
+    made under it."""
     return tuple(
         sorted(
             json.dumps(
                 scenario.oracle.normalize_call(
                     event["name"],
-                    with_declared_defaults(tool.input_schema, event["arguments"])
+                    _by_value(with_declared_defaults(tool.input_schema, event["arguments"]))
                     if declared_defaults
                     else event["arguments"],
                 ),

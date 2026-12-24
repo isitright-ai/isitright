@@ -55,7 +55,7 @@ def _world(scenario: McpScenario, run: dict[str, Any], run_dir: Path) -> Any:
 
 _EARLIER_RULE = (
     "; the recording follows the earlier rule for argument defaults: timers, interferences and "
-    "write calls were compared without the defaults a tool declares"
+    "write calls were compared without the defaults a tool declares, and write calls as written"
 )
 
 
