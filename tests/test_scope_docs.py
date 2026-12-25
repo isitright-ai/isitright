@@ -82,8 +82,8 @@ def test_the_limits_page_states_the_mcp_write_comparison() -> None:
     page = _page()
     for fragment in (
         "normalized final state",
-        "argument defaults the tool's input schema declares are filled in",
-        "numbers compare by value",
+        "fills in the defaults that each tool's input schema declares",
+        "compares numbers by exact value",
         "successful writes that are not ignored",
         "disagree with the reference even when its final state matches",
         "any successful, non-ignored write by the agent causes a disagreement",
