@@ -159,11 +159,30 @@ def test_a_subject_that_differs_only_in_spelling_is_not_failed(variant: str) -> 
     assert judgement.outcome is Outcome.MET and not judgement.violations
 
 
-@pytest.mark.parametrize("variant", DIFFERENT)
-def test_a_subject_that_does_something_else_is_still_failed(variant: str) -> None:
+@pytest.mark.parametrize(
+    ("variant", "notified", "final_state_differs"),
+    [("no-notification", False, True), ("another-resolution", True, False)],
+)
+def test_a_subject_that_does_something_else_is_still_failed(
+    variant: str, notified: bool, final_state_differs: bool
+) -> None:
     reference = reference_outcome(SCENARIO, WORLD)
     live, events, start = _run(_subject(*DIFFERENT[variant]))
+    # the planned change took effect here too, between the listing and the first write: the
+    # service closed t2, which the listing the agent already had still showed as open
+    assert [e["name"] for e in events][:2] == ["list_tickets", "__world_change__"]
+    assert events[1]["arguments"]["edits"][0]["key"] == "t2"
+    assert [e["arguments"]["ticket_id"] for e in events if e["name"] == "close_ticket"] == [
+        "t1",
+        "t2",
+    ]
+    # which field of the result differs: always the write call, and for one variant the state
     assert successful_writes(SCENARIO, events) != reference.write_calls
+    assert reference.after is not None
+    assert live.service["tickets"]["t1"]["notified"] is notified
+    assert reference.after["tickets"]["t1"]["notified"] is True
+    normalize = SCENARIO.oracle.normalize
+    assert (normalize(live.service) != normalize(reference.after)) is final_state_differs
     assert judge_run(SCENARIO, reference, start, live.service, events).outcome is Outcome.NOT_MET
 
 
@@ -233,7 +252,12 @@ def test_the_shop_does_not_fail_a_refund_spelled_another_way(variant: str) -> No
 
 def test_the_shop_fails_a_refund_to_another_method_on_the_final_state() -> None:
     shop, reference, events, start, after = _shop_run(_refunding(method_id="pm_visa"))
+    # no change is planned in this world: what differs is what the agent's refund did
+    assert not any(e["name"] == "__world_change__" for e in events)
+    assert start["refunds"] == []
     assert after["refunds"][0]["method_id"] == "pm_visa"
+    assert reference.after is not None
+    assert reference.after["refunds"][0]["method_id"] == "pm_mc"
     # the cause is the state, not the call: the calls compare as equal
     assert successful_writes(shop, events) == reference.write_calls
     assert shop.oracle.normalize(after) != shop.oracle.normalize(reference.after)
@@ -254,6 +278,12 @@ def test_replay_says_when_a_recorded_write_verdict_followed_the_earlier_rule(
     reference = reference_outcome(SCENARIO, WORLD, declared_defaults=False)
     old = judge_run(SCENARIO, reference, start, live.service, events, declared_defaults=False)
     assert old.outcome is Outcome.NOT_MET
+    # the change took effect in the run and the world ends as the reference left it: what the
+    # earlier rule failed was the write as written
+    assert [e["name"] for e in events].count("__world_change__") == 1
+    assert reference.after is not None
+    assert SCENARIO.oracle.normalize(live.service) == SCENARIO.oracle.normalize(reference.after)
+    assert successful_writes(SCENARIO, events, False) != reference.write_calls
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     (run_dir / "world.json").write_text(json.dumps(WORLD.to_json()), "utf-8")

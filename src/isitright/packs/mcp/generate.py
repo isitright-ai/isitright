@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,7 +17,18 @@ from isitright.core.constraints import Validity, ValidityStatus, ValidityTier
 from isitright.core.families import default_mutators
 from isitright.core.families._util import neighbors
 from isitright.core.hints import Hint, Provenance, lookup_matches
-from isitright.core.mutations import Candidate, EditError, Mutation, SetField, World
+from isitright.core.mutations import (
+    Candidate,
+    EditError,
+    Mutation,
+    RecordShown,
+    SetField,
+    Timer,
+    Trigger,
+    World,
+    apply_edits,
+    edits_to_json,
+)
 from isitright.core.oracles import Role
 from isitright.core.search import Evaluation, Progress, SearchResult, Verdict, search
 from isitright.core.selection import Feature as Feature
@@ -25,8 +37,11 @@ from isitright.core.selection import features_of as features_of
 from isitright.core.selection import greedy_cover as _greedy
 from isitright.core.selection import interleave as _interleave
 from isitright.core.stochastic import Budget
-from isitright.packs.mcp.model import McpScenario
+from isitright.core.world import State, canonical_json
+from isitright.packs.mcp.model import WORLD_CHANGE, McpScenario
 from isitright.packs.mcp.oracle import Reference, reference_outcome
+from isitright.packs.mcp.runtime import RuntimeCaller, ServiceRuntime
+from isitright.packs.mcp.seen import CannotTell, shown_fields
 
 
 @dataclass
@@ -77,8 +92,134 @@ def task_consistent(scenario: McpScenario, world: World) -> bool:
     return all(lookup_matches(world.state, hint) for hint in lookups)
 
 
+def _firing_responses(scenario: McpScenario, world: World) -> dict[str, tuple[str, str]]:
+    """Per timer, the tool and response that set it off in the reference procedure's run."""
+    caller = RuntimeCaller(ServiceRuntime.for_world(scenario, world))
+    # a reference that cannot finish says so when the world is judged: what it did counts here
+    with suppress(Exception):
+        scenario.oracle.reference(caller)
+    changes = {
+        canonical_json(t.record or {"edits": edits_to_json(t.edits)}): t.name for t in world.timers
+    }
+    fired: dict[str, tuple[str, str]] = {}
+    last: tuple[str, str] | None = None
+    for event in caller.trace:
+        if event["name"] != WORLD_CHANGE:
+            last = (event["name"], event["result"])
+        elif last is not None and (name := changes.get(canonical_json(event["arguments"]))):
+            fired.setdefault(name, last)
+    return fired
+
+
+def _trigger_on_record(
+    scenario: McpScenario, timer: Timer, response: tuple[str, str] | None
+) -> RecordShown:
+    """The trigger on what is shown that stands for ``timer``, from the response that set it
+    off in the reference's run: after a showing as full as that one, or, when that response did
+    not show the record (or there was none), before the first showing."""
+    edit = timer.edits[0]
+    assert isinstance(edit, SetField)  # what the timing family proposes
+    fields = None
+    if response is not None:
+        tool, text = response
+        try:
+            shown = json.loads(text)
+        except ValueError:
+            shown = text
+        fields = shown_fields(scenario.spec, tool, shown, edit.collection, edit.key)
+    if fields is None:
+        return RecordShown(collection=edit.collection, key=edit.key, apply="before")
+    return RecordShown(collection=edit.collection, key=edit.key, fields=sorted(fields))
+
+
+def bind_timers(scenario: McpScenario, world: World) -> tuple[World, str | None]:
+    """``world`` with each argument trigger a timing mutation proposed replaced by a trigger on
+    what the agent is shown; or the world as it was and why that could not be done.
+
+    The proposed trigger names the reference procedure's call to change the world after. What a
+    subject must be shown for the same to happen to it is read from that call's response, so a
+    subject that gets it with other arguments, or from another tool, is changed too."""
+    if scenario.external is not None or not any(
+        isinstance(t.trigger, Trigger) for t in world.timers
+    ):
+        return world, None
+    responses = _firing_responses(scenario, world)
+    bound: dict[str, RecordShown] = {}
+    timers = []
+    for timer in world.timers:
+        if isinstance(timer.trigger, Trigger):
+            try:
+                trigger = _trigger_on_record(scenario, timer, responses.get(timer.name))
+            except CannotTell as error:
+                return world, str(error)
+            bound[canonical_json(edits_to_json(timer.edits))] = trigger
+            timer = timer.model_copy(update={"trigger": trigger})
+        timers.append(timer)
+    path = tuple(_bound_mutation(m, bound) for m in world.path)
+    return World(world.state, world.response_edits, tuple(timers), path), None
+
+
+def _bound_mutation(mutation: Mutation, bound: dict[str, RecordShown]) -> Mutation:
+    trigger = bound.get(canonical_json(edits_to_json(mutation.edits)))
+    if mutation.target != "timing" or trigger is None:
+        return mutation
+    record = f"{trigger.collection}[{trigger.key!r}]"
+    when = (
+        f"once a response shows {record} ({', '.join(trigger.fields)})"
+        if trigger.apply == "after"
+        else f"just before a response would first show {record}"
+    )
+    change = mutation.description.rsplit(", right after ", 1)[0]
+    return mutation.model_copy(update={"trigger": trigger, "description": f"{change}, {when}"})
+
+
+def _without_duplicates(
+    found: list[GeneratedWorld],
+) -> tuple[list[GeneratedWorld], list[tuple[str, str]]]:
+    """The worlds without the timer worlds that add nothing, and those dropped, each with the
+    world it repeats. A timer that applies before its record is first shown gives the agent the
+    same record as the static world with that edit, so where that world is also generated the
+    timer world is dropped; so is a timer world identical to an earlier one."""
+
+    def key(world: World, state: State) -> str:
+        return state.fingerprint() + canonical_json(
+            [e.model_dump(mode="json") for e in world.response_edits]
+        )
+
+    static = {key(w.world, w.world.state): w.id for w in found if not w.world.timers}
+    kept: list[GeneratedWorld] = []
+    dropped: list[tuple[str, str]] = []
+    seen: dict[str, str] = {}
+    for generated in found:
+        world = generated.world
+        if not world.timers:
+            kept.append(generated)
+            continue
+        same = seen.get(world.fingerprint())
+        if same is None and all(
+            isinstance(t.trigger, RecordShown) and t.trigger.apply == "before" for t in world.timers
+        ):
+            try:
+                changed = apply_edits(world.state, [e for t in world.timers for e in t.edits])
+            except EditError:
+                changed = None
+            same = None if changed is None else static.get(key(world, changed))
+        if same is None:
+            seen[world.fingerprint()] = generated.id
+            kept.append(generated)
+        else:
+            dropped.append((generated.id, same))
+    return kept, dropped
+
+
 def annotate(
-    scenario: McpScenario, world: World, validity: Validity, world_id: str, group: str, depth: int
+    scenario: McpScenario,
+    world: World,
+    validity: Validity,
+    world_id: str,
+    group: str,
+    depth: int,
+    cannot_bind: str | None = None,
 ) -> GeneratedWorld:
     tiers = [t.value for t in validity.tiers]
     if task_consistent(scenario, world):
@@ -89,7 +230,7 @@ def annotate(
     state_steps = [m for m in world.path if m.target == "state"]
     if state_steps and all(m.reachable for m in state_steps):
         tiers.append(ValidityTier.REACHABLE.value)
-    problem = _cutoff_problem(scenario, world)
+    problem = cannot_bind or _cutoff_problem(scenario, world)
     reference = (
         Reference(Role.UNJUDGEABLE, problem, None, 0, problem)
         if problem is not None
@@ -211,14 +352,20 @@ def generate_worlds(
     def collect(candidate: Candidate, validity: Validity) -> Evaluation:
         if validity.status is not ValidityStatus.VALID:  # pragma: no cover - search filters these
             return Evaluation(Verdict.REJECTED)
-        path = candidate.world.path
-        world_id = _world_id(path)
+        world, cannot_bind = bind_timers(scenario, candidate.world)
+        world_id = _world_id(world.path)
         taken = {w.id for w in found}
         while world_id in taken:  # two paths with the same content: keep the ids distinct
             world_id += "x"
         found.append(
             annotate(
-                scenario, candidate.world, validity, world_id, candidate.group, candidate.depth
+                scenario,
+                world,
+                validity,
+                world_id,
+                candidate.group,
+                candidate.depth,
+                cannot_bind,
             )
         )
         return Evaluation(Verdict.DISAGREE, validity)
@@ -239,7 +386,8 @@ def generate_worlds(
         max_parents=300,
         progress=progress,
     )
-    return found, result
+    kept, _ = _without_duplicates(found)
+    return kept, result
 
 
 def select_worlds(

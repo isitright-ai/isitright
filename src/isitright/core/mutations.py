@@ -6,7 +6,7 @@ current world and the hints.
 
 Three targets: ``state`` changes what is true, ``response`` changes what one tool call returns
 (the state is unchanged; the mutation declares what is true underneath), and ``timing`` applies
-state edits after a matching tool call.
+state edits during a run, when its trigger says so.
 """
 
 from __future__ import annotations
@@ -202,6 +202,21 @@ class Trigger(BaseModel):
         return tool == self.tool and all(arguments.get(k) == v for k, v in self.match.items())
 
 
+class RecordShown(BaseModel):
+    """Fire on what the agent is shown: a record, whichever call showed it.
+
+    ``apply="after"`` fires after the first successful response that shows the record
+    ``collection[key]`` with at least ``fields``. ``apply="before"`` applies the edits just before
+    the first response that would show the record at all, so the agent first sees it changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    collection: str
+    key: Any
+    fields: list[str] = Field(default_factory=list)
+    apply: Literal["after", "before"] = "after"
+
+
 class ResponseEdit(BaseModel):
     """An edit to what one tool returns. ``declares`` states what is true underneath."""
 
@@ -215,12 +230,12 @@ class ResponseEdit(BaseModel):
 
 
 class Timer(BaseModel):
-    """State edits that fire once, after a matching call."""
+    """State edits that fire once, when the trigger says so."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    trigger: Trigger
+    trigger: Trigger | RecordShown
     edits: list[Edit]
     record: dict[str, Any] | None = None
     """What the change event shows in a trace (default: the edits)."""
@@ -234,7 +249,7 @@ class Mutation(BaseModel):
     description: str
     edits: list[Edit] = Field(default_factory=list)
     response: ResponseEdit | None = None
-    trigger: Trigger | None = None
+    trigger: Trigger | RecordShown | None = None
     atoms: list[tuple[str, Any]] = Field(default_factory=list)
     hints: list[str] = Field(default_factory=list)
     """Names of the hints that led to this mutation (empty for an unhinted one)."""
