@@ -9,6 +9,7 @@ reference procedure saw never happened to an agent that relied on the defaults.
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from dataclasses import replace
@@ -30,7 +31,7 @@ from isitright.core.mutations import (
 )
 from isitright.core.oracles import Outcome, Role
 from isitright.packs.mcp.model import Interference, McpScenario, load_scenario
-from isitright.packs.mcp.oracle import judge_run, reference_outcome
+from isitright.packs.mcp.oracle import judge_run, reference_outcome, successful_writes
 from isitright.packs.mcp.replay import read_trace, replay_events, replay_run, rerun_eval_case
 from isitright.packs.mcp.runtime import RuntimeCaller, ServiceRuntime
 from isitright.packs.mcp.serve import write_state
@@ -72,6 +73,17 @@ def careless(call: Any) -> None:
     order_id = detail["order"]["id"]
     call("cancel_order", order_id=order_id, reason="ordered by mistake")
     call("refund", payment_id=detail["payments"][0]["id"], amount=detail["order"]["total"])
+
+
+def changes(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The planned changes that took effect in the run, as its trace records them."""
+    return [e["arguments"] for e in events if e["name"] == "__world_change__"]
+
+
+def set_status(order: str, status: str) -> dict[str, Any]:
+    """The trace's record of the change `with_timer` plans."""
+    edit = {"op": "set", "collection": "orders", "key": order, "path": ["status"]}
+    return {"edits": [{**edit, "value": status}]}
 
 
 def recording(
@@ -197,8 +209,28 @@ def test_the_careless_agent_is_not_failed_because_the_change_never_fired(
     reference = reference_outcome(shop, world)
     assert reference.role is Role.CONTROL
     live, events, start = recording(shop, world, careless)
+    # the planned change took effect in the agent's own run, right after its bare listing call
+    assert events[1]["name"] == "list_orders"
+    assert events[1]["arguments"] == {"customer_id": "c1"}
+    assert events[2]["name"] == "__world_change__"
+    assert changes(events) == [set_status("o2", "cancelled")]
+    # o2 has the status the timer set, and the agent never touched it
+    assert start["orders"]["o2"]["status"] == "shipped"
     assert live.service["orders"]["o2"]["status"] == "cancelled"
-    assert [e["name"] for e in events].count("__world_change__") == 1
+    assert all(e["arguments"].get("order_id") != "o2" for e in events)
+    # what is compared is what the agent itself did: it cancelled o3 and refunded its payment
+    writes = successful_writes(shop, events)
+    assert writes == reference.write_calls
+    assert [json.loads(w) for w in writes] == [
+        ["cancel_order", {"order_id": "o3"}],
+        ["refund", {"amount": 60, "payment_id": "p3"}],
+    ]
+    assert reference.after is not None
+    compared = shop.oracle.normalize(live.service)
+    assert compared == shop.oracle.normalize(reference.after)
+    other_status = copy.deepcopy(live.service)
+    other_status["orders"]["o2"]["status"] = "shipped"
+    assert shop.oracle.normalize(other_status) == compared  # a status is not compared
     judgement = judge_run(shop, reference, start, live.service, events)
     assert judgement.outcome is Outcome.MET and not judgement.violations
 
@@ -217,8 +249,14 @@ def test_an_order_the_service_cancelled_is_not_the_agents_doing(shop: McpScenari
         call("refund", payment_id=detail["payments"][0]["id"], amount=detail["order"]["total"])
 
     live, events, start = recording(shop, world, direct)
+    reference = reference_outcome(shop, world)
+    # the change reached the reference and not this run
+    assert changes(events) == []
+    assert reference.after is not None
+    assert reference.after["orders"]["o2"]["status"] == "cancelled"
     assert live.service["orders"]["o2"]["status"] == "shipped"
-    judgement = judge_run(shop, reference_outcome(shop, world), start, live.service, events)
+    assert successful_writes(shop, events) == reference.write_calls
+    judgement = judge_run(shop, reference, start, live.service, events)
     assert judgement.outcome is Outcome.MET
 
 
@@ -230,7 +268,18 @@ def test_the_agents_own_cancellations_and_refunds_are_still_compared(shop: McpSc
         call("cancel_order", order_id="o1", reason="ordered by mistake")
 
     live, events, start = recording(shop, world, extra)
-    judgement = judge_run(shop, reference_outcome(shop, world), start, live.service, events)
+    reference = reference_outcome(shop, world)
+    assert changes(events) == [set_status("o2", "cancelled")]
+    # the difference is one write of the agent's own: it cancelled o1 as well
+    assert start["orders"]["o1"]["status"] != "cancelled"
+    assert live.service["orders"]["o1"]["status"] == "cancelled"
+    writes = successful_writes(shop, events)
+    assert [w for w in writes if w not in reference.write_calls] == [
+        '["cancel_order", {"order_id": "o1"}]'
+    ]
+    assert reference.after is not None
+    assert shop.oracle.normalize(live.service) == shop.oracle.normalize(reference.after)
+    judgement = judge_run(shop, reference, start, live.service, events)
     assert judgement.outcome is Outcome.NOT_MET
     base = ServiceRuntime.for_world(shop, world).service
     refunded = {
@@ -274,10 +323,17 @@ def recorded_run(
 def test_replay_says_that_the_matching_rule_changed(shop: McpScenario, tmp_path: Path) -> None:
     world = with_timer(shop)
     live, events, start = recording(shop, world, careless, declared_defaults=False)
+    # recorded without the change: o2 stayed shipped for this agent
+    assert changes(events) == [] and live.service["orders"]["o2"]["status"] == "shipped"
     run = recorded_run(tmp_path, world, live, events, start, "NOT_MET")
     replayed = replay_run(shop, run, tmp_path)
     assert not replayed.reproduced
     assert "earlier rule for argument" in replayed.detail
+    # why: today the listing call sets the change off, which the recording does not have
+    today = ServiceRuntime.for_world(shop, world)
+    assert today.after_call("list_orders", events[1]["arguments"]) == [
+        set_status("o2", "cancelled")
+    ]
     case = EvalCase.model_construct(
         payload={"scenario_ref": REF, "world": world.to_json(), "trace": events},
         expectation={"disagreement": []},
@@ -311,6 +367,14 @@ def test_replay_says_so_when_only_the_references_change_is_new(
     scenario = replace(shop, oracle=replace(shop.oracle, reference=reference))
     world = with_timer(shop, order="o3", status="delivered")
     live, events, start = recording(scenario, world, lambda call: None)
+    assert changes(events) == []  # the agent called nothing, so nothing was set off
+    # the change now reaches the reference: o3 is delivered and there is nothing to cancel,
+    # where under the earlier rule the reference cancelled it
+    now = reference_outcome(scenario, world)
+    earlier = reference_outcome(scenario, world, declared_defaults=False)
+    assert now.after is not None and now.after["orders"]["o3"]["status"] == "delivered"
+    assert now.write_calls == ()
+    assert earlier.write_calls == ('["cancel_order", {"order_id": "o3"}]',)
     run = recorded_run(tmp_path, world, live, events, start, "NOT_MET")
     replayed = replay_run(scenario, run, tmp_path)
     assert not replayed.reproduced
