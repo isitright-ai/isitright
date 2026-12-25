@@ -311,15 +311,14 @@ def _reference(call: Any) -> None:
 
 
 def _normalize(state: dict[str, Any]) -> Any:
-    """What the agent can change: which orders are cancelled and which refunds exist.
+    """What the agent did to the state: which refunds exist.
 
-    Service-assigned refund ids are dropped, and other fields (a status that a world change moved)
-    are left out, so the comparison is about the agent's actions only.
+    Order statuses are left out, because the service changes them too (a world change can cancel
+    or ship an order during a run), and the final state does not say who did. The agent's own
+    cancellations are compared as its successful write calls, against the reference procedure's.
+    Service-assigned refund ids are dropped.
     """
     return {
-        "cancelled": sorted(
-            oid for oid, o in state["orders"].items() if o["status"] == "cancelled"
-        ),
         "refunds": sorted(
             (r["payment_id"], r["order_id"], r["method_id"], r["amount"]) for r in state["refunds"]
         ),
@@ -339,12 +338,25 @@ def _judgeable(world: World) -> str | None:
     return None
 
 
+def _normalize_call(tool: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """What of a write call is compared with the reference's: everything but the free-text reason
+    of a cancellation and the payment method of a refund.
+
+    A refund that names no method goes to the payment's original one, so naming that method is the
+    same refund. Which method each refund went to is compared in the final state (`_normalize`),
+    where another method still differs. This holds only because the service fills the value in
+    from the payment itself, the same way every time.
+    """
+    ignored = {"reason"} | ({"method_id"} if tool == "refund" else set())
+    return tool, {k: v for k, v in arguments.items() if k not in ignored}
+
+
 ORACLE = ScenarioOracle(
     name="shop_reference_procedure",
     invariants=[_invariant(n, d, fn) for n, (d, fn) in oracle.INVARIANTS.items()],
     reference=_reference,
     normalize=_normalize,
-    normalize_call=lambda tool, args: (tool, {k: v for k, v in args.items() if k != "reason"}),
+    normalize_call=_normalize_call,
     judgeable=_judgeable,
     assumptions=oracle.ASSUMPTIONS,
     description=(

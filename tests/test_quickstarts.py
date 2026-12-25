@@ -108,3 +108,36 @@ def test_a_console_block_with_prose_between_it_and_the_output_is_not_a_pair(
         "```console\nisitright --version\n```\n\nSome words.\n\n```text\nx\n```\n", encoding="utf-8"
     )
     assert pairs(page) == []
+
+
+def test_invoice_coverage_and_slice_examples(tmp_path: Path) -> None:
+    """Run the documented invoice checks and slice in an isolated directory."""
+    sql = ROOT / "docs" / "sql"
+    rules = (sql / "domain-constraints.md").read_text(encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(ROOT / "examples/sqlite/create_database.py"), "invoices.sqlite"],
+        cwd=tmp_path,
+        check=True,
+    )
+    yaml = (ROOT / "examples/sqlite/constraints.yaml").read_text(encoding="utf-8")
+    assert yaml.rstrip() in rules
+    lines = yaml.splitlines()
+    assert lines[-1].strip().startswith("amount_paid:")
+    (tmp_path / "partial.yaml").write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+    commands = re.findall(r"^isitright sql check .*?(?=\n```)", rules, re.M | re.S)
+    for command, folder, tier in zip(
+        commands,
+        ("covered", "partial"),
+        ("STRUCTURAL, DOMAIN_VALIDATED", "STRUCTURAL"),
+        strict=True,
+    ):
+        run(command.replace("\\\n", " "), tmp_path)
+        report = (tmp_path / "artifacts" / folder / "case_report.md").read_text(encoding="utf-8")
+        assert f"| Validity | `{tier}` |" in report
+        assert f"| `{tier}` |" in rules
+        assert "amount_paid)=70.0]" in report and "amount_paid)=170.0]" in report
+
+    engine_page = (sql / "engines.md").read_text(encoding="utf-8")
+    match = re.search(r"^(isitright sql slice .+?)\n```\n\n```text\n(.+?)\n```", engine_page, re.M)
+    assert match
+    assert match[2] in run(match[1], tmp_path)

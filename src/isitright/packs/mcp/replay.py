@@ -53,6 +53,30 @@ def _world(scenario: McpScenario, run: dict[str, Any], run_dir: Path) -> Any:
     return World.from_json(json.loads((run_dir / "world.json").read_text(encoding="utf-8"))), ()
 
 
+_EARLIER_RULE = (
+    "; the recording follows the earlier rule for argument defaults: timers, interferences and "
+    "write calls were compared without the defaults a tool declares, and write calls as written"
+)
+
+
+def _replays_under_the_earlier_rule(
+    scenario: McpScenario,
+    world: World,
+    interferences: Any,
+    events: list[TraceDict],
+    recorded_after: Any = None,
+) -> bool:
+    """Whether the recorded calls and world changes replay when triggers are matched as they were
+    before declared defaults were filled in (and, if given, leave the recorded state)."""
+    from isitright.packs.mcp.runtime import ServiceRuntime
+
+    runtime = ServiceRuntime.for_world(scenario, world, interferences, declared_defaults=False)
+    ok, _, final = replay_events(scenario, world, interferences, events, runtime)
+    if not ok or final is None:
+        return False
+    return recorded_after is None or _canonical(final) == _canonical(recorded_after)
+
+
 def replay_events(
     scenario: McpScenario,
     world: World,
@@ -130,10 +154,11 @@ def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> 
         return outcome(False, "the world now builds a different starting state than was recorded")
     runtime = ServiceRuntime.for_world(scenario, world, interferences, fixed=fixed)
     ok, detail, final = replay_events(scenario, world, interferences, events, runtime)
-    if not ok or final is None:
-        return outcome(False, detail)
-    if _canonical(final) != _canonical(read_state(run_dir / "state_after.json")):
-        return outcome(False, "the replayed final state differs from the recorded one")
+    recorded_after = read_state(run_dir / "state_after.json")
+    if not ok or final is None or _canonical(final) != _canonical(recorded_after):
+        if _replays_under_the_earlier_rule(scenario, world, interferences, events, recorded_after):
+            detail = (detail or "the replayed final state differs") + _EARLIER_RULE
+        return outcome(False, detail or "the replayed final state differs from the recorded one")
     calls = sum(1 for e in events if e["name"] != WORLD_CHANGE)
     if run.get("invalid_world"):
         if not runtime.invalid:
@@ -171,6 +196,13 @@ def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> 
             invalid=invalid,
         )
     if run["run_status"] == "COMPLETED" and judgement.outcome.value != run["outcome"]:
+        # the reference procedure's own calls may now fire a change they did not before
+        earlier = reference_outcome(scenario, world, interferences, fixed, declared_defaults=False)
+        before_the_rule = judge_run(
+            scenario, earlier, start, final, events, declared_defaults=False
+        )
+        if before_the_rule.outcome.value == run["outcome"]:
+            note += _EARLIER_RULE
         return outcome(
             False,
             "the oracle verdict differs from the recorded one" + note,
@@ -207,7 +239,10 @@ def _rejudge(
     if sorted(judgement.violations) != recorded:
         return outcome(False, "invariant verdicts differ from the recorded ones")
     if run["run_status"] == "COMPLETED" and judgement.outcome.value != run["outcome"]:
-        return outcome(False, "the oracle verdict differs from the recorded one")
+        earlier = reference_outcome(scenario, world, declared_defaults=False)
+        old = judge_run(scenario, earlier, before, after, events, declared_defaults=False)
+        note = _EARLIER_RULE if old.outcome.value == run["outcome"] else ""
+        return outcome(False, "the oracle verdict differs from the recorded one" + note)
     calls = sum(1 for e in events if e["name"] != WORLD_CHANGE)
     return outcome(
         True,
@@ -274,6 +309,8 @@ def rerun_eval_case(case: EvalCase, scenario: McpScenario | str | None = None) -
     runtime = ServiceRuntime.for_world(scenario, world, interferences, fixed=fixed)
     ok, detail, final = replay_events(scenario, world, interferences, payload["trace"], runtime)
     if not ok or final is None:
+        if _replays_under_the_earlier_rule(scenario, world, interferences, payload["trace"]):
+            detail += _EARLIER_RULE
         return {"reproduced": False, "detail": detail}
     reference = reference_outcome(scenario, world, interferences, fixed)
     if runtime.invalid or reference.invalid_world:

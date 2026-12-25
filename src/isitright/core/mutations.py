@@ -12,7 +12,7 @@ state edits after a matching tool call.
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -171,8 +171,27 @@ def touched_fields(edits: Sequence[Edit]) -> list[str]:
     return out
 
 
+def with_declared_defaults(
+    input_schema: Mapping[str, Any], arguments: Mapping[str, Any]
+) -> dict[str, Any]:
+    """``arguments`` with each omitted top-level property that the tool's input schema gives a
+    ``default`` filled in: the call as the tool executes it. An argument the call gives is kept as
+    given, and nothing is filled in that the schema does not declare."""
+    properties = input_schema.get("properties")
+    filled: dict[str, Any] = {}
+    if isinstance(properties, Mapping):
+        for name, declared in properties.items():
+            if name not in arguments and isinstance(declared, Mapping) and "default" in declared:
+                filled[name] = copy.deepcopy(declared["default"])
+    return {**filled, **arguments}
+
+
 class Trigger(BaseModel):
-    """Fire after a successful call to ``tool`` whose arguments contain ``match``."""
+    """Fire after a successful call to ``tool`` whose arguments contain ``match``.
+
+    ``matches`` compares what it is given. A caller passes the arguments with the tool's declared
+    defaults filled in (`with_declared_defaults`), so that a call which leaves a default out and
+    one which spells it are the same call."""
 
     model_config = ConfigDict(extra="forbid")
 
