@@ -75,22 +75,33 @@ is not greater than the current version, one that already has a tag (`vX.Y.Z` or
 working tree with uncommitted changes to tracked files, a release whose top changelog heading is not
 `X.Y.Z.devN`, and a new development version without `--title`.
 
+Nothing is published, tagged or released without the repository owner's explicit approval.
+**Publish distributions** creates the tag and the GitHub release as well as the uploads, so the
+approval comes before it is run.
+
 A release, step by step:
 
-1. **Automatic:** run the workflow **Prepare release** (Actions tab, `workflow_dispatch`) with the
+1. **You:** check every finding that the docs, the examples and the changelog present: open its
+   trace and final state and confirm that the cause is the one the text states. Fix or withdraw any
+   that isn't.
+2. **Automatic:** run the workflow **Prepare release** (Actions tab, `workflow_dispatch`) with the
    version. With `dry_run` checked (the default) it only prints the lines it would change. Without
    it, it cuts `release/X.Y.Z` from `develop`, runs `tools/release.py X.Y.Z`, commits, pushes and
    opens the pull request into `main`.
-2. **You:** when CI is green, merge the release pull request.
-3. **You:** run the workflow **Publish distributions** on `main` and approve the `pypi`
+3. **You:** when CI is green, merge the release pull request.
+4. **You:** run the workflow **Publish distributions** on `main` and approve the `pypi`
    environment when asked. It publishes to TestPyPI, installs from there, publishes to PyPI and
    creates the GitHub release and tag `vX.Y.Z`. It is never started automatically.
-4. **Automatic:** the push to `main` starts **Sync main into develop**, which opens the pull request
+5. **You:** check the published release. In a clean environment, `pip install isitright==X.Y.Z`
+   from PyPI, run `isitright --version`, and run `isitright sql check`, `sql suite` and
+   `sql replay` on the inputs of the [SQL quick start](docs/get-started/sql.md). The workflow
+   installs from TestPyPI only, and checks only the version there.
+6. **Automatic:** the push to `main` starts **Sync main into develop**, which opens the pull request
    that merges `main` back into `develop` from a branch `sync/main-<commit>-into-develop` and turns
    on auto-merge. It merges itself when CI is green. If the branches conflict (only when `develop`
    changed the same lines, for example the version), merge `develop` into the sync branch, resolve,
    and push.
-5. **You:** start the next version on a branch from `develop` with
+7. **You:** start the next version on a branch from `develop` with
    `python tools/release.py X.Y.Z.dev0 --title "..."`.
 
 What the two automatic workflows need, once (neither is set up by the repository itself):
@@ -101,9 +112,41 @@ What the two automatic workflows need, once (neither is set up by the repository
   permissions *Contents: read and write* and *Pull requests: read and write*, or a GitHub App token
   with the same. Without the secret both workflows stop with an error before changing anything; a
   dry run works without it.
-- **The repository setting "Allow auto-merge"** (Settings, General, Pull Requests), for step 4.
+- **The repository setting "Allow auto-merge"** (Settings, General, Pull Requests), for step 6.
   Without it the sync pull request is still opened, and the workflow fails with a message saying so;
   merge it by hand.
+
+What **Publish distributions** needs, once:
+
+- **Trusted Publishers on TestPyPI and on PyPI**: owner `isitright-ai`, repository `isitright`,
+  workflow `publish.yml`, environment `testpypi` on TestPyPI and `pypi` on PyPI. No API token is
+  stored in GitHub; the publishing jobs request short-lived credentials. An index where the project
+  does not exist yet takes a pending publisher.
+- **The GitHub environments `testpypi` and `pypi`** (Settings, Environments), with required
+  reviewers on `pypi`. Without a required reviewer the workflow does not stop before PyPI.
+
+What holds for every release. **Publish distributions** enforces these:
+
+- It runs only from `main`.
+- On a fresh runner it installs the locked dependencies (`uv sync --locked`), runs ruff, mypy, the
+  report schema check and the tests (Ubuntu, Python 3.11), builds, and runs `twine check` before any
+  upload.
+- It builds once. The same files go to TestPyPI and then to PyPI and are never rebuilt.
+- It installs the version from TestPyPI and checks `isitright --version` before it publishes to
+  PyPI.
+
+These are yours to check before you run it:
+
+- CI has passed on the commit of `main` you are publishing. The workflow's own tests cover one
+  platform and one Python version.
+- The version is new on both PyPI and TestPyPI. `tools/release.py` refuses a version that has a tag,
+  not one that has files on an index, and the TestPyPI upload skips a file that is already there, so
+  the smoke test would install the older upload.
+- A version is never reused. PyPI files cannot be replaced, even after a release is deleted.
+
+`pyproject.toml` requires `hatchling<1.32`, so distributions use Core Metadata 2.4, which the
+current Twine can validate. Remove the cap once the publishing toolchain supports the newer
+metadata.
 
 ## Documentation
 
