@@ -7,6 +7,26 @@ Versions before 1.0 may break the API, the CLI and the report schema.
 
 Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by package.
 
+### Agents: a generated timing world fires on what the agent saw
+
+- A generated timer's change now happens after the first successful response, from any tool
+  and with any arguments, that shows the record with at least the fields the reference
+  procedure's response showed. Before, it needed the reference's own call, so an agent that
+  read the same record with another page size or through another tool was tested on a
+  different situation, or none.
+- Where the reference's response did not show the record, the change is in place just before
+  the first response that would show it. Such a world is left out when a static world makes
+  the same edit.
+- What a tool's response shows is read from its `exposes` declaration. A run whose response
+  cannot be matched to a collection is `CANNOT_JUDGE`, and says why.
+- **Timing world ids and descriptions change**, and a search makes fewer timing worlds. A
+  recorded world keeps the trigger it was recorded with and replays as before.
+- Shop example: the service accepts a whole float such as `page=1.0` for an integer
+  argument, as its input schema does. A recording that holds the earlier rejection is
+  reported as not reproduced, and says that the service now accepts whole-number floats.
+- Shop example: the input schema of `list_orders` declares `minimum: 1` for `page` and
+  `page_size`, which the service already required.
+
 ### Agents: a call that relies on argument defaults is the same call as one that spells them
 
 - The agent's successful write calls are compared with the reference procedure's with the
@@ -22,8 +42,6 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
   recorded from `list_orders(customer_id="c1", page=1, page_size=10)`, so the change the
   reference procedure saw never happened to the agent, which was then judged `NOT_MET`,
   and screening ranked the world first. The trace still records what the agent sent.
-- A generated trigger records the reference call with the declared defaults, so it does not
-  match a call that gives another value for one of them.
 - **Reports and eval cases recorded before this change can replay differently**: a change
   can now fire where it did not. Replay says that the recording follows the earlier rule
   when that explains the difference, and reports the run as not reproduced. Report fields

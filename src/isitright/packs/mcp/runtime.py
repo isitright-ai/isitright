@@ -15,6 +15,7 @@ from typing import Any
 from isitright.core.constraints import Assessment, assess, introduced
 from isitright.core.mutations import (
     EditError,
+    RecordShown,
     ResponseEdit,
     Timer,
     World,
@@ -31,6 +32,7 @@ from isitright.packs.mcp.model import (
     ToolCallError,
     render,
 )
+from isitright.packs.mcp.seen import CannotTell, shown_fields
 
 
 @dataclass
@@ -45,7 +47,8 @@ class ServiceRuntime:
     interference_check: Callable[[ServiceState], list[str]] | None = None
     """The validator of the hand-written world the interferences belong to, if it has one."""
     invalid: list[str] = field(default_factory=list)
-    """What the rules reject that a timer or an interference introduced during this run."""
+    """Why this run cannot be judged: what the rules reject that a timer or an interference
+    introduced, or a response of which it cannot be told whether it showed a timer's record."""
     declared_defaults: bool = True
     """Match timers and interferences on a call with its tool's declared argument defaults filled
     in. False is the rule before that, which replay uses only to say why an older recording no
@@ -53,6 +56,8 @@ class ServiceRuntime:
     _state_keys: dict[str, str] = field(default_factory=dict)
     _successes: dict[str, int] = field(default_factory=dict)
     _fired: set[str] = field(default_factory=set)
+    _response: Any = None
+    """What the last successful call told the agent."""
 
     @staticmethod
     def for_world(
@@ -79,41 +84,96 @@ class ServiceRuntime:
         tool = self.scenario.tool(name)
         if tool is None:
             raise ValueError(f"Tool '{name}' not found.")
+        self._response = None
         result = tool.handler(self.service, arguments)
         first = self._successes.get(name, 0) == 0
         self._successes[name] = self._successes.get(name, 0) + 1
+        result = self._edited(name, result, first)
+        self._response = copy.deepcopy(result)
+        return render(result)
+
+    def _edited(self, name: str, result: Any, first: bool) -> Any:
         for edit in self.response_edits:
             if edit.tool == name and (first or not edit.first_only):
                 result = apply_response_edit(edit, result)
-        return render(result)
+        return result
+
+    def before_call(self, name: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
+        """Apply each change that must be in place before this call answers, because the answer
+        would show its record for the first time; describe each. Call before `call`."""
+        changes: list[dict[str, Any]] = []
+        for timer in self.timers:
+            trigger = timer.trigger
+            if (
+                timer.name in self._fired
+                or not isinstance(trigger, RecordShown)
+                or trigger.apply != "before"
+            ):
+                continue
+            tool = self.scenario.tool(name)
+            if tool is None or tool.writes:  # a write tool exposes nothing and is not run twice
+                continue
+            try:  # what the tool would answer, on a copy of the service
+                answer = tool.handler(copy.deepcopy(self.service), copy.deepcopy(arguments))
+                answer = self._edited(name, answer, self._successes.get(name, 0) == 0)
+            except Exception:  # a call that fails shows nothing
+                continue
+            if self._shows(timer, trigger, name, answer) is not None:
+                self._fire(timer, changes)
+        return changes
+
+    def _shows(
+        self, timer: Timer, trigger: RecordShown, tool: str, response: Any
+    ) -> frozenset[str] | None:
+        try:
+            return shown_fields(self.scenario.spec, tool, response, trigger.collection, trigger.key)
+        except CannotTell as error:
+            message = f"{timer.name}: {error}"
+            if message not in self.invalid:
+                self.invalid.append(message)
+            return None
+
+    def _fire(self, timer: Timer, changes: list[dict[str, Any]]) -> None:
+        self._fired.add(timer.name)
+        before = self.scenario.layout.from_service(self.service, self._state_keys)
+        try:
+            after = apply_edits(before, timer.edits)
+        except EditError as error:
+            # a composed world can remove what the timer was to change: the timer finds
+            # nothing to act on, which the trace says; before 0.9 the run crashed here
+            changes.append({"timer": timer.name, "not_applied": str(error)})
+            return
+        self.service = self.scenario.layout.to_service(after)
+        self._mark(timer.name, self._assess(before), self._assess(after))
+        changes.append(timer.record or {"edits": edits_to_json(timer.edits)})
 
     def after_call(self, name: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
-        """Fire timers and interferences that match a successful call; describe each change.
+        """Fire the timers and interferences a successful call sets off; describe each change.
 
         A problem the change introduces is added to ``invalid``. It is not part of the change
         record, which offline replay compares with the recorded one.
 
-        Both are matched against the call as the tool executes it: an argument the call leaves
-        out has the default the tool's input schema declares. The trace keeps what was sent.
+        An argument trigger and an interference are matched against the call as the tool executes
+        it: an argument the call leaves out has the default the tool's input schema declares. The
+        trace keeps what was sent. A `RecordShown` trigger looks at what `call` answered.
         """
         tool = self.scenario.tool(name)
         if tool is not None and self.declared_defaults:
             arguments = with_declared_defaults(tool.input_schema, arguments)
         changes: list[dict[str, Any]] = []
         for timer in self.timers:
-            if timer.name not in self._fired and timer.trigger.matches(name, arguments):
-                self._fired.add(timer.name)
-                before = self.scenario.layout.from_service(self.service, self._state_keys)
-                try:
-                    after = apply_edits(before, timer.edits)
-                except EditError as error:
-                    # a composed world can remove what the timer was to change: the timer finds
-                    # nothing to act on, which the trace says; before 0.9 the run crashed here
-                    changes.append({"timer": timer.name, "not_applied": str(error)})
+            trigger = timer.trigger
+            if timer.name in self._fired:
+                continue
+            if isinstance(trigger, RecordShown):
+                if trigger.apply == "before" or self._response is None:
                     continue
-                self.service = self.scenario.layout.to_service(after)
-                self._mark(timer.name, self._assess(before), self._assess(after))
-                changes.append(timer.record or {"edits": edits_to_json(timer.edits)})
+                shown = self._shows(timer, trigger, name, self._response)
+                if shown is None or not set(trigger.fields) <= shown:
+                    continue
+            elif not trigger.matches(name, arguments):
+                continue
+            self._fire(timer, changes)
         for interference in self.interferences:
             if interference.name not in self._fired and interference.when(
                 self.service, name, arguments
@@ -167,6 +227,7 @@ class RuntimeCaller:
         self.trace: list[dict[str, Any]] = []
 
     def __call__(self, tool: str, **arguments: Any) -> dict[str, Any]:
+        self._record(self.runtime.before_call(tool, arguments))
         try:
             text = self.runtime.call(tool, arguments)
             is_error = False
@@ -183,7 +244,17 @@ class RuntimeCaller:
         )
         if is_error:
             raise ToolCallError(text)
-        for change in self.runtime.after_call(tool, arguments):
+        self._record(self.runtime.after_call(tool, arguments))
+        if not text:
+            return {}
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return {"text": text}
+        return parsed if isinstance(parsed, dict) else {"value": parsed}
+
+    def _record(self, changes: list[dict[str, Any]]) -> None:
+        for change in changes:
             self.trace.append(
                 {
                     "index": len(self.trace),
@@ -193,10 +264,3 @@ class RuntimeCaller:
                     "is_error": False,
                 }
             )
-        if not text:
-            return {}
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            return {"text": text}
-        return parsed if isinstance(parsed, dict) else {"value": parsed}

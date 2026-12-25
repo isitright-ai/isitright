@@ -122,9 +122,10 @@ path = "src/isitright/__about__.py"
 cache-keys = [{ file = "pyproject.toml" }, { file = "src/isitright/__about__.py" }]
 
 [tool.pytest.ini_options]
-addopts = "--strict-config --strict-markers --cov=isitright --cov-report=term-missing -m 'not statistical'"
+addopts = "--strict-config --strict-markers --cov=isitright --cov-report=term-missing -m 'not statistical and not wide'"
 markers = [
   "statistical: full-size seeded runs of the sequential tests through each pack (slow); run with: pytest -m statistical",
+  "wide: the scripted agents with their calls rewritten, in every fixed and generated world (slow); run with: pytest -m wide",
   "bundled_postgres: starts the bundled PostgreSQL server, directly or in a child process; skipped when the tests run as root",
 ]
 testpaths = ["tests"]
