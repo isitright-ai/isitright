@@ -11,7 +11,7 @@ it runs per world and what kind of claim a finding can support.
 
 ## Which one am I using?
 
-- **Research agents:** a stand-in agent, an agent given as code or an agent command is an `AGENT` (it runs again in each changed corpus); a recorded run is a `FROZEN_ARTIFACT`. See [Research agents](../research/index.md#subjects).
+- **Research agents:** a stand-in agent, an agent given as code or an agent command is an `AGENT` (it runs again in each changed corpus); a recorded run is a `FROZEN_ARTIFACT`. See [Research agents](../research/connect.md#subjects).
 
 - **Text-to-SQL:** your candidate query is an `ARTIFACT`. isitright re-runs the *query* on each changed
   database. It does not re-run the model that wrote it, so a finding is about that query, not about

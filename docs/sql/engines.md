@@ -19,7 +19,7 @@ SQLite comes with the base install. Install `isitright[postgres]` for local Post
 python -m pip install "isitright[duckdb,postgres]"
 ```
 
-For example, suppose you want items worth **more than 100**. Your reference uses `amount > 100`. The agent uses `amount >= 100`. From the repository root, run the PostgreSQL example with DuckDB to see which row exposes the difference.
+For example, suppose you want items worth more than 100. Your reference uses `amount > 100`. The agent uses `amount >= 100`. From the repository root, run the PostgreSQL example with DuckDB to see which row exposes the difference.
 
 ```console
 isitright sql check --engine duckdb --schema examples/postgres/schema.sql \

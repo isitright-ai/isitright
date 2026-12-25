@@ -7,7 +7,7 @@ repo_name = "isitright-ai/isitright"
 edit_uri = "edit/main/docs/"
 copyright = "MIT licensed. Documentation for the latest isitright release."
 extra_css = ["assets/terms.css"]
-extra_javascript = ["assets/terms.js"]
+extra_javascript = ["assets/terms.js", "assets/jsonl.js"]
 nav = [
   { "Home" = "index.md" },
   { "Get started" = [
@@ -54,7 +54,11 @@ nav = [
     { "Third-party servers" = "agents/external-servers.md" },
   ] },
   { "Data analysis" = "data.md" },
-  { "Research agents" = "research/index.md" },
+  { "Research agents" = [
+    { "Research agents" = "research/index.md" },
+    { "Connect a research agent" = "research/connect.md" },
+    { "Interpret a research finding" = "research/interpret.md" },
+  ] },
   { "Guides" = [
     { "Replay and export" = "guides/replay-and-export.md" },
     { "Audit record" = "guides/audit-record.md" },
@@ -65,6 +69,7 @@ nav = [
   { "Reference" = [
     { "CLI" = "reference/cli.md" },
     { "SQL result comparison" = "reference/sql-comparison.md" },
+    { "Research changes and expected responses" = "reference/research-changes.md" },
     { "Report schema" = "reference/report.md" },
     { "Python API" = "reference/python-api.md" },
   ] },

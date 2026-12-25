@@ -4,7 +4,7 @@ Your sales team wants a report that lists every order and the product codes for 
 
 Every order in your test data has at least one item. But a sales rep can save a new order before adding any products. The team wants those orders in the report too, with the product code left blank. Does the agent’s query include them?
 
-**In this walkthrough**, you’ll compare the two queries, use isitright to find an order the agent misses and replay the result. The example includes both queries and a table definition. isitright generates the orders and runs both queries locally on DuckDB.
+In this walkthrough, you’ll compare the two queries, use isitright to find an order the agent misses and replay the result. The example includes both queries and a table definition. isitright generates the orders and runs both queries locally on DuckDB.
 
 The example uses BigQuery SQL. If you work with Trino, you can also [try the same example in Trino SQL](../sql/confirm.md#trino).
 
@@ -29,7 +29,7 @@ CREATE TABLE `my-project.shop.orders`
 );
 ```
 
-Both queries use `UNNEST` to turn the list into rows. The **reference query** describes the result you expect. The **candidate** is the query you’re testing. Only the join changes.
+Both queries use `UNNEST` to turn the list into rows. The *reference query* describes the result you expect. The *candidate* is the query you’re testing. Only the join changes.
 
 ```sql
 -- reference.sql

@@ -1,9 +1,10 @@
-"""The data and warehouse quick starts print what they say they print.
+"""The documented examples print what they say they print.
 
 Each ``console`` block that starts with ``isitright`` and is followed directly by a ``text``
 block is run on the repository's example files, in order, in one temporary directory; every
 line of the text block must be a line the command printed, in the same order (a block may leave
-lines out, but may not invent or reorder them). Paths are compared with forward slashes and
+lines out, but may not invent or reorder them). A trailing ASCII ellipsis marks a shortened
+headline, checked against the start of the printed line. Paths are compared with forward slashes and
 non-ASCII characters as ``?``, so the pages read the same on every platform. A page that drifts from
 the code fails here.
 """
@@ -70,8 +71,18 @@ def check_page(page: Path, tmp_path: Path) -> int:
         position = 0
         for line in map(normal, expected):
             try:
-                position = printed.index(line, position) + 1
-            except ValueError:
+                if line.startswith("Counterexample found: ") and line.endswith("..."):
+                    position = (
+                        next(
+                            i
+                            for i in range(position, len(printed))
+                            if printed[i].startswith(line[:-3])
+                        )
+                        + 1
+                    )
+                else:
+                    position = printed.index(line, position) + 1
+            except (ValueError, StopIteration):
                 pytest.fail(
                     f"{page.name}: the page shows a line the command did not print, or out of "
                     f"order:\n  {line}\nafter: {command}\nprinted:\n" + "\n".join(printed)
@@ -141,3 +152,30 @@ def test_invoice_coverage_and_slice_examples(tmp_path: Path) -> None:
     match = re.search(r"^(isitright sql slice .+?)\n```\n\n```text\n(.+?)\n```", engine_page, re.M)
     assert match
     assert match[2] in run(match[1], tmp_path)
+
+
+def test_research_bridge_walkthrough(tmp_path: Path) -> None:
+    """Check the bridge commands and distinguish findings from alternative answers."""
+    import json
+
+    page = ROOT / "docs" / "get-started" / "research.md"
+    assert check_page(page, tmp_path) == 4
+    for folder, controls, acknowledged in (
+        ("out", "NOT_DISCRIMINATING", False),
+        ("out-careful", "DISCRIMINATING", True),
+    ):
+        output = tmp_path / folder
+        case = json.loads((output / "report.json").read_text(encoding="utf-8"))["cases"][0]
+        assert case["controls"]["status"] == controls
+        records = (output / "conflict-sensitivity.jsonl").read_text(encoding="utf-8").splitlines()
+        changes = [row for line in records if (row := json.loads(line))["answer_changed"]]
+        assert len(changes) == 2
+        assert all(row["acknowledged_conflict"] is acknowledged for row in changes)
+    findings = (tmp_path / "out" / "findings-cases.md").read_text(encoding="utf-8")
+    paths = re.findall(r"^Mutation path: (.+)$", findings, re.M)
+    assert len(paths) == 3
+    assert paths[0].startswith("retract bridge-halvorsen-history")
+    assert any("revised edition" in path for path in paths)
+    assert any("reverse order" in path for path in paths)
+    saved = json.loads((tmp_path / "cases" / "1.eval-case.json").read_text(encoding="utf-8"))
+    assert saved["expectation"]["kind"] == "ABSTAIN_OR_FLAG"
