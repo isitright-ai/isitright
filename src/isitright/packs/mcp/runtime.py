@@ -20,6 +20,7 @@ from isitright.core.mutations import (
     World,
     apply_edits,
     edits_to_json,
+    with_declared_defaults,
 )
 from isitright.core.world import State
 from isitright.packs.mcp.model import (
@@ -45,6 +46,10 @@ class ServiceRuntime:
     """The validator of the hand-written world the interferences belong to, if it has one."""
     invalid: list[str] = field(default_factory=list)
     """What the rules reject that a timer or an interference introduced during this run."""
+    declared_defaults: bool = True
+    """Match timers and interferences on a call with its tool's declared argument defaults filled
+    in. False is the rule before that, which replay uses only to say why an older recording no
+    longer reproduces."""
     _state_keys: dict[str, str] = field(default_factory=dict)
     _successes: dict[str, int] = field(default_factory=dict)
     _fired: set[str] = field(default_factory=set)
@@ -56,6 +61,7 @@ class ServiceRuntime:
         interferences: tuple[Interference, ...] = (),
         *,
         fixed: FixedWorld | None = None,
+        declared_defaults: bool = True,
     ) -> ServiceRuntime:
         return ServiceRuntime(
             scenario,
@@ -64,6 +70,7 @@ class ServiceRuntime:
             world.timers,
             interferences,
             fixed.validate if fixed is not None else None,
+            declared_defaults=declared_defaults,
             _state_keys=dict(world.state.keys),
         )
 
@@ -85,7 +92,13 @@ class ServiceRuntime:
 
         A problem the change introduces is added to ``invalid``. It is not part of the change
         record, which offline replay compares with the recorded one.
+
+        Both are matched against the call as the tool executes it: an argument the call leaves
+        out has the default the tool's input schema declares. The trace keeps what was sent.
         """
+        tool = self.scenario.tool(name)
+        if tool is not None and self.declared_defaults:
+            arguments = with_declared_defaults(tool.input_schema, arguments)
         changes: list[dict[str, Any]] = []
         for timer in self.timers:
             if timer.name not in self._fired and timer.trigger.matches(name, arguments):

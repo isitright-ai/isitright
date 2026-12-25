@@ -14,6 +14,7 @@ from isitright.core.mutations import (
     Trigger,
     World,
     edits_between,
+    with_declared_defaults,
 )
 from isitright.core.spec import WorldSpec
 
@@ -135,6 +136,7 @@ class Timing:
 
     def propose(self, spec: WorldSpec, world: World, hints: Hints) -> Iterator[Mutation]:
         reads = {t.name for t in spec.tools if not t.writes}
+        schemas = {t.name: t.input_schema for t in spec.tools}
         calls: list[tuple[Hint, dict[str, object]]] = [
             (hint, call)
             for hint in hints.of("trace")
@@ -150,7 +152,13 @@ class Timing:
             if len(inner.edits) != 1 or not isinstance(inner.edits[0], SetField) or not inner.hints:
                 continue
             for hint, call in calls:
-                match = dict(call.get("arguments", {}))  # type: ignore[call-overload]
+                # recorded as the tool executes the call, so that the trigger does not depend
+                # on which defaults the recording spelled out: a call to another page than
+                # the default does not fire a trigger recorded from a call that left it out
+                match = with_declared_defaults(
+                    schemas.get(str(call["tool"]), {}),
+                    dict(call.get("arguments", {})),  # type: ignore[call-overload]
+                )
                 key = (
                     str(call["tool"]),
                     repr(sorted(match.items())) + repr(inner.edits[0].value) + repr(inner.atoms),
