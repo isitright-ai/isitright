@@ -80,9 +80,32 @@ def another_order(schema: Schema, arguments: dict[str, Any]) -> dict[str, Any]:
     return dict(reversed(list(arguments.items())))
 
 
+def integers_as_floats(schema: Schema, arguments: dict[str, Any]) -> dict[str, Any]:
+    """1.0 for 1, where the schema declares the property an ``integer``: JSON Schema counts a
+    whole float as one."""
+    properties = _properties(schema)
+    return {
+        name: float(value)
+        if properties.get(name, {}).get("type") == "integer" and type(value) is int
+        else value
+        for name, value in arguments.items()
+    }
+
+
+def _page_size(size: int) -> Rewrite:
+    """Another size for a paged listing. The careful agent follows the pages, so it is shown the
+    same records, in one response or several."""
+
+    def rewrite(schema: Schema, arguments: dict[str, Any]) -> dict[str, Any]:
+        if "page_size" not in _properties(schema):
+            return arguments
+        return {**arguments, "page_size": size}
+
+    return rewrite
+
+
 def numbers_respelled(schema: Schema, arguments: dict[str, Any]) -> dict[str, Any]:
-    """60 for 60.0 and 60.0 for 60, where the schema declares the property a ``number``. An
-    ``integer`` property is left alone: see the module's tests."""
+    """60 for 60.0 and 60.0 for 60, where the schema declares the property a ``number``."""
 
     def respell(declared: Schema, value: Any) -> Any:
         if declared.get("type") != "number" or isinstance(value, bool):
@@ -103,6 +126,9 @@ VARIANTS: dict[str, dict[str, Rewrite]] = {
         "defaults-spelled": defaults_spelled,
         "another-argument-order": another_order,
         "numbers-respelled": numbers_respelled,
+        "integers-as-floats": integers_as_floats,
+        "larger-pages": _page_size(50),
+        "smaller-pages": _page_size(5),
     }
 }
 
@@ -232,6 +258,7 @@ class Run:
     outcome: Outcome
     violations: list[tuple[str, str]]
     expectation_met: bool | None
+    after: dict[str, Any]
 
     @property
     def changes(self) -> int:
@@ -278,4 +305,4 @@ def run(
     met = None
     if target.fixed is not None and target.fixed.expectation is not None:
         met = bool(target.fixed.expectation.met(*copy.deepcopy((before, after, trace))))
-    return Run(trace, reference, judgement.outcome, judgement.violations, met)
+    return Run(trace, reference, judgement.outcome, judgement.violations, met, after)

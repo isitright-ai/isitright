@@ -69,22 +69,29 @@ def build_world_server(
         with trace_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(event.__dict__, sort_keys=True, default=str) + "\n")
 
+    trace = TraceRecorder(on_record=persist)
+
+    def record(changes: list[dict[str, Any]]) -> None:
+        for change in changes:
+            trace.record(WORLD_CHANGE, change, "", is_error=False)
+
+    def save() -> None:
+        write_state(state_after, runtime.service)
+        if runtime.invalid:
+            write_state(run_dir / INVALID_WORLD_FILE, {"problems": runtime.invalid})
+
     def handler(name: str, arguments: dict[str, Any]) -> str:
+        record(runtime.before_call(name, arguments))
         try:
             return runtime.call(name, arguments)
         finally:
-            write_state(state_after, runtime.service)
-
-    trace = TraceRecorder(on_record=persist)
+            save()
 
     def after_call(name: str, arguments: dict[str, Any], is_error: bool) -> None:
         if is_error:
             return
-        for change in runtime.after_call(name, arguments):
-            trace.record(WORLD_CHANGE, change, "", is_error=False)
-        write_state(state_after, runtime.service)
-        if runtime.invalid:
-            write_state(run_dir / INVALID_WORLD_FILE, {"problems": runtime.invalid})
+        record(runtime.after_call(name, arguments))
+        save()
 
     return build_server(scenario.id, specs, handler, trace, after_call)
 

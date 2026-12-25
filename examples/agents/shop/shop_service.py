@@ -52,6 +52,8 @@ def _text(args: dict[str, Any], key: str) -> str:
 
 def _positive_int(args: dict[str, Any], key: str, default: int) -> int:
     value = args.get(key, default)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)  # the schema says integer, and JSON Schema counts 1.0 as one
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"{key} must be an integer of at least 1")
     return value

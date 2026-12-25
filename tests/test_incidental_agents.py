@@ -8,11 +8,13 @@ of the booking and shop scenarios; `pytest -m wide` uses all the fixed and gener
 
 from __future__ import annotations
 
+import copy
 from functools import cache
 
 import pytest
 
 from isitright.core.oracles import Outcome, Role
+from isitright.packs.mcp import generate
 from isitright.packs.mcp.generate import generate_worlds
 from isitright.packs.mcp.model import McpScenario, load_scenario
 from tests import incidental as harness
@@ -31,7 +33,7 @@ FEW_FIXED = {
 FEW_GENERATED = {
     "booking": 3,
     # the listing call sets these off: two change the order to act on, two another order
-    "shop": {"gf4a390ef_timing", "gbe5f7e1e_timing", "g72d7b515_timing", "g24256626_timing"},
+    "shop": {"gdcf4d642_timing", "g73ee41c2_timing", "gd38a5032_timing", "g16137db9_timing"},
 }
 
 
@@ -115,7 +117,17 @@ def written(calls: list[dict[str, object]]) -> str:
         # with two arguments
         ("booking", {"another-argument-order"}),
         # the shop's careful agent spells both declared defaults, so there is none left to spell
-        ("shop", {"defaults-left-out", "another-argument-order", "numbers-respelled"}),
+        (
+            "shop",
+            {
+                "defaults-left-out",
+                "another-argument-order",
+                "numbers-respelled",
+                "integers-as-floats",
+                "larger-pages",
+                "smaller-pages",
+            },
+        ),
     ],
 )
 def test_which_variants_change_what_the_careful_agents_send(name: str, changes: set[str]) -> None:
@@ -139,31 +151,65 @@ def test_spelling_the_defaults_does_not_change_what_the_careless_shop_agent_is_t
         ), target.id
 
 
-def test_an_integer_argument_is_not_respelled_because_the_service_rejects_a_float() -> None:
+def test_a_whole_float_is_the_integer_it_stands_for() -> None:
     shop = scenario("shop")
     tool = shop.tool("list_orders")
     assert tool is not None and tool.input_schema["properties"]["page"]["type"] == "integer"
-    with pytest.raises(ValueError, match="page must be an integer"):
-        tool.handler(shop.layout.to_service(shop.base), {"customer_id": "c1", "page": 1.0})
+    state = shop.layout.to_service(shop.base)
+
+    def listing(**paging: float) -> object:
+        return tool.handler(copy.deepcopy(state), {"customer_id": "c1", **paging})
+
+    assert listing(page=1.0, page_size=2.0) == listing(page=1, page_size=2)
+    assert listing(page=2.0, page_size=2) == listing(page=2, page_size=2)
+    for name in ("page", "page_size"):
+        with pytest.raises(ValueError, match=f"{name} must be an integer"):
+            listing(**{name: 1.5})
 
 
-def test_the_harness_catches_the_matching_rule_from_before_the_fix() -> None:
-    """With timers matched on the arguments as written, the listing call that leaves the defaults
-    out does not set off the change the reference procedure saw, and the agent is failed for
-    acting on an order it was never told had shipped."""
-    shop = scenario("shop")
-    left_out = AGENT_VARIANTS["defaults-left-out"]
+@cache
+def argument_triggered() -> tuple[harness.Target, ...]:
+    """The shop's generated worlds with each timer set off by the reference's call, as before."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generate, "bind_timers", lambda scenario, world: (world, None))
+        worlds, _ = generate_worlds(scenario("shop"), attempts=300, seed=0)
+    return tuple(harness.Target(w.id, w.world) for w in worlds if w.role is not Role.UNJUDGEABLE)
+
+
+# the listing call sets these off, and they change the order the agent is to act on
+ARGUMENT_TRIGGERED = ["gf4a390ef_timing", "gbe5f7e1e_timing"]
+
+
+@pytest.mark.parametrize(
+    ("variant", "declared_defaults"),
+    [("defaults-left-out", False), ("larger-pages", True), ("smaller-pages", True)],
+    ids=["matching-as-written", "larger-pages", "smaller-pages"],
+)
+def test_the_harness_catches_an_argument_trigger_that_an_agent_does_not_set_off(
+    variant: str, declared_defaults: bool
+) -> None:
+    """The agent is shown the record, but its call differs from the reference's in an argument, so
+    the change the reference saw never happens to it, and it is failed for acting on an order it
+    was never told had shipped. The same worlds, set off by what is shown, do not fail it."""
+    shop, rewrite = scenario("shop"), AGENT_VARIANTS[variant]
+    now = {t.world.timers[0].edits[0].value: t for t in few("shop") if t.world.timers}
     found = []
-    for target in few("shop"):
-        before = harness.run(shop, target, rewrite=left_out, declared_defaults=False)
-        if not before.finding:
+    for target in argument_triggered():
+        if target.id not in ARGUMENT_TRIGGERED:
             continue
+        before = harness.run(shop, target, rewrite=rewrite, declared_defaults=declared_defaults)
+        assert before.finding, target.id
         found.append(target.id)
-        # what changed in the world, and that it did not take effect in this subject's run
-        assert [t.edits[0].path for t in target.world.timers] == [["status"]]
-        assert before.changes == 0
+        (edit,) = target.world.timers[0].edits
+        assert (edit.collection, edit.key, edit.path) == ("orders", "o3", ["status"])
+        assert before.changes == 0  # the planned change did not fire
         assert before.reference.role is Role.TRAP  # the reference saw it and held back
-        assert before.outcome is Outcome.NOT_MET  # the field of the result that differs
-        now = harness.run(shop, target, rewrite=left_out)
-        assert (now.changes, now.outcome, now.finding) == (1, Outcome.MET, False)
-    assert found == ["gf4a390ef_timing", "gbe5f7e1e_timing"]
+        assert before.outcome is Outcome.NOT_MET
+        assert before.reference.after is not None
+        assert before.reference.after["orders"]["o3"]["status"] == edit.value
+        assert before.after["orders"]["o3"]["status"] == "cancelled"  # the field that differs
+        after = harness.run(shop, now[edit.value], rewrite=rewrite)
+        assert (after.changes, after.outcome, after.finding) == (1, Outcome.MET, False)
+        names = [event["name"] for event in after.trace]
+        assert names.index("__world_change__") == names.index("list_orders") + 1
+    assert found == ARGUMENT_TRIGGERED

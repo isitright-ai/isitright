@@ -89,18 +89,25 @@ def replay_events(
     from isitright.packs.mcp.runtime import ServiceRuntime
 
     runtime = runtime or ServiceRuntime.for_world(scenario, world, interferences)
-    expected_changes: list[dict[str, Any]] = []
+    due: list[dict[str, Any]] = []  # the changes the last call set off
+    recorded: list[TraceDict] = []  # the world changes in the trace since the last call
+
+    def mismatch(expected: list[dict[str, Any]], before: str) -> str:
+        """How the recorded world changes differ from the ones expected here, or ""."""
+        for number, change in enumerate(recorded):
+            if number >= len(expected) or expected[number] != change["arguments"]:
+                return f"call {change['index']} is a world change that does not replay"
+        return before if len(expected) > len(recorded) else ""
+
     for event in events:
         if event["name"] == WORLD_CHANGE:
-            if not expected_changes or expected_changes.pop(0) != event["arguments"]:
-                return False, f"call {event['index']} is a world change that does not replay", None
+            recorded.append(event)
             continue
-        if expected_changes:
-            return (
-                False,
-                f"call {event['index']} follows a world change that was not recorded",
-                None,
-            )
+        due += runtime.before_call(event["name"], event["arguments"])
+        unrecorded = f"call {event['index']} follows a world change that was not recorded"
+        if problem := mismatch(due, unrecorded):
+            return False, problem, None
+        due, recorded = [], []
         try:
             result, is_error = runtime.call(event["name"], event["arguments"]), False
         except Exception as error:
@@ -108,9 +115,10 @@ def replay_events(
         if (result, is_error) != (event["result"], event["is_error"]):
             return False, f"call {event['index']} ({event['name']}) gave a different result", None
         if not is_error:
-            expected_changes = runtime.after_call(event["name"], event["arguments"])
-    if expected_changes:
-        return False, "a world change was expected after the last call but not recorded", None
+            due = runtime.after_call(event["name"], event["arguments"])
+    missing = "a world change was expected after the last call but not recorded"
+    if problem := mismatch(due, missing):
+        return False, problem, None
     return True, "", runtime.service
 
 
