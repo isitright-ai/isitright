@@ -12,12 +12,13 @@ from typing import Any
 import pytest
 from mcp.client.stdio import StdioServerParameters
 
+from isitright.core.evidence import EvalCase
 from isitright.core.mutations import RecordShown, SetField, Timer, Trigger, World
 from isitright.core.oracles import Outcome, Role
 from isitright.packs.mcp import generate
 from isitright.packs.mcp.model import McpScenario, load_scenario
 from isitright.packs.mcp.oracle import judge_run, reference_outcome
-from isitright.packs.mcp.replay import read_trace, replay_events
+from isitright.packs.mcp.replay import read_trace, replay_events, replay_run, rerun_eval_case
 from isitright.packs.mcp.runtime import RuntimeCaller, ServiceRuntime
 from isitright.packs.mcp.seen import CannotTell, shown_fields
 from isitright.packs.mcp.session import McpSession
@@ -335,3 +336,73 @@ def test_a_world_generation_cannot_tell_about_is_unjudgeable_and_says_why(
     for world in timing:
         assert world.role is Role.UNJUDGEABLE, world.id
         assert world.unjudgeable == "cannot tell what the response showed"
+
+
+# --- recordings from before the shop accepted a whole float -----------------------------------
+
+FLOAT_REASON = "the service now accepts whole-number floats"
+
+
+def old_recording(*calls: dict[str, Any]) -> tuple[World, list[Any], dict[str, Any]]:
+    """A run on a service that rejects a float page, as the shop's did; its trace and state."""
+    world = World(shop().base)
+    runtime, call = session(world)
+    tool = shop().tool("list_orders")
+    assert tool is not None
+    handler = tool.handler
+
+    def rejecting(state: Any, arguments: dict[str, Any]) -> Any:
+        if isinstance(arguments.get("page"), float):
+            raise ValueError("page must be an integer of at least 1")
+        return handler(state, arguments)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(vars(tool), "handler", rejecting)
+        for arguments in calls:
+            try:
+                call("list_orders", **arguments)
+            except Exception as error:
+                assert "integer" in str(error)
+    return world, call.trace, runtime.service
+
+
+def reruns(world: World, trace: list[Any], state: Any, tmp_path: Path) -> list[str]:
+    """Why an exported case and a report's run of the recording are not reproduced."""
+    payload = {"world": world.to_json(), "trace": trace, "scenario_ref": harness.SHOP}
+    case = EvalCase.model_construct(payload=payload)
+    rerun = rerun_eval_case(case, shop())
+    assert rerun["reproduced"] is False
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    files = {"world.json": world.to_json(), "state_before.json": session(world)[0].service}
+    for name, content in {**files, "state_after.json": state}.items():
+        (run_dir / name).write_text(json.dumps(content), encoding="utf-8")
+    lines = "".join(json.dumps(event) + "\n" for event in trace)
+    (run_dir / "trace.jsonl").write_text(lines, encoding="utf-8")
+    run = {"run_dir": "run", "world_id": "w", "trial": 0, "run_status": "COMPLETED"}
+    replayed = replay_run(shop(), run, tmp_path)
+    assert not replayed.reproduced
+    return [rerun["detail"], replayed.detail]
+
+
+def test_a_recording_that_rejected_a_whole_float_is_told_apart_by_name(tmp_path: Path) -> None:
+    recording = old_recording({"customer_id": "c1", "page": 1.0}, {"customer_id": "c1"})
+    for detail in reruns(*recording, tmp_path):
+        assert "call 0 (list_orders) gave a different result" in detail
+        assert FLOAT_REASON in detail
+
+
+def test_another_difference_is_not_put_down_to_the_float(tmp_path: Path) -> None:
+    world, trace, state = old_recording({"customer_id": "c1", "page": 1.0}, {"customer_id": "c1"})
+    trace[1] = {**trace[1], "result": "something else"}
+    for detail in reruns(world, trace, state, tmp_path):
+        assert FLOAT_REASON not in detail
+
+
+def test_a_shop_argument_below_one_is_outside_the_declared_schema() -> None:
+    tool = shop().tool("list_orders")
+    assert tool is not None
+    for name in ("page", "page_size"):
+        assert tool.input_schema["properties"][name]["minimum"] == 1
+        with pytest.raises(ValueError, match=f"{name} must be an integer of at least 1"):
+            tool.handler(shop().layout.to_service(shop().base), {"customer_id": "c1", name: 0})

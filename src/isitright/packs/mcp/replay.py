@@ -77,12 +77,52 @@ def _replays_under_the_earlier_rule(
     return recorded_after is None or _canonical(final) == _canonical(recorded_after)
 
 
+_FLOAT_REJECTED = (
+    "; the recording rejected a whole-number float for an integer argument, and the service now "
+    "accepts whole-number floats"
+)
+
+
+def _rejected_a_whole_float(scenario: McpScenario, event: TraceDict) -> bool:
+    """Whether the recorded call failed, over its type, on an argument such as ``1.0`` where the
+    tool's input schema says ``integer``."""
+    tool = scenario.tool(event["name"])
+    if tool is None or not event["is_error"] or "integer" not in str(event["result"]):
+        return False
+    properties = tool.input_schema.get("properties") or {}
+    return any(
+        isinstance(value, float)
+        and value.is_integer()
+        and (properties.get(name) or {}).get("type") == "integer"
+        for name, value in event["arguments"].items()
+    )
+
+
+def _replays_with_the_float_rejected(
+    scenario: McpScenario,
+    world: World,
+    interferences: Any,
+    events: list[TraceDict],
+    recorded_after: Any = None,
+) -> bool:
+    """Whether the recording replays once each call that rejected a whole float is taken as it
+    was recorded: then that rejection is what differs."""
+    if not any(e["name"] != WORLD_CHANGE and _rejected_a_whole_float(scenario, e) for e in events):
+        return False
+    ok, _, final = replay_events(scenario, world, interferences, events, keep_float_rejections=True)
+    if not ok or final is None:
+        return False
+    return recorded_after is None or _canonical(final) == _canonical(recorded_after)
+
+
 def replay_events(
     scenario: McpScenario,
     world: World,
     interferences: Any,
     events: list[TraceDict],
     runtime: Any = None,
+    *,
+    keep_float_rejections: bool = False,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Re-execute the calls; returns (ok, detail, final service state). A ``runtime`` passed in
     is the one used, so that the caller can read what it found."""
@@ -103,6 +143,8 @@ def replay_events(
         if event["name"] == WORLD_CHANGE:
             recorded.append(event)
             continue
+        if keep_float_rejections and _rejected_a_whole_float(scenario, event):
+            continue  # a rejected call changed nothing and set nothing off
         due += runtime.before_call(event["name"], event["arguments"])
         unrecorded = f"call {event['index']} follows a world change that was not recorded"
         if problem := mismatch(due, unrecorded):
@@ -166,6 +208,10 @@ def replay_run(scenario: McpScenario, run: dict[str, Any], output_dir: Path) -> 
     if not ok or final is None or _canonical(final) != _canonical(recorded_after):
         if _replays_under_the_earlier_rule(scenario, world, interferences, events, recorded_after):
             detail = (detail or "the replayed final state differs") + _EARLIER_RULE
+        elif _replays_with_the_float_rejected(
+            scenario, world, interferences, events, recorded_after
+        ):
+            detail = (detail or "the replayed final state differs") + _FLOAT_REJECTED
         return outcome(False, detail or "the replayed final state differs from the recorded one")
     calls = sum(1 for e in events if e["name"] != WORLD_CHANGE)
     if run.get("invalid_world"):
@@ -319,6 +365,8 @@ def rerun_eval_case(case: EvalCase, scenario: McpScenario | str | None = None) -
     if not ok or final is None:
         if _replays_under_the_earlier_rule(scenario, world, interferences, payload["trace"]):
             detail += _EARLIER_RULE
+        elif _replays_with_the_float_rejected(scenario, world, interferences, payload["trace"]):
+            detail += _FLOAT_REJECTED
         return {"reproduced": False, "detail": detail}
     reference = reference_outcome(scenario, world, interferences, fixed)
     if runtime.invalid or reference.invalid_world:

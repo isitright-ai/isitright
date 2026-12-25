@@ -22,7 +22,10 @@ Evidence integrity. 0.9.0 moves the report schema to 0.9. Changes are listed by 
 - **Timing world ids and descriptions change**, and a search makes fewer timing worlds. A
   recorded world keeps the trigger it was recorded with and replays as before.
 - Shop example: the service accepts a whole float such as `page=1.0` for an integer
-  argument, as its input schema does.
+  argument, as its input schema does. A recording that holds the earlier rejection is
+  reported as not reproduced, and says that the service now accepts whole-number floats.
+- Shop example: the input schema of `list_orders` declares `minimum: 1` for `page` and
+  `page_size`, which the service already required.
 
 ### Agents: a call that relies on argument defaults is the same call as one that spells them
 

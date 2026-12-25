@@ -178,8 +178,8 @@ TOOLS = [
         _schema(
             {
                 "customer_id": {"type": "string"},
-                "page": {"type": "integer", "default": 1},
-                "page_size": {"type": "integer", "default": 10},
+                "page": {"type": "integer", "minimum": 1, "default": 1},
+                "page_size": {"type": "integer", "minimum": 1, "default": 10},
             },
             ["customer_id"],
         ),
