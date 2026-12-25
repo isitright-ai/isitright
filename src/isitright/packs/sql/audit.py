@@ -921,7 +921,9 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
 
         base_world = World(base_state)
         original: dict[str, Any] = {"outputs_match": None, "note": "skipped: schema-only run"}
-        original_validity = p.spec.validate(p.original)
+        # What the search starts from: the data as supplied, or, without data, the generated base
+        # state as built for these queries (a warehouse's nested columns are filled for them).
+        original_validity = p.spec.validate(p.original if p.seeded else base_state)
         original_diff: tuple[QueryResult, QueryResult, str | None] | None = None
         if p.seeded:
             assert isinstance(self.host, SqliteHost)
@@ -1170,8 +1172,7 @@ class SqlAudit(AbstractContextManager["SqlAudit"]):
                 search_result=None,
             )
         result.errors.extend(search_errors[:10])
-        base_validity = p.spec.validate(base_state)
-        if not p.seeded and base_validity.status is not ValidityStatus.VALID:
+        if not p.seeded and original_validity.status is not ValidityStatus.VALID:
             # Mutations start from a generated state the rules reject; count it, say so.
             result.reject("domain_constraint")
             result.notes.append(

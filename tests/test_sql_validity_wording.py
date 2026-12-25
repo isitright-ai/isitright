@@ -761,3 +761,51 @@ def test_an_unconfirmed_generated_difference_records_the_generated_state(
     )
     # the original is rejected; the record is of the generated state that differed once
     _assert_unconfirmed(case, "NOT_REPRODUCED", "VALID", "the generated state")
+
+
+# --- the validation recorded is of the base state the search started from --------------------
+
+
+class _ByItems(_Validator):
+    """Decides by the contents of the nested ``items`` column alone, so by which physical state it
+    is shown: empty as built before the queries are read, populated once they reference it."""
+
+    def __init__(self, empty: Any, populated: Any) -> None:
+        super().__init__(())
+        self.statuses = {True: empty, False: populated}
+        self.seen: list[bool] = []
+
+    def __call__(self, state: Any) -> Any:
+        empty = all(row["items"].value in (None, "[]") for row in state.rows("orders"))
+        self.seen.append(empty)
+        return ValidatorResult(
+            validator_name=self.name,
+            status=self.statuses[empty],
+            checked_rules=["items"],
+            findings=[],
+        )
+
+
+def test_an_aborted_warehouse_search_records_the_base_state_it_searched_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from isitright.packs.sql import hosts
+
+    def run_pair(self: Any, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the engine stopped")
+
+    monkeypatch.setattr(hosts.DuckdbHost, "run_pair", run_pair)
+    validator = _ByItems(ValidatorStatus.VALID, ValidatorStatus.INVALID)
+    case = _warehouse(Path(), validator=validator)
+    assert False in validator.seen  # the query-specific base state has items
+    _assert_unconfirmed(case, "ENGINE_ERROR", "INVALID", "base state generated from the schema")
+
+
+def test_a_warehouse_search_with_no_admitted_world_records_that_base_state() -> None:
+    validator = _ByItems(ValidatorStatus.INDETERMINATE, ValidatorStatus.INVALID)
+    case = _warehouse(Path(), validator=validator)
+    assert case.divergence_status.value == "INCONCLUSIVE" and not case.findings
+    assert case.search.valid_candidates == 0
+    assert case.validity.status == "INVALID" and case.validity.problems
+    markdown = render_case(case)
+    assert "base state generated from the schema (no data was supplied) violated" in markdown
