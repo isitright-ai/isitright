@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from isitright.core.evidence import (
     AuditReport,
@@ -17,11 +18,13 @@ from isitright.core.evidence import (
     ReplayRecord,
     totals_of,
 )
+from isitright.core.limits import LIMITS_LINE
 from isitright.core.paths import replay_placeholder
 from isitright.core.record import write_audit_record
 from isitright.core.replay import write_artifact
 from isitright.packs.sql.models import (
     SERIALIZED,
+    STATE_NOTES,
     CanonicalValue,
     ColumnComparisonPolicy,
     ComparisonPolicy,
@@ -188,15 +191,102 @@ def _label(case: CaseReport) -> str:
     return "Analysis incomplete"
 
 
+_UNCOVERED = re.compile(r"^(?P<names>.+?) changed with no declared rule over its content")
+
+
+Coverage = Literal["validated", "uncovered", "unestablished", "none", "unrecorded"]
+
+UNESTABLISHED_TEXT = "Domain checks were supplied. Coverage of the evidence was not established."
+
+
+def _validator_supplied(case: CaseReport) -> bool | None:
+    """Whether a Python validator was supplied, or None when the report does not show it.
+
+    The recorded field decides. A report written before it may still name the validator's rule
+    (``validator:<name>``) among its rules, which shows that one was supplied, not that it passed
+    or what it reads."""
+    sql = case.extensions.get("sql", {})
+    if "validator" in sql:
+        return sql["validator"] is not None
+    named = any(r.startswith("validator:") for r in [*case.checked_rules, *case.unused_rules])
+    return True if named else None
+
+
+def domain_rules(case: CaseReport) -> Coverage:
+    """What the report establishes about the supplied domain rules and the evidence.
+
+    ``validated``: a declared rule covers what changed. ``uncovered``: a constraints file or a
+    validator was supplied, a mutated world passed it, and declared rules do not cover all of the
+    changes. ``unestablished``: checks were supplied, but there is no validated mutation to speak
+    of (a difference on the original data, or no finding, where the recorded status does not show
+    that the checks passed). ``none``: nothing was supplied. ``unrecorded``: an older report that
+    does not say whether a validator was supplied, with no constraints file."""
+    if "DOMAIN_VALIDATED" in case.validity.tiers:
+        return "validated"
+    validator = _validator_supplied(case)
+    if "constraints" not in case.inputs and not validator:
+        return "none" if validator is False else "unrecorded"
+    finding = case.findings[0] if case.findings else None
+    if finding is not None and finding.validity.status == "VALID" and finding.mutation_path:
+        return "uncovered"
+    return "unestablished"
+
+
+def _uncovered_names(case: CaseReport) -> list[str]:
+    notes = case.findings[0].validity.notes if case.findings else case.validity.notes
+    names: list[str] = []
+    for note in notes:
+        if match := _UNCOVERED.match(note):
+            names.extend(name for name in match["names"].split(", ") if name not in names)
+    return names
+
+
+def _uncovered_text(case: CaseReport) -> str:
+    names = _uncovered_names(case)
+    where = f" (not covered: {', '.join(names)})" if names else ""
+    sentence = (
+        "The evidence passed the supplied checks, but declared domain rules do not cover all the "
+        f"changes{where}. Check whether those values can occur in your data."
+    )
+    if case.inputs.get("constraints", {}).get("x-status") == "proposed":
+        sentence += " Rules marked `x-status: proposed` never cover a change."
+    validator = case.extensions.get("sql", {}).get("validator")
+    if validator is not None and not validator.get("reads"):
+        sentence += " A validator covers only the columns it lists in `reads`."
+    return sentence
+
+
 def _validity_text(case: CaseReport) -> str:
     tiers = set(case.validity.tiers)
     engine = case.extensions.get("sql", {}).get("execution_engine", "the engine")
     if "DOMAIN_VALIDATED" in tiers:
         return f"The evidence passed {engine} constraints and every supplied domain rule."
     if "STRUCTURAL" in tiers:
+        coverage = domain_rules(case)
+        if coverage == "uncovered":
+            return _uncovered_text(case)
+        if coverage == "unestablished":
+            return UNESTABLISHED_TEXT
+        if coverage == "unrecorded":
+            return (
+                f"The evidence passed {engine} constraints. This report does not record whether "
+                "a validator was supplied, so review whether the rows are plausible for this task."
+            )
         return (
             f"The evidence passed {engine} constraints. No domain rule was supplied, so review "
             "whether the rows are plausible for this task."
+        )
+    # a schema-only run has no data of the user's: a rejection is of the generated base state
+    generated = case.extensions.get("sql", {}).get("seeded") is False
+    if generated and case.validity.status == "INVALID":
+        return (
+            "The base state generated from the schema (no data was supplied) violated a configured "
+            "constraint and is not evidence."
+        )
+    if generated and case.validity.status == "INDETERMINATE":
+        return (
+            "Validation could not determine whether the base state generated from the schema (no "
+            "data was supplied) was admissible."
         )
     if case.validity.status == "INVALID":
         return "The state violated a configured constraint and should not be used as evidence."
@@ -301,6 +391,12 @@ def render_case(case: CaseReport) -> str:
             [
                 _validity_text(case),
                 "",
+                *(
+                    line
+                    for note in case.validity.notes
+                    if note in STATE_NOTES
+                    for line in (f"Validity: {note}.", "")
+                ),
                 "## What to do next",
                 "",
                 "1. Review the search coverage below to see which mutation families ran.",
@@ -311,6 +407,7 @@ def render_case(case: CaseReport) -> str:
             ]
         )
     lines.extend(_technical(case))
+    lines.extend(["", LIMITS_LINE])
     return "\n".join(lines)
 
 
@@ -446,6 +543,7 @@ def render_suite(report: AuditReport) -> str:
     lines.extend(
         ["", "Each case folder under `cases/` holds its report, fixture and replay file.", ""]
     )
+    lines.extend([LIMITS_LINE, ""])
     return "\n".join(lines)
 
 

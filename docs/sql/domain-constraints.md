@@ -77,6 +77,8 @@ Compare **Validity** in the two reports. The answers stayed the same in these ru
 
     Rows removed while [shrinking the example](../concepts/minimization-and-replay.md) count too. To preserve coverage, isitright may keep extra rows in tables without rules, even if the queries never read them.
 
+The case report says what it can establish. With no constraints file and no validator, it says no domain rule was supplied. When a file or a validator was supplied, a changed world passed it and the declared rules do not cover all the changes (a partial file, a proposed file, a validator without `reads`), it says the evidence passed the supplied checks, names the columns nothing covered and asks you to check whether those values can occur. When declared rules cover the changes, it says so and the finding is `DOMAIN_VALIDATED`. Where there is no validated change to speak of, such as a difference on your original data or a case with no finding, it says only that domain checks were supplied and coverage of the evidence was not established.
+
 ## What to write
 
 A rule that does not hold in your data hides a real bug when it excludes the only example that exposes it. Check what enforces each rule.

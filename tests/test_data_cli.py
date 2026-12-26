@@ -13,6 +13,7 @@ pytest.importorskip("pandas")
 from typer.testing import CliRunner
 
 from isitright.cli import app
+from isitright.core.limits import LIMITS_URL
 from isitright.packs.data.programs import write_programs
 from tests.data_factories import CORRECT, DROPNA_FORGOTTEN, make_task, program
 
@@ -58,6 +59,7 @@ def test_check_writes_a_report_with_one_case_per_program(checked) -> None:
     ]
     markdown = (out / "report.md").read_text(encoding="utf-8")
     assert "not a verdict on the agent" in markdown
+    assert LIMITS_URL in markdown
 
 
 def test_check_refuses_to_run_code_without_the_flag_or_over_an_existing_output(

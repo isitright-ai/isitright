@@ -18,6 +18,7 @@ from isitright.core.evidence import (
     describe_graded_findings,
     totals_of,
 )
+from isitright.core.limits import LIMITS_LINE
 from isitright.core.mutations import World
 from isitright.core.paths import contained_path, replay_placeholder
 from isitright.core.record import write_audit_record
@@ -144,6 +145,7 @@ def markdown(report: AuditReport) -> str:
         lines += describe_graded_findings(case)
         for error in case.errors:
             lines.append(f"- {error['code']}: {error['message']}")
+    lines += ["", LIMITS_LINE]
     return "\n".join(lines) + "\n"
 
 

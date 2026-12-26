@@ -1,9 +1,12 @@
 # isitright
 
-`isitright` audits agent evals. Point it at your agent and the eval cases that currently pass. It
+**Stress-test agent evals: Does your eval case still pass when the data changes?**
+
+`isitright` takes your agent and the eval cases that currently pass. It
 searches for small, valid changes to the world under which a pass no longer holds, and returns each
 one as a minimized, replayable counterexample. You can add each counterexample back to your eval set
 as a new case.
+"Data" here means whatever your agent works with: database rows, the state behind its tools and what those tools return, or the documents it reads.
 
 **Documentation: [docs.isitright.ai](https://docs.isitright.ai)**: quick starts, concepts, guides for
 each pack, and prompt templates that draft hints, constraints and scenarios for you to review.
@@ -12,7 +15,7 @@ each pack, and prompt templates that draft hints, constraints and scenarios for 
 
 An eval case checks your agent in one world: one database, one set of orders, one clock. A pass
 shows the agent did the right thing there, not why. isitright changes the world in valid but unusual
-ways, works out what the right answer now is, and checks whether your agent still gets it.
+ways, and compares your agent's answer with the reference in the changed world.
 
 **A text-to-SQL agent.** Your gold query `SUM(invoice_total - amount_paid)` and the agent's
 `SUM(invoice_total) - SUM(amount_paid)` both return 130 on your test database, so the case passes
@@ -43,6 +46,10 @@ too, so attribution stays `UNDETERMINED` until you decide. Finding nothing
 correct. Each finding also reports how valid the changed world is, whether outputs came from the real
 engine, and for live agents the run counts against an unchanged baseline. See
 [Evidence](https://docs.isitright.ai/concepts/evidence/).
+
+**What an audit does not show.** A clean run is not a proof, the scorer of your eval is not tested,
+and detection rates are not measured. [Limits of an audit](https://docs.isitright.ai/limits/) says
+what each pack changes, what it leaves alone and what a clean run establishes.
 
 ## Install
 

@@ -45,6 +45,7 @@ from isitright.core.evidence import (
     summarize_validity,
     totals_of,
 )
+from isitright.core.limits import LIMITS_LINE
 from isitright.core.minimize import LOST_TIER, NoisyMinimization, minimize_path_noisy
 from isitright.core.mutations import World
 from isitright.core.oracles import Judgement, Outcome, Role, controls_status
@@ -1564,6 +1565,8 @@ def write_report(report: AuditReport, output_dir: Path) -> None:
     lines += [
         "",
         "A finding is evidence for review, not a verdict on the agent or the scenario.",
+        "",
+        LIMITS_LINE,
         "",
     ]
     (output_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")

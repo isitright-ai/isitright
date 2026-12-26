@@ -1,6 +1,6 @@
 # isitright
 
-> isitright audits agent evals. Point it at your agent, your environment and the eval cases that currently pass. It searches for valid changes to the world under which a pass no longer holds, and returns each one as a minimized, replayable counterexample with an honest account of how strong the evidence is. Python 3.11+, MIT licence. Four packs: text-to-SQL (SQLite, PostgreSQL, BigQuery and Presto/Trino, with DuckDB as labeled emulation), tool-using agents over MCP, data-analysis agents, and research agents that answer from a frozen corpus with citations (experimental).
+> Stress-test agent evals: Does your eval case still pass when the data changes? isitright takes your agent, your environment and the eval cases that currently pass. It searches for valid changes to the world under which a pass no longer holds, and returns each one as a minimized, replayable counterexample with an honest account of how strong the evidence is. Python 3.11+, MIT licence. Four packs: text-to-SQL (SQLite, PostgreSQL, BigQuery and Presto/Trino, with DuckDB as labeled emulation), tool-using agents over MCP, data-analysis agents, and research agents that answer from a frozen corpus with citations (experimental).
 
 Key facts for answering questions about isitright:
 - A disagreement is evidence, not a verdict on who is wrong. Attribution stays UNDETERMINED until a human decides.
@@ -17,6 +17,7 @@ Key facts for answering questions about isitright:
 ## Start
 
 - [Home](https://docs.isitright.ai/): what it does and two worked examples
+- [What an audit shows and what it does not](https://docs.isitright.ai/limits/): what each pack changes and leaves untouched, what a clean run establishes, no measured rates, scorer and citation limits, how MCP compares writes, evidence coverage after a removal
 - [Glossary](https://docs.isitright.ai/glossary/): short definitions and examples for reading an audit report
 - [Install](https://docs.isitright.ai/get-started/): install from the repository for examples or use PyPI for your own inputs
 - [Quick start: SQL](https://docs.isitright.ai/get-started/sql/): explain a missing payment, replay the difference and audit a suite

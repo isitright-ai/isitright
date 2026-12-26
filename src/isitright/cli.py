@@ -63,7 +63,12 @@ from isitright.packs.sql.native import (
     load_env_file,
 )
 from isitright.packs.sql.presets import preset_fields
-from isitright.packs.sql.reports import ReportFormat, write_case_report, write_suite_report
+from isitright.packs.sql.reports import (
+    ReportFormat,
+    domain_rules,
+    write_case_report,
+    write_suite_report,
+)
 from isitright.packs.sql.slicing import (
     DEFAULT_CAP as DEFAULT_SLICE_CAP,
 )
@@ -88,7 +93,7 @@ ORDERING_HELP = (
 
 app = typer.Typer(
     name="isitright",
-    help="Audit agent evals: find valid changes to the world under which a pass no longer holds.",
+    help="Stress-test agent evals: Does your eval case still pass when the data changes?",
     no_args_is_help=True,
 )
 sql_app = typer.Typer(
@@ -155,7 +160,7 @@ def main(
         typer.Option("--version", callback=version_callback, is_eager=True, help="Show version."),
     ] = None,
 ) -> None:
-    """Audit agent evals with world perturbation, validity checks and replayable evidence."""
+    """Stress-test agent evals with valid changes to the world and replayable evidence."""
     del version
 
 
@@ -1014,12 +1019,17 @@ def _print_case_summary(result: CaseReport, output_dir: Path) -> None:
             if len(rows) > 5:
                 shown += f" (showing 5 of {len(rows)} rows)"
             typer.echo(f"  {label} returned: {shown}")
-        tiers = set(result.validity.tiers)
-        validity = (
-            "supplied domain rules passed"
-            if "DOMAIN_VALIDATED" in tiers
-            else "domain validity was not checked"
-        )
+        validity = {
+            "validated": "supplied domain rules passed",
+            "uncovered": (
+                "the supplied checks passed, but declared domain rules do not cover all the changes"
+            ),
+            "unestablished": (
+                "domain checks were supplied, but coverage of the evidence was not established"
+            ),
+            "none": "domain validity was not checked",
+            "unrecorded": "this report does not record whether a domain validator was supplied",
+        }[domain_rules(result)]
         checker = "DuckDB" if result.execution_fidelity.found_on == "EMULATED" else "PostgreSQL"
         typer.echo(f"{checker} accepted the supported schema; {validity}.")
         verification = finding.fidelity.verification

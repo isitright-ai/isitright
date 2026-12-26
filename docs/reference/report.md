@@ -218,6 +218,7 @@ the replayed program) and `verified_on` is `LIVE_AGENT` once the agent itself ra
 | `template` | The `--param` values, which were used, and the original query texts |
 | `native_verification` | `NATIVE_VERIFIED`, `ARTIFACTS_EXCLUDED` or `NATIVE_UNVERIFIED` |
 | `emulation_artifacts` | Divergences that did not reproduce natively, with the confirmation attempts |
+| `validator` | `null` when no Python validator was supplied, otherwise its `name` and the columns it declares in `reads`. Absent in a report written before this key was added |
 
 A float that JSON has no number for is written by name: a result cell is
 `{"kind": "float", "value": "NaN"}` (or `"Infinity"`, `"-Infinity"`), and inside a nested value

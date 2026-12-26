@@ -168,6 +168,14 @@ def check_combination(
         raise ValueError("rows_as_set needs " + " and ".join(problems))
 
 
+# Notes on a case's validity record that say which state it is about, when it is not the state of a
+# finding. The Markdown report prints them.
+ORIGINAL_STATE_NOTE = "this describes the original database; no generated state is reported"
+SCHEMA_BASE_NOTE = "this describes the base state generated from the schema; no data was supplied"
+UNCONFIRMED_STATE_NOTE = "this describes the generated state whose difference was not confirmed"
+STATE_NOTES = (ORIGINAL_STATE_NOTE, SCHEMA_BASE_NOTE, UNCONFIRMED_STATE_NOTE)
+
+
 class CheckConfig(ContractModel):
     """Deterministic controls shared by single-case and suite analysis."""
 

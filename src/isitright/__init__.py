@@ -1,4 +1,4 @@
-"""isitright audits agent evals.
+"""isitright stress-tests agent evals: does an eval case still pass when the data changes?
 
 The core (`isitright.core`) describes worlds, perturbs them, and reports evidence. Packs apply it:
 `isitright.packs.sql` for text-to-SQL programs and `isitright.packs.mcp` for tool-using agents.
